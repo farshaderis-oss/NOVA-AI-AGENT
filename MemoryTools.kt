@@ -75,7 +75,7 @@ class MemorySaveTool(private val memoryDao: MemoryDao) : ToolContract {
             toolId = id,
             success = true,
             summaryFa = "حافظه «$title» در Room ذخیره شد.",
-            summaryEn = "Saved memory "$title" to Room.",
+            summaryEn = "Saved memory \"$title\" to Room.",
             data = mapOf("id" to idValue)
         )
     }
