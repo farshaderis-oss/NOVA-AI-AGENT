@@ -1,0 +1,76 @@
+package com.example.novaaiagent.data.preferences
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.novaaiagent.domain.model.AppLanguage
+import com.example.novaaiagent.domain.model.NovaSettingsState
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+private val Context.novaDataStore by preferencesDataStore(name = "nova_preferences")
+
+class PreferencesStore(context: Context) {
+
+    private val dataStore = context.applicationContext.novaDataStore
+
+    val settingsFlow: Flow<NovaSettingsState> = dataStore.data.map { prefs ->
+        NovaSettingsState(
+            isDarkTheme = prefs[KEY_DARK_THEME] ?: true,
+            language = if (prefs[KEY_LANGUAGE] == AppLanguage.EN.code) AppLanguage.EN else AppLanguage.FA,
+            aiProvider = prefs[KEY_PROVIDER] ?: "gemini",
+            selectedModel = prefs[KEY_MODEL] ?: "gemini-2.5-flash",
+            apiConfigured = prefs[KEY_API_CONFIGURED] ?: false,
+            voiceAutoSpeak = prefs[KEY_VOICE_AUTO_SPEAK] ?: true,
+            memoryEnabled = prefs[KEY_MEMORY_ENABLED] ?: true,
+            notificationsEnabled = prefs[KEY_NOTIFICATIONS] ?: true,
+            backgroundTasksEnabled = prefs[KEY_BACKGROUND] ?: true,
+            automationRequireApproval = prefs[KEY_AUTOMATION_APPROVAL] ?: true,
+            privacyRedactionEnabled = prefs[KEY_PRIVACY_REDACTION] ?: true
+        )
+    }
+
+    val enabledToolsFlow: Flow<Set<String>> = dataStore.data.map { prefs ->
+        prefs[KEY_ENABLED_TOOLS] ?: setOf("sys", "web", "file", "mem")
+    }
+
+    suspend fun saveSettings(state: NovaSettingsState) {
+        dataStore.edit { prefs ->
+            prefs[KEY_DARK_THEME] = state.isDarkTheme
+            prefs[KEY_LANGUAGE] = state.language.code
+            prefs[KEY_PROVIDER] = state.aiProvider
+            prefs[KEY_MODEL] = state.selectedModel
+            prefs[KEY_API_CONFIGURED] = state.apiConfigured
+            prefs[KEY_VOICE_AUTO_SPEAK] = state.voiceAutoSpeak
+            prefs[KEY_MEMORY_ENABLED] = state.memoryEnabled
+            prefs[KEY_NOTIFICATIONS] = state.notificationsEnabled
+            prefs[KEY_BACKGROUND] = state.backgroundTasksEnabled
+            prefs[KEY_AUTOMATION_APPROVAL] = state.automationRequireApproval
+            prefs[KEY_PRIVACY_REDACTION] = state.privacyRedactionEnabled
+        }
+    }
+
+    suspend fun saveEnabledTools(ids: Set<String>) {
+        dataStore.edit { prefs ->
+            prefs[KEY_ENABLED_TOOLS] = ids
+        }
+    }
+
+    companion object {
+        private val KEY_DARK_THEME = booleanPreferencesKey("is_dark_theme")
+        private val KEY_LANGUAGE = stringPreferencesKey("language_code")
+        private val KEY_PROVIDER = stringPreferencesKey("ai_provider")
+        private val KEY_MODEL = stringPreferencesKey("selected_model")
+        private val KEY_API_CONFIGURED = booleanPreferencesKey("api_configured")
+        private val KEY_VOICE_AUTO_SPEAK = booleanPreferencesKey("voice_auto_speak")
+        private val KEY_MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
+        private val KEY_NOTIFICATIONS = booleanPreferencesKey("notifications_enabled")
+        private val KEY_BACKGROUND = booleanPreferencesKey("background_tasks")
+        private val KEY_AUTOMATION_APPROVAL = booleanPreferencesKey("automation_approval")
+        private val KEY_PRIVACY_REDACTION = booleanPreferencesKey("privacy_redaction")
+        private val KEY_ENABLED_TOOLS = stringSetPreferencesKey("enabled_tools")
+    }
+}

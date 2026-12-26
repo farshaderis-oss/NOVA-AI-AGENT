@@ -1,0 +1,437 @@
+package com.example.novaaiagent.feature.chat
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.novaaiagent.data.NovaStateHolder
+import com.example.novaaiagent.domain.model.AppLanguage
+import com.example.novaaiagent.domain.model.ChatMessage
+import com.example.novaaiagent.domain.model.NovaSettingsState
+import com.example.novaaiagent.ui.components.NovaLogoMark
+import com.example.novaaiagent.ui.components.StatusPill
+import com.example.novaaiagent.ui.theme.NovaAmber
+import com.example.novaaiagent.ui.theme.NovaTeal
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ChatScreen(
+    stateHolder: NovaStateHolder,
+    settings: NovaSettingsState,
+    onOpenAgent: (String) -> Unit,
+    onOpenVoice: () -> Unit,
+    onOpenTools: () -> Unit,
+    onOpenMemory: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    val messages by stateHolder.messages.collectAsStateWithLifecycle()
+    val conversations by stateHolder.conversations.collectAsStateWithLifecycle()
+    val connectionStatus by stateHolder.connectionStatus.collectAsStateWithLifecycle()
+    val totalTokensUsed by stateHolder.totalTokensUsed.collectAsStateWithLifecycle()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    val isFa = settings.language == AppLanguage.FA
+    var inputText by remember { mutableStateOf("") }
+    var pendingAttachment by remember { mutableStateOf<String?>(null) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            pendingAttachment = if (isFa) "تصویر پیوست شد" else "Image attached"
+        }
+    }
+
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            pendingAttachment = if (isFa) "فایل پیوست شد" else "File attached"
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet(modifier = Modifier.widthIn(max = 300.dp)) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    NovaLogoMark()
+                    Spacer(modifier = Modifier.height(16.dp))
+                    NavigationDrawerItem(
+                        label = { Text(if (isFa) "مکالمه جدید" else "New Chat") },
+                        icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                        selected = false,
+                        onClick = {
+                            stateHolder.startNewConversation()
+                            scope.launch { drawerState.close() }
+                        }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text(if (isFa) "فضای کاری Agent" else "Agent Workspace") },
+                        icon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenAgent(inputText)
+                        }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text(if (isFa) "مکالمه صوتی زنده" else "Live Voice") },
+                        icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenVoice()
+                        }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text(if (isFa) "ابزارها" else "Tools") },
+                        icon = { Icon(Icons.Rounded.Build, contentDescription = null) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenTools()
+                        }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text(if (isFa) "حافظه" else "Memory") },
+                        icon = { Icon(Icons.Rounded.Memory, contentDescription = null) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenMemory()
+                        }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text(if (isFa) "تاریخچه فعالیت‌ها" else "Activity History") },
+                        icon = { Icon(Icons.Rounded.History, contentDescription = null) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenHistory()
+                        }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text(if (isFa) "تنظیمات" else "Settings") },
+                        icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenSettings()
+                        }
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                    Text(
+                        text = if (isFa) "مکالمات اخیر" else "Recent Chats",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                    conversations.forEach { conv ->
+                        NavigationDrawerItem(
+                            label = { Text(conv.title, maxLines = 1) },
+                            selected = false,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                stateHolder.selectConversation(conv.id)
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    ) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    ),
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Icon(Icons.Rounded.Menu, contentDescription = "Menu")
+                        }
+                    },
+                    title = {
+                        Column {
+                            NovaLogoMark()
+                            Text(
+                                text = "${settings.selectedModel} • ${totalTokensUsed} tok",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    actions = {
+                        StatusPill(
+                            text = if (isFa) connectionStatus.labelFa else connectionStatus.labelEn,
+                            containerColor = if (settings.apiConfigured) {
+                                NovaTeal.copy(alpha = 0.16f)
+                            } else {
+                                NovaAmber.copy(alpha = 0.18f)
+                            },
+                            contentColor = if (settings.apiConfigured) NovaTeal else NovaAmber
+                        )
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+                        }
+                    }
+                )
+            }
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .padding(padding)
+                    .imePadding()
+                    .navigationBarsPadding()
+            ) {
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    item {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(18.dp)) {
+                                Text(
+                                    text = if (isFa) "سلام، امروز چه کاری انجام دهیم؟" else "Hi, what should we build or solve today?",
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = if (isFa) {
+                                        "دستیار هوشمند محلی و قابل‌ممیزی برای گفتگو، اجرای Agent و مدیریت ابزارها."
+                                    } else {
+                                        "A transparent, auditable assistant for chat, Agent workflows, and tool control."
+                                    },
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Surface(
+                                        onClick = { onOpenAgent(inputText) },
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Psychology, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Text(if (isFa) "شروع Agent" else "Start Agent", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = onOpenVoice,
+                                        color = MaterialTheme.colorScheme.secondaryContainer,
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Text(if (isFa) "مکالمه زنده" else "Live Voice", style = MaterialTheme.typography.labelMedium)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    items(messages, key = { it.id }) { msg ->
+                        ChatBubble(message = msg)
+                    }
+                }
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 2.dp,
+                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        pendingAttachment?.let { label ->
+                            StatusPill(
+                                text = label,
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(bottom = 8.dp)
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = inputText,
+                                onValueChange = { inputText = it },
+                                placeholder = {
+                                    Text(if (isFa) "پیام خود را بنویسید…" else "Ask NOVA anything…")
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(24.dp),
+                                maxLines = 4
+                            )
+                            IconButton(
+                                onClick = {
+                                    stateHolder.sendUserMessage(inputText, pendingAttachment)
+                                    inputText = ""
+                                    pendingAttachment = null
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "Send",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row {
+                                IconButton(onClick = { imagePicker.launch("image/*") }) {
+                                    Icon(Icons.Rounded.Image, contentDescription = "Pick image")
+                                }
+                                IconButton(onClick = {
+                                    pendingAttachment = if (isFa) "دوربین آماده اتصال (مرحله ۶)" else "Camera ready (Stage 6)"
+                                }) {
+                                    Icon(Icons.Rounded.PhotoCamera, contentDescription = "Camera")
+                                }
+                                IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
+                                    Icon(Icons.Rounded.AttachFile, contentDescription = "Attach file")
+                                }
+                            }
+                            Row {
+                                IconButton(onClick = onOpenVoice) {
+                                    Icon(Icons.Rounded.Mic, contentDescription = "Voice")
+                                }
+                                IconButton(onClick = { onOpenAgent(inputText) }) {
+                                    Icon(
+                                        Icons.Rounded.Psychology,
+                                        contentDescription = "Launch Agent",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatBubble(message: ChatMessage) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start
+    ) {
+        Surface(
+            color = if (message.isUser) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surface
+            },
+            shape = RoundedCornerShape(20.dp),
+            modifier = Modifier.widthIn(max = 310.dp)
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                message.attachmentLabel?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                }
+                Text(
+                    text = message.text,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    Text(
+                        text = message.timestampLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}

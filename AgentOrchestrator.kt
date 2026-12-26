@@ -1,0 +1,401 @@
+package com.example.novaaiagent.agent
+
+import com.example.novaaiagent.core.ai.AiRequest
+import com.example.novaaiagent.core.ai.AiResult
+import com.example.novaaiagent.core.ai.ProviderRegistry
+import com.example.novaaiagent.core.security.SecureStorageManager
+import com.example.novaaiagent.data.local.AgentDao
+import com.example.novaaiagent.data.local.AgentRunEntity
+import com.example.novaaiagent.data.local.AgentStepEntity
+import com.example.novaaiagent.domain.model.AgentLifecycleState
+import com.example.novaaiagent.domain.model.AgentStep
+import com.example.novaaiagent.domain.model.AgentTaskState
+import com.example.novaaiagent.domain.model.AppLanguage
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
+
+sealed class AgentEvent {
+    data class StateChanged(val state: AgentLifecycleState, val note: String) : AgentEvent()
+    data class ToolCompleted(val toolId: String, val output: ToolOutput) : AgentEvent()
+}
+
+class AgentOrchestrator(
+    private val scope: CoroutineScope,
+    private val toolRegistry: ToolRegistry,
+    private val agentDao: AgentDao? = null,
+    private val providerRegistry: ProviderRegistry? = null,
+    private val secureStorage: SecureStorageManager? = null
+) {
+    private val _state = MutableStateFlow(AgentTaskState())
+    val state: StateFlow<AgentTaskState> = _state.asStateFlow()
+
+    private val _events = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 16)
+    val events: SharedFlow<AgentEvent> = _events.asSharedFlow()
+
+    private var runJob: Job? = null
+    private var timerJob: Job? = null
+    private var approvalDeferred: CompletableDeferred<Boolean>? = null
+    private var pauseGate: CompletableDeferred<Unit>? = null
+    private var lastRequest: String = ""
+    private var lastLanguage: AppLanguage = AppLanguage.FA
+    private var lastModel: String = "gemini-2.5-flash"
+
+    fun startTask(
+        userRequest: String,
+        language: AppLanguage,
+        model: String,
+        requireApprovalForRisky: Boolean = true
+    ) {
+        cancelAll()
+        lastRequest = userRequest.trim().ifEmpty {
+            if (language == AppLanguage.FA) "بررسی وضعیت باتری و اطلاعات دستگاه" else "Check battery and device info"
+        }
+        lastLanguage = language
+        lastModel = model
+        val runId = "run-${UUID.randomUUID()}"
+        val startMillis = System.currentTimeMillis()
+        val plannedTools = selectToolsForIntent(lastRequest)
+
+        val steps = plannedTools.mapIndexed { idx, tool ->
+            AgentStep(
+                index = idx + 1,
+                titleFa = tool.name,
+                titleEn = tool.name,
+                toolName = tool.id,
+                riskLevel = tool.riskLevel,
+                status = AgentLifecycleState.IDLE
+            )
+        }
+
+        _state.value = AgentTaskState(
+            taskTitleFa = "اجرای ۱۰‌مرحله‌ای Agent",
+            taskTitleEn = "10-Stage Agent Run",
+            userRequest = lastRequest,
+            lifecycle = AgentLifecycleState.PLANNING,
+            startedAtMillis = startMillis,
+            elapsedSeconds = 0L,
+            steps = steps,
+            statusNoteFa = "مرحله ۱–۳: درک هدف، بازیابی حافظه و برنامه‌ریزی…",
+            statusNoteEn = "Stages 1–3: Intent, Context, and Planning…"
+        )
+        startTimer(startMillis)
+
+        runJob = scope.launch {
+            persistRun(runId, lastRequest, AgentLifecycleState.PLANNING, startMillis, steps)
+            val collectedOutputs = mutableListOf<ToolOutput>()
+            var currentSteps = steps
+
+            for (i in plannedTools.indices) {
+                waitIfPaused()
+                val tool = plannedTools[i]
+                val stepNum = i + 1
+
+                // Stage 4 & 5: Policy & User Approval Gate
+                val policy = RiskPolicyEngine.evaluate(tool.riskLevel, requireApprovalForRisky)
+                if (policy != PolicyDecision.ALLOW) {
+                    currentSteps = updateStep(currentSteps, stepNum, AgentLifecycleState.WAITING_APPROVAL, null)
+                    _state.update {
+                        it.copy(
+                            lifecycle = AgentLifecycleState.WAITING_APPROVAL,
+                            steps = currentSteps,
+                            pendingApprovalReasonFa = "ابزار «${tool.name}» سطح ریسک ${tool.riskLevel.labelFa} دارد و نیازمند تأیید صریح شماست.",
+                            pendingApprovalReasonEn = "Tool "${tool.name}" has risk ${tool.riskLevel.labelEn} and requires approval.",
+                            statusNoteFa = "متوقف‌شده برای تأیید امنیتی…",
+                            statusNoteEn = "Waiting for user approval…"
+                        )
+                    }
+                    persistRun(runId, lastRequest, AgentLifecycleState.WAITING_APPROVAL, startMillis, currentSteps)
+                    val deferred = CompletableDeferred<Boolean>()
+                    approvalDeferred = deferred
+                    val approved = deferred.await()
+                    approvalDeferred = null
+                    if (!approved) {
+                        cancelAll()
+                        return@launch
+                    }
+                }
+
+                // Stage 6–8: Isolated Execution + Timeout + ResultValidator
+                currentSteps = updateStep(currentSteps, stepNum, AgentLifecycleState.RUNNING, null)
+                _state.update {
+                    it.copy(
+                        lifecycle = AgentLifecycleState.RUNNING,
+                        steps = currentSteps,
+                        pendingApprovalReasonFa = null,
+                        pendingApprovalReasonEn = null,
+                        statusNoteFa = "در حال اجرای ${tool.id}…",
+                        statusNoteEn = "Executing ${tool.id}…"
+                    )
+                }
+
+                val rawOutput = withTimeoutOrNull(tool.timeoutMs) {
+                    tool.execute(buildToolInput(tool, lastRequest))
+                } ?: ToolOutput(
+                    toolId = tool.id,
+                    success = false,
+                    summaryFa = "اجرای ابزار به دلیل تایم‌اوت (${tool.timeoutMs}ms) متوقف شد.",
+                    summaryEn = "Tool timed out after ${tool.timeoutMs}ms.",
+                    errorCode = "TIMEOUT"
+                )
+
+                val validated = ResultValidator.validate(tool, rawOutput)
+                collectedOutputs.add(validated)
+                _events.tryEmit(AgentEvent.ToolCompleted(tool.id, validated))
+
+                val stepFinalState = if (validated.success) AgentLifecycleState.COMPLETED else AgentLifecycleState.FAILED
+                currentSteps = updateStep(
+                    currentSteps,
+                    stepNum,
+                    stepFinalState,
+                    if (language == AppLanguage.FA) validated.summaryFa else validated.summaryEn
+                )
+                _state.update {
+                    it.copy(
+                        steps = currentSteps,
+                        lastToolOutput = if (language == AppLanguage.FA) validated.summaryFa else validated.summaryEn
+                    )
+                }
+            }
+
+            // Stage 9–10: Final Response (Gemini if key set, else deterministic summary)
+            val finalNote = buildFinalSummary(collectedOutputs, language, model)
+            val finalLifecycle = if (collectedOutputs.all { it.success }) {
+                AgentLifecycleState.COMPLETED
+            } else {
+                AgentLifecycleState.FAILED
+            }
+            timerJob?.cancel()
+            _state.update {
+                it.copy(
+                    lifecycle = finalLifecycle,
+                    steps = currentSteps,
+                    statusNoteFa = finalNote.first,
+                    statusNoteEn = finalNote.second
+                )
+            }
+            persistRun(runId, lastRequest, finalLifecycle, startMillis, currentSteps)
+            _events.tryEmit(AgentEvent.StateChanged(finalLifecycle, if (language == AppLanguage.FA) finalNote.first else finalNote.second))
+        }
+    }
+
+    fun approvePending() {
+        approvalDeferred?.complete(true)
+    }
+
+    fun rejectPending() {
+        approvalDeferred?.complete(false)
+    }
+
+    fun pause() {
+        if (_state.value.lifecycle == AgentLifecycleState.RUNNING ||
+            _state.value.lifecycle == AgentLifecycleState.PLANNING
+        ) {
+            pauseGate = CompletableDeferred()
+            _state.update {
+                it.copy(
+                    lifecycle = AgentLifecycleState.PAUSED,
+                    statusNoteFa = "اجرا موقتاً مکث شد.",
+                    statusNoteEn = "Execution paused."
+                )
+            }
+        }
+    }
+
+    fun resume() {
+        if (_state.value.lifecycle == AgentLifecycleState.PAUSED) {
+            pauseGate?.complete(Unit)
+            pauseGate = null
+            _state.update {
+                it.copy(
+                    lifecycle = AgentLifecycleState.RUNNING,
+                    statusNoteFa = "ادامه اجرا…",
+                    statusNoteEn = "Resuming…"
+                )
+            }
+        }
+    }
+
+    fun retryLast() {
+        if (lastRequest.isNotBlank()) {
+            startTask(lastRequest, lastLanguage, lastModel)
+        }
+    }
+
+    fun cancelAll() {
+        approvalDeferred?.cancel()
+        approvalDeferred = null
+        pauseGate?.complete(Unit)
+        pauseGate = null
+        runJob?.cancel()
+        timerJob?.cancel()
+        if (_state.value.lifecycle != AgentLifecycleState.IDLE &&
+            _state.value.lifecycle != AgentLifecycleState.COMPLETED
+        ) {
+            _state.update {
+                it.copy(
+                    lifecycle = AgentLifecycleState.CANCELLED,
+                    pendingApprovalReasonFa = null,
+                    pendingApprovalReasonEn = null,
+                    statusNoteFa = "همه کارهای فعال با Kill Switch لغو شدند.",
+                    statusNoteEn = "All active jobs cancelled via Kill Switch."
+                )
+            }
+        }
+    }
+
+    private suspend fun waitIfPaused() {
+        pauseGate?.await()
+    }
+
+    private fun startTimer(startMillis: Long) {
+        timerJob?.cancel()
+        timerJob = scope.launch {
+            while (true) {
+                delay(1000)
+                val elapsed = (System.currentTimeMillis() - startMillis) / 1000L
+                _state.update { it.copy(elapsedSeconds = elapsed) }
+            }
+        }
+    }
+
+    fun selectToolsForIntent(request: String): List<ToolContract> {
+        val q = request.lowercase()
+        val chosen = mutableListOf<ToolContract>()
+        fun addIfPresent(id: String) {
+            toolRegistry.get(id)?.let { if (it !in chosen) chosen.add(it) }
+        }
+        if ("باتری" in q || "battery" in q) addIfPresent("sys_battery_status")
+        if ("دستگاه" in q || "رم" in q || "حافظه" in q && "گوشی" in q || "device" in q || "ram" in q || "storage" in q) {
+            addIfPresent("sys_device_info")
+        }
+        if ("وای‌فای" in q || "وایفای" in q || "wifi" in q || "بلوتوث" in q || "bluetooth" in q || "تنظیمات" in q || "settings" in q) {
+            addIfPresent("sys_open_settings")
+        }
+        if ("اعلان" in q || "notif" in q || "دستیار" in q || "role" in q) {
+            addIfPresent("platform_role_notif_status")
+        }
+        if ("پیامک" in q || "sms" in q || "تماس" in q || "dial" in q || "زنگ" in q || "آلارم" in q || "alarm" in q || "دوربین" in q || "camera" in q) {
+            addIfPresent("sys_launch_intent")
+        }
+        if ("حافظه" in q || "یادت" in q || "memory" in q) {
+            addIfPresent("memory_search")
+        }
+        if ("https://" in q) {
+            addIfPresent("web_fetch_preview")
+        }
+        if (chosen.isEmpty()) {
+            addIfPresent("memory_search")
+            addIfPresent("sys_battery_status")
+            addIfPresent("sys_device_info")
+        }
+        return chosen
+    }
+
+    private fun buildToolInput(tool: ToolContract, request: String): ToolInput {
+        val q = request.lowercase()
+        return when (tool.id) {
+            "web_fetch_preview" -> {
+                val url = Regex("https://\S+").find(request)?.value.orEmpty()
+                ToolInput(query = request, params = mapOf("url" to url))
+            }
+            "sys_launch_intent" -> {
+                val action = when {
+                    "پیامک" in q || "sms" in q -> "sms"
+                    "آلارم" in q || "زنگ" in q || "alarm" in q -> "alarm"
+                    "دوربین" in q || "camera" in q -> "camera"
+                    else -> "dial"
+                }
+                ToolInput(query = request, params = mapOf("action" to action))
+            }
+            else -> ToolInput(query = request)
+        }
+    }
+
+    private suspend fun buildFinalSummary(
+        outputs: List<ToolOutput>,
+        language: AppLanguage,
+        model: String
+    ): Pair<String, String> {
+        val joinedFa = outputs.joinToString(" • ") { it.summaryFa }
+        val joinedEn = outputs.joinToString(" • ") { it.summaryEn }
+        val key = secureStorage?.getApiKey().orEmpty()
+        val provider = providerRegistry?.defaultProvider()
+        if (provider != null && key.isNotBlank()) {
+            val res = provider.sendMessage(
+                apiKey = key,
+                request = AiRequest(
+                    model = model,
+                    systemInstruction = if (language == AppLanguage.FA) {
+                        "نتیجه ابزارها را در یک جمله شفاف فارسی جمع‌بندی کن."
+                    } else {
+                        "Summarize these tool outputs in one concise sentence."
+                    },
+                    history = emptyList(),
+                    userPrompt = joinedEn
+                )
+            )
+            if (res is AiResult.Success) {
+                return res.data.text to res.data.text
+            }
+        }
+        return "جمع‌بندی اجرا: $joinedFa" to "Summary: $joinedEn"
+    }
+
+    private fun updateStep(
+        steps: List<AgentStep>,
+        index: Int,
+        state: AgentLifecycleState,
+        output: String?
+    ): List<AgentStep> {
+        return steps.map {
+            if (it.index == index) it.copy(status = state, output = output ?: it.output) else it
+        }
+    }
+
+    private suspend fun persistRun(
+        runId: String,
+        userRequest: String,
+        lifecycle: AgentLifecycleState,
+        startedAtMillis: Long,
+        steps: List<AgentStep>
+    ) {
+        val dao = agentDao ?: return
+        dao.upsertRun(
+            AgentRunEntity(
+                id = runId,
+                title = userRequest.take(30),
+                userRequest = userRequest,
+                lifecycle = lifecycle.name,
+                startedAtMillis = startedAtMillis,
+                elapsedSeconds = _state.value.elapsedSeconds
+            )
+        )
+        dao.upsertSteps(
+            steps.map {
+                AgentStepEntity(
+                    id = "$runId-${it.index}",
+                    runId = runId,
+                    stepIndex = it.index,
+                    titleFa = it.titleFa,
+                    titleEn = it.titleEn,
+                    toolName = it.toolName,
+                    riskLevel = it.riskLevel.name,
+                    status = it.status.name,
+                    output = it.output
+                )
+            }
+        )
+    }
+}
