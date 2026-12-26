@@ -159,7 +159,7 @@ class GeminiApiProvider(
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun estimateTokens(text: String): Int {
-            val words = text.trim().split(Regex("\s+")).count { it.isNotEmpty() }
+            val words = text.trim().split(Regex("\\s+")).count { it.isNotEmpty() }
             return (words * 1.35).toInt().coerceAtLeast(if (text.isBlank()) 0 else 1)
         }
 
