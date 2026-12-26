@@ -72,7 +72,7 @@ class WebFetchPreviewTool(
                 val titleMatch = Regex("<title[^>]*>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
                     .find(snippet)
                     ?.groupValues?.get(1)
-                    ?.replace(Regex("\s+"), " ")
+                    ?.replace(Regex("\\s+"), " ")
                     ?.trim()
                     .orEmpty()
                 val label = titleMatch.ifEmpty { rawUrl }
