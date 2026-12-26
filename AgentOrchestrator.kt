@@ -111,7 +111,7 @@ class AgentOrchestrator(
                             lifecycle = AgentLifecycleState.WAITING_APPROVAL,
                             steps = currentSteps,
                             pendingApprovalReasonFa = "ابزار «${tool.name}» سطح ریسک ${tool.riskLevel.labelFa} دارد و نیازمند تأیید صریح شماست.",
-                            pendingApprovalReasonEn = "Tool "${tool.name}" has risk ${tool.riskLevel.labelEn} and requires approval.",
+                            pendingApprovalReasonEn = "Tool \"${tool.name}\" has risk ${tool.riskLevel.labelEn} and requires approval.",
                             statusNoteFa = "متوقف‌شده برای تأیید امنیتی…",
                             statusNoteEn = "Waiting for user approval…"
                         )
