@@ -65,6 +65,7 @@ fun SettingsScreen(
     stateHolder: NovaStateHolder,
     settings: NovaSettingsState,
     onOpenLocalModels: () -> Unit,
+    onOpenProviders: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -169,6 +170,10 @@ fun SettingsScreen(
                 activeSection = null
                 onOpenLocalModels()
             },
+            onOpenProviders = {
+                activeSection = null
+                onOpenProviders()
+            },
             onDismiss = { activeSection = null }
         )
     }
@@ -183,6 +188,7 @@ private fun SettingsSectionDialog(
     permissionsList: List<com.example.novaaiagent.platform.PermissionStatus>,
     onOpenAppSettings: () -> Unit,
     onOpenLocalModels: () -> Unit,
+    onOpenProviders: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -216,6 +222,9 @@ private fun SettingsSectionDialog(
                             }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
+                        TextButton(onClick = onOpenProviders) {
+                            Text(if (isFa) "فهرست ۳۲ سرویس‌دهنده" else "Browse 32+ Providers")
+                        }
                         TextButton(onClick = onOpenLocalModels) {
                             Text(if (isFa) "مدیریت مدل‌های آفلاین (.task / .bin)" else "Manage Offline Models (.task / .bin)")
                         }

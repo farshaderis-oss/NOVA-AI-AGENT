@@ -9,7 +9,15 @@ class ProviderRegistry(
         map[provider.id] = provider
     }
 
-    fun get(id: String): AiProvider? = map[id]
+    fun get(id: String): AiProvider? {
+        map[id]?.let { return it }
+        return when (id) {
+            "local_mediapipe" -> map["local_mediapipe"]
+            "gemini" -> map["gemini"]
+            "openrouter" -> map["openrouter"]
+            else -> map["local_openai"]
+        }
+    }
 
     fun listAll(): List<AiProvider> = map.values.toList()
 

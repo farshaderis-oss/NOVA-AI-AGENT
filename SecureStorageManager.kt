@@ -88,6 +88,26 @@ class SecureStorageManager(context: Context) {
     fun hasLocalServerKey(): Boolean = hasSecret(KEY_LOCAL_SERVER_API)
     fun clearLocalServerKey() = removeSecret(KEY_LOCAL_SERVER_API)
 
+    fun saveProviderKey(providerId: String, apiKey: String) {
+        when (providerId) {
+            "gemini" -> saveApiKey(apiKey)
+            "openrouter" -> saveOpenRouterKey(apiKey)
+            "local_openai", "ollama", "lm_studio", "freellmapi" -> saveLocalServerKey(apiKey)
+            else -> saveSecret("provider_key_$providerId", apiKey.trim())
+        }
+    }
+
+    fun getProviderKey(providerId: String): String? {
+        return when (providerId) {
+            "gemini" -> getApiKey()
+            "openrouter" -> getOpenRouterKey()
+            "local_openai", "ollama", "lm_studio", "freellmapi" -> getLocalServerKey()
+            else -> getSecret("provider_key_$providerId")
+        }
+    }
+
+    fun hasProviderKey(providerId: String): Boolean = !getProviderKey(providerId).isNullOrBlank()
+
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "nova_ai_agent_master_aes_gcm_key"

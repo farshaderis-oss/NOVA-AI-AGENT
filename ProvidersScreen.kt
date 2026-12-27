@@ -1,0 +1,359 @@
+package com.example.novaaiagent.feature.providers
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.novaaiagent.core.ai.ProviderAuthKind
+import com.example.novaaiagent.core.ai.ProviderCatalog
+import com.example.novaaiagent.core.ai.ProviderCatalogEntry
+import com.example.novaaiagent.data.NovaStateHolder
+import com.example.novaaiagent.domain.model.AppLanguage
+import com.example.novaaiagent.ui.theme.NovaGreen
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ProvidersScreen(
+    stateHolder: NovaStateHolder,
+    language: AppLanguage,
+    onOpenLocalModels: () -> Unit,
+    onBack: () -> Unit
+) {
+    BackHandler { onBack() }
+    val isFa = language == AppLanguage.FA
+    val settings by stateHolder.settings.collectAsStateWithLifecycle()
+    val connectionMessage by stateHolder.connectionMessage.collectAsStateWithLifecycle()
+
+    var selectedEntry by remember { mutableStateOf<ProviderCatalogEntry?>(null) }
+    var showAddCustom by remember { mutableStateOf(false) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(
+                        text = if (isFa) "ارائه‌دهندگان (Providers)" else "Providers",
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    }
+                },
+                actions = {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier
+                            .padding(end = 12.dp)
+                            .clickable { showAddCustom = true }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = if (isFa) "افزودن سفارشی" else "Add custom",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 16.dp)
+        ) {
+            item {
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        ProviderCatalog.entries.forEachIndexed { idx, entry ->
+                            val isCurrent = settings.aiProvider == entry.id ||
+                                (settings.aiProvider == "local_openai" && entry.id == "ollama")
+                            val hasKey = stateHolder.hasProviderKey(entry.id)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        if (entry.authKind == ProviderAuthKind.ON_DEVICE) {
+                                            onOpenLocalModels()
+                                        } else {
+                                            selectedEntry = entry
+                                        }
+                                    }
+                                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = entry.displayName,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Normal
+                                    )
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = when {
+                                            isCurrent -> if (isFa) "فعلی" else "Current"
+                                            hasKey -> if (isFa) "آماده" else "Ready"
+                                            else -> if (isFa) "تنظیم" else "Set up"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (isCurrent) NovaGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            if (idx < ProviderCatalog.entries.lastIndex) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                    thickness = 0.8.dp
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+
+    selectedEntry?.let { entry ->
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var apiKeyInput by remember(entry.id) { mutableStateOf(stateHolder.getProviderKey(entry.id).orEmpty()) }
+        var baseUrlInput by remember(entry.id) {
+            val saved = if (entry.id == "ollama" || entry.id == "lm_studio" || entry.id == "freellmapi") {
+                settings.localServerBaseUrl
+            } else entry.defaultBaseUrl
+            mutableStateOf(saved)
+        }
+        var modelInput by remember(entry.id) {
+            val saved = if (settings.aiProvider == entry.id) settings.selectedModel else entry.defaultModel
+            mutableStateOf(saved)
+        }
+
+        ModalBottomSheet(
+            onDismissRequest = { selectedEntry = null },
+            sheetState = sheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = entry.displayName,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = if (isFa) entry.noteFa else entry.noteEn,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                OutlinedTextField(
+                    value = baseUrlInput,
+                    onValueChange = { baseUrlInput = it },
+                    label = { Text(if (isFa) "آدرس Base URL" else "Base URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = modelInput,
+                    onValueChange = { modelInput = it },
+                    label = { Text(if (isFa) "نام مدل (Model ID)" else "Model ID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    label = {
+                        Text(
+                            if (entry.authKind == ProviderAuthKind.LOCAL_OPTIONAL_KEY) {
+                                if (isFa) "کلید API (اختیاری برای سرور محلی)" else "API Key (optional for local)"
+                            } else {
+                                if (isFa) "کلید API (ذخیره رمزنگاری‌شده)" else "API Key (encrypted)"
+                            }
+                        )
+                    },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (connectionMessage.isNotBlank()) {
+                    Text(
+                        text = connectionMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            stateHolder.configureAndSelectProvider(
+                                providerId = entry.id,
+                                baseUrl = baseUrlInput.trim(),
+                                modelId = modelInput.trim().ifEmpty { entry.defaultModel },
+                                apiKey = apiKeyInput.trim()
+                            )
+                            stateHolder.testApiConnection()
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isFa) "تست اتصال" else "Test")
+                    }
+                    Button(
+                        onClick = {
+                            stateHolder.configureAndSelectProvider(
+                                providerId = entry.id,
+                                baseUrl = baseUrlInput.trim(),
+                                modelId = modelInput.trim().ifEmpty { entry.defaultModel },
+                                apiKey = apiKeyInput.trim()
+                            )
+                            selectedEntry = null
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (isFa) "ذخیره و فعال‌سازی" else "Save & Use")
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddCustom) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        var customUrl by remember { mutableStateOf("http://127.0.0.1:8080/v1") }
+        var customModel by remember { mutableStateOf("gpt-4o-mini") }
+        var customKey by remember { mutableStateOf("") }
+
+        ModalBottomSheet(
+            onDismissRequest = { showAddCustom = false },
+            sheetState = sheetState
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = if (isFa) "افزودن ارائه‌دهنده سفارشی" else "Add Custom Provider",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                OutlinedTextField(
+                    value = customUrl,
+                    onValueChange = { customUrl = it },
+                    label = { Text("OpenAI-compatible Base URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = customModel,
+                    onValueChange = { customModel = it },
+                    label = { Text("Model ID") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = customKey,
+                    onValueChange = { customKey = it },
+                    label = { Text(if (isFa) "کلید API (اختیاری)" else "API Key (optional)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { showAddCustom = false }) {
+                        Text(if (isFa) "انصراف" else "Cancel")
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(onClick = {
+                        stateHolder.configureAndSelectProvider(
+                            providerId = "custom",
+                            baseUrl = customUrl.trim(),
+                            modelId = customModel.trim().ifEmpty { "default" },
+                            apiKey = customKey.trim()
+                        )
+                        showAddCustom = false
+                    }) {
+                        Text(if (isFa) "ذخیره و اتصال" else "Save & Connect")
+                    }
+                }
+            }
+        }
+    }
+}
