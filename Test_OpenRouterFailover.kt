@@ -13,14 +13,14 @@ class Test_OpenRouterFailover {
     @Test
     fun rotatesOnRetryableHttpCodesOnly() {
         assertTrue(OpenRouterProvider.shouldRotateToNextModel(429))
-        assertTrue(OpenRouterProvider.shouldRotateToNextModel(402))
-        assertTrue(OpenRouterProvider.shouldRotateToNextModel(404))
         assertTrue(OpenRouterProvider.shouldRotateToNextModel(502))
         assertTrue(OpenRouterProvider.shouldRotateToNextModel(503))
         assertTrue(OpenRouterProvider.shouldRotateToNextModel(504))
         assertTrue(OpenRouterProvider.shouldRotateToNextModel(null))
 
         assertFalse(OpenRouterProvider.shouldRotateToNextModel(401))
+        assertFalse(OpenRouterProvider.shouldRotateToNextModel(402))
+        assertFalse(OpenRouterProvider.shouldRotateToNextModel(404))
         assertFalse(OpenRouterProvider.shouldRotateToNextModel(400))
     }
 
