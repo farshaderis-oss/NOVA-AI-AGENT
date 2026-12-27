@@ -115,6 +115,7 @@ jobs:
           cp NovaNavigation.kt app/src/main/java/com/example/novaaiagent/ui/navigation/NovaNavigation.kt
           cp NovaComponents.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaComponents.kt
           cp AgentLiveMonitorCard.kt app/src/main/java/com/example/novaaiagent/ui/components/AgentLiveMonitorCard.kt
+          cp AgentGraphStatusCard.kt app/src/main/java/com/example/novaaiagent/ui/components/AgentGraphStatusCard.kt
           cp ChatScreen.kt app/src/main/java/com/example/novaaiagent/feature/chat/ChatScreen.kt
           cp AgentWorkspaceScreen.kt app/src/main/java/com/example/novaaiagent/feature/agent/AgentWorkspaceScreen.kt
           cp LiveVoiceScreen.kt app/src/main/java/com/example/novaaiagent/feature/voice/LiveVoiceScreen.kt
