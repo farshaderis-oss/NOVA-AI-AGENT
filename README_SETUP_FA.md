@@ -1,24 +1,27 @@
-# راهنمای راه‌اندازی NOVA AI AGENT ANDROID
+# راهنمای راه‌اندازی و بیلد `NOVA AI AGENT ANDROID v0.6.0-unified`
 
-## ۱. ساختار مخزن (Root-flat)
-تمام فایل‌های پروژه در ریشه مخزن قرار دارند تا آپلود وب در GitHub یا `git push` بدون خطای زیرپوشه انجام شود. در GitHub Actions، مرحله `Assemble Android project structure` فایل‌ها را به‌طور خودکار در ساختار استاندارد اندرویدی می‌چیند، تست‌های JUnit4 را اجرا می‌کند و `NOVA-AI-Agent-debug-apk` را می‌سازد.
+## ۱. بیلد خودکار با GitHub Actions
+1. محتوای این ZIP را به صورت **Root-flat** در مخزن `farshaderis-oss/NOVA-AI-AGENT` آپلود کنید (یا از `PUSH_TO_GITHUB.ps1` استفاده کنید).
+2. در تب **Actions** گیت‌هاب، workflow به نام **NOVA AI Agent Android CI** اجرا می‌شود.
+3. فایل `NOVA-AI-Agent-debug-apk` پس از پاس شدن `testDebugUnitTest` و `assembleDebug` قابل دانلود است.
 
-## ۲. ارسال به GitHub
-### روش الف: استفاده از `PUSH_TO_GITHUB.ps1` (ویندوز)
-```powershell
-.\PUSH_TO_GITHUB.ps1 -RepoUrl "https://github.com/<USERNAME>/<REPO>.git" -Branch "main"
-```
-### روش ب: آپلود مستقیم
-تمام فایل‌های ریشه ZIP (به‌همراه پوشه `.github/workflows/android.yml`) را در ریشه مخزن GitHub قرار دهید و از تب **Actions** جریان `NOVA AI Agent Android CI` را بررسی کنید.
+## ۲. تنظیم OpenRouter و Failover خودکار
+1. کلید خود را از `https://openrouter.ai/settings/keys` دریافت کنید (`sk-or-v1-...`).
+2. در اپلیکیشن وارد **تنظیمات > ارائه‌دهنده هوش مصنوعی** شوید و **OpenRouter** را انتخاب کنید.
+3. در **تنظیمات > پیکربندی API و سرور** کلید را ذخیره کنید.
+4. در **تنظیمات > انتخاب مدل و Failover** می‌توانید مدل‌های رایگان زنده را تازه‌سازی کنید، ترتیب را با ▲/▼ تغییر دهید یا Cooldown را ریست کنید.
 
-## ۳. تنظیم کلید Gemini API روی گوشی
-- پس از نصب APK، وارد **تنظیمات > پیکربندی API** شوید.
-- کلید Google Gemini API خود را وارد و روی **ذخیره امن** بزنید (کلید با **AES-256-GCM** در **Android Keystore** ذخیره می‌شود).
-- دکمه **تست اتصال** را بزنید تا اتصال واقعی و مصرف توکن بررسی شود.
+## ۳. سرورهای محلی / LAN (Ollama، LM Studio، FreeLLMAPI)
+- در **پیکربندی API و سرور** یکی از پیش‌تنظیم‌ها را انتخاب کنید:
+  - **Ollama:** `http://127.0.0.1:11434/v1`
+  - **FreeLLMAPI:** `http://127.0.0.1:31415/v1`
+  - **LM Studio:** `http://127.0.0.1:1234/v1`
+  - **Custom:** هر آدرس سازگار با OpenAI.
 
-## ۴. مجوزها و محدودیت‌های واقعی اندروید
-- **میکروفون (`RECORD_AUDIO`) و دوربین (`CAMERA`):** در لحظه نیاز درخواست می‌شوند.
-- **اعلان‌ها (`POST_NOTIFICATIONS`):** در اندروید 13+ برای گزارش اتمام کارهای `WorkManager`.
-- **خواندن اعلان‌ها (`NotificationListenerService`):** کاملاً اختیاری و با فعال‌سازی دستی در تنظیمات سیستم؛ داده‌ها فقط در بافر محلی حافظه باقی می‌مانند.
-- **ضبط/درک صفحه (`MediaProjection`):** در اندروید 14+ نیازمند تأیید مجدد کاربر در هر جلسه است.
-- **OCR فارسی:** کتابخانه ML Kit OCR از زبان فارسی پشتیبانی نمی‌کند؛ بنابراین تحلیل متن فارسی صفحه از طریق Gemini Multimodal (پس از تأیید کاربر) انجام می‌شود.
+## ۴. مدل‌های آفلاین (MediaPipe)
+- از منوی کشویی وارد **مدل‌های آفلاین** شوید.
+- یک فایل مدل `.task` یا `.bin` (مانند **Gemma 3 1B IT int4**) را از حافظه دستگاه وارد و بارگذاری کنید.
+- اجرای آفلاین نیازمند دستگاه **arm64-v8a** است. روی شبیه‌سازهای x86_64 از OpenRouter یا Ollama استفاده کنید.
+
+## ۵. نکته درباره Google Play Protect
+سرویس `NovaNotificationListenerService` برای خواندن اعلان‌ها با مجوز صریح کاربر طراحی شده است. در نصب‌های Debug سایدلود، Google Play Protect ممکن است هشدار بررسی امنیتی نشان دهد؛ می‌توانید «Install anyway / نصب به هر حال» را انتخاب کنید یا در یک نسخه Clean/Lite این سرویس را از Manifest حذف کنید.

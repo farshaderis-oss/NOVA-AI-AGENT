@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.novaaiagent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.5.0-stage5"
+        versionCode = 6
+        versionName = "0.6.0-unified"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -91,6 +91,9 @@ dependencies {
 
     // Stage 5: WorkManager for resilient background tasks
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+
+    // v0.6.0 Unified: On-device offline inference (arm64-v8a; graceful fallback otherwise)
+    implementation("com.google.mediapipe:tasks-genai:0.10.22")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")

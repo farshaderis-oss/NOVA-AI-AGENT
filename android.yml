@@ -40,6 +40,7 @@ jobs:
           mkdir -p app/src/main/java/com/example/novaaiagent/platform/voice
           mkdir -p app/src/main/java/com/example/novaaiagent/platform/media
           mkdir -p app/src/main/java/com/example/novaaiagent/platform/notifications
+          mkdir -p app/src/main/java/com/example/novaaiagent/platform/localai
           mkdir -p app/src/main/java/com/example/novaaiagent/worker
           mkdir -p app/src/main/java/com/example/novaaiagent/data/local
           mkdir -p app/src/main/java/com/example/novaaiagent/data/preferences
@@ -49,6 +50,7 @@ jobs:
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/chat
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/agent
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/voice
+          mkdir -p app/src/main/java/com/example/novaaiagent/feature/localmodels
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/tools
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/memory
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/history
@@ -85,6 +87,10 @@ jobs:
           cp AiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/AiProvider.kt
           cp ProviderRegistry.kt app/src/main/java/com/example/novaaiagent/core/ai/ProviderRegistry.kt
           cp GeminiApiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/GeminiApiProvider.kt
+          cp FallbackChainManager.kt app/src/main/java/com/example/novaaiagent/core/ai/FallbackChainManager.kt
+          cp OpenRouterProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/OpenRouterProvider.kt
+          cp OpenAiCompatibleProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/OpenAiCompatibleProvider.kt
+          cp LocalInferenceProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/LocalInferenceProvider.kt
           cp SecureStorageManager.kt app/src/main/java/com/example/novaaiagent/core/security/SecureStorageManager.kt
           cp NovaEntities.kt app/src/main/java/com/example/novaaiagent/data/local/NovaEntities.kt
           cp NovaDaos.kt app/src/main/java/com/example/novaaiagent/data/local/NovaDaos.kt
@@ -100,6 +106,7 @@ jobs:
           cp MediaHelper.kt app/src/main/java/com/example/novaaiagent/platform/media/MediaHelper.kt
           cp ScreenCapturePolicy.kt app/src/main/java/com/example/novaaiagent/platform/media/ScreenCapturePolicy.kt
           cp NovaNotificationListenerService.kt app/src/main/java/com/example/novaaiagent/platform/notifications/NovaNotificationListenerService.kt
+          cp LocalInferenceEngine.kt app/src/main/java/com/example/novaaiagent/platform/localai/LocalInferenceEngine.kt
           cp NovaBackgroundWorker.kt app/src/main/java/com/example/novaaiagent/worker/NovaBackgroundWorker.kt
           cp BackgroundTaskScheduler.kt app/src/main/java/com/example/novaaiagent/worker/BackgroundTaskScheduler.kt
           cp NovaStateHolder.kt app/src/main/java/com/example/novaaiagent/data/NovaStateHolder.kt
@@ -110,6 +117,7 @@ jobs:
           cp ChatScreen.kt app/src/main/java/com/example/novaaiagent/feature/chat/ChatScreen.kt
           cp AgentWorkspaceScreen.kt app/src/main/java/com/example/novaaiagent/feature/agent/AgentWorkspaceScreen.kt
           cp LiveVoiceScreen.kt app/src/main/java/com/example/novaaiagent/feature/voice/LiveVoiceScreen.kt
+          cp LocalModelsScreen.kt app/src/main/java/com/example/novaaiagent/feature/localmodels/LocalModelsScreen.kt
           cp ToolsScreen.kt app/src/main/java/com/example/novaaiagent/feature/tools/ToolsScreen.kt
           cp MemoryScreen.kt app/src/main/java/com/example/novaaiagent/feature/memory/MemoryScreen.kt
           cp HistoryScreen.kt app/src/main/java/com/example/novaaiagent/feature/history/HistoryScreen.kt
@@ -119,8 +127,9 @@ jobs:
           cp NovaStage4UnitTest.kt app/src/test/java/com/example/novaaiagent/NovaStage4UnitTest.kt
           cp NovaStage5UnitTest.kt app/src/test/java/com/example/novaaiagent/NovaStage5UnitTest.kt
           cp Test_AgentOrchestrator.kt app/src/test/java/com/example/novaaiagent/Test_AgentOrchestrator.kt
+          cp Test_OpenRouterFailover.kt app/src/test/java/com/example/novaaiagent/Test_OpenRouterFailover.kt
 
-          echo "Final verified structure assembled successfully."
+          echo "Unified v0.6.0 structure assembled successfully."
 
       - name: Run unit tests
         run: gradle testDebugUnitTest --no-daemon --stacktrace

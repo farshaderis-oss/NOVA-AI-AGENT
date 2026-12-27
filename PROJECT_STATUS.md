@@ -1,31 +1,23 @@
-# NOVA AI AGENT ANDROID — Project Status (Final)
+# NOVA AI AGENT ANDROID — Project Status (`v0.6.0-unified`)
 
 - **Package:** `com.example.novaaiagent`
-- **Version:** `0.5.0-final`
-- **Layout:** Root-flat (verified with real `bash` assembly test)
-- **Toolchain:** AGP `8.8.2`, Gradle `8.10.2`, Kotlin `2.1.0`, KSP `2.1.0-1.0.29`, JDK `17`, `compileSdk 35`, `targetSdk 35`, `minSdk 26`, Room `2.6.1`, DataStore `1.1.2`, OkHttp `4.12.0`, WorkManager `2.10.0`
-- **CI Execution Status:** `Pending CI Verification` (sandbox is offline; static Kotlin/XML/resource/bash assembly checks all passed).
+- **Version:** `0.6.0-unified` (`versionCode = 6`)
+- **Repository:** `farshaderis-oss/NOVA-AI-AGENT`
+- **Toolchain:** JDK 17 (`temurin`), Gradle `8.10.2`, AGP `8.8.2`, Kotlin `2.1.0`, KSP `2.1.0-1.0.29`, `compileSdk`/`targetSdk` `35`, `minSdk` `26`.
 
-## 20-Feature Honest Status Matrix
-| # | Capability | Status | Verification Note |
-|---|---|---|---|
-| 1 | Multi-turn Chat UI | Implemented | Static verified; CI build pending |
-| 2 | Voice Input (STT `fa-IR`/`en-US`) | Implemented | `VoiceEngine.kt` (`SpeechRecognizer`) |
-| 3 | Voice Output (TTS + barge-in) | Implemented | `VoiceEngine.kt` (`Handler` main thread safe) |
-| 4 | Local Memory & History (Room) | Implemented | 5 entities + DAOs wired |
-| 5 | 10-Stage Agent Orchestrator | Implemented | Tested in `Test_AgentOrchestrator.kt` |
-| 6 | Typed ToolRegistry & Contract | Implemented | Tested in `NovaStage4UnitTest.kt` |
-| 7 | Risk Policy & Approval Gate | Implemented | `HIGH`/`CRITICAL` gated via `CompletableDeferred` |
-| 8 | Kill Switch (Cancel All) | Implemented | Cancels active jobs & approval gates |
-| 9 | Default Assistant Role | Limited by Android | Manual `ROLE_ASSISTANT` user opt-in |
-| 10 | Always-on Wake-word | Limited by Android | OEM & background battery restrictions |
-| 11 | Notification Reader | Limited by Android | Optional `NotificationListenerService` (local buffer) |
-| 12 | Screen Capture (`MediaProjection`) | Limited by Android | Per-session consent required (Android 14+) |
-| 13 | Persian On-device OCR | Limited by Android | ML Kit lacks Persian; uses Gemini Multimodal |
-| 14 | Camera & Image Multimodal | Implemented | `MediaHelper.kt` (`FileProvider`, Base64 cap) |
-| 15 | Cross-app UI Automation | Limited by Android | Play policy restrictions on `AccessibilityService` |
-| 16 | Open Apps & Safe Intents | Implemented | `SystemControlTools.kt` (no auto-call/send) |
-| 17 | Messaging / SMS Draft | Implemented | `ACTION_SENDTO` draft only (no auto-send) |
-| 18 | Background Tasks (`WorkManager`) | Implemented | `ExistingWorkPolicy.KEEP`, retry, cancel |
-| 19 | Payments & Critical Actions | Limited by Android | Hard-gated; never executed autonomously |
-| 20 | Audit Logs & Diagnostics | Implemented | Room run/step logs + `AUDIT_REPORT_FA.md` |
+## Integrated Capabilities
+1. **OpenRouter Unified API + Auto-Failover:**
+   - Single encrypted key (`sk-or-v1-...`) stored via `SecureStorageManager` (AES-256-GCM / Android Keystore).
+   - `OpenRouterProvider.kt` + `FallbackChainManager.kt` auto-rotate on HTTP `429`, `402`, `404`, `502`, `503`, `504`, or network timeouts with per-model cooldown tracking.
+   - Live free-model refresh (`GET https://openrouter.ai/api/v1/models` filtering `:free`).
+   - Subtle per-message model metadata & failover count indicator in `ChatScreen`.
+2. **Local / LAN OpenAI-Compatible Servers:**
+   - Presets in `OpenAiCompatibleProvider.kt`: Ollama (`:11434`), FreeLLMAPI (`:31415`), LM Studio (`:1234`), and Custom URL.
+3. **On-Device Offline Inference (Merged from `PersianLiteAgent`):**
+   - `com.google.mediapipe:tasks-genai:0.10.22` (`arm64-v8a` with graceful fallback on non-arm64 emulators).
+   - `LocalInferenceEngine.kt`, `LocalInferenceProvider.kt`, and `LocalModelsScreen.kt` (SAF import `.task`/`.bin`, Load/Unload/Delete, RAM indicator).
+4. **Prior Core & CI Fixes:**
+   - Room Database, DataStore, 10-stage `AgentOrchestrator`, ToolRegistry, VoiceEngine (`SpeechRecognizer` + `TextToSpeech` barge-in), MediaHelper, WorkManager, NotificationListenerService.
+   - Fixed all 2 quote-escape bugs (`AgentOrchestrator.kt`, `MemoryTools.kt`) and all 3 Kotlin regex-escape bugs (`AgentOrchestrator.kt`, `GeminiApiProvider.kt`, `WebTools.kt`).
+5. **Tests:**
+   - `NovaStateUnitTest.kt`, `NovaStage3UnitTest.kt`, `NovaStage4UnitTest.kt`, `NovaStage5UnitTest.kt`, `Test_AgentOrchestrator.kt`, `Test_OpenRouterFailover.kt`.

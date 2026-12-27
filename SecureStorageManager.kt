@@ -78,6 +78,16 @@ class SecureStorageManager(context: Context) {
     fun hasApiKey(): Boolean = hasSecret(KEY_GEMINI_API)
     fun clearApiKey() = removeSecret(KEY_GEMINI_API)
 
+    fun saveOpenRouterKey(apiKey: String) = saveSecret(KEY_OPENROUTER_API, apiKey.trim())
+    fun getOpenRouterKey(): String? = getSecret(KEY_OPENROUTER_API)
+    fun hasOpenRouterKey(): Boolean = hasSecret(KEY_OPENROUTER_API)
+    fun clearOpenRouterKey() = removeSecret(KEY_OPENROUTER_API)
+
+    fun saveLocalServerKey(apiKey: String) = saveSecret(KEY_LOCAL_SERVER_API, apiKey.trim())
+    fun getLocalServerKey(): String? = getSecret(KEY_LOCAL_SERVER_API)
+    fun hasLocalServerKey(): Boolean = hasSecret(KEY_LOCAL_SERVER_API)
+    fun clearLocalServerKey() = removeSecret(KEY_LOCAL_SERVER_API)
+
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "nova_ai_agent_master_aes_gcm_key"
@@ -85,5 +95,7 @@ class SecureStorageManager(context: Context) {
         private const val GCM_TAG_BITS = 128
         private const val PREFS_NAME = "nova_secure_vault"
         private const val KEY_GEMINI_API = "gemini_api_key"
+        private const val KEY_OPENROUTER_API = "openrouter_api_key"
+        private const val KEY_LOCAL_SERVER_API = "local_server_api_key"
     }
 }

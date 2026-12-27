@@ -307,7 +307,7 @@ class AgentOrchestrator(
         val q = request.lowercase()
         return when (tool.id) {
             "web_fetch_preview" -> {
-                val url = Regex("[invalid URL]").find(request)?.value.orEmpty()
+                val url = Regex("https://\\S+").find(request)?.value.orEmpty()
                 ToolInput(query = request, params = mapOf("url" to url))
             }
             "sys_launch_intent" -> {

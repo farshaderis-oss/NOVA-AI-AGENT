@@ -8,9 +8,16 @@ import androidx.lifecycle.viewModelScope
 import com.example.novaaiagent.agent.AgentOrchestrator
 import com.example.novaaiagent.agent.ToolRegistry
 import com.example.novaaiagent.core.ai.AiMessage
+import android.net.Uri
 import com.example.novaaiagent.core.ai.AiRequest
 import com.example.novaaiagent.core.ai.AiResult
+import com.example.novaaiagent.core.ai.FallbackModelEntry
+import com.example.novaaiagent.core.ai.LocalServerPreset
+import com.example.novaaiagent.core.ai.OpenRouterProvider
 import com.example.novaaiagent.core.ai.ProviderRegistry
+import com.example.novaaiagent.platform.localai.LocalEngineStatus
+import com.example.novaaiagent.platform.localai.LocalInferenceEngine
+import com.example.novaaiagent.platform.localai.LocalModelFile
 import com.example.novaaiagent.core.security.SecureStorageManager
 import com.example.novaaiagent.data.local.AgentRunEntity
 import com.example.novaaiagent.data.local.AgentStepEntity
@@ -53,7 +60,10 @@ class NovaStateHolder(
     private val secureStorage: SecureStorageManager? = null,
     private val preferencesStore: PreferencesStore? = null,
     private val providerRegistry: ProviderRegistry? = null,
-    private val toolRegistry: ToolRegistry? = null
+    private val toolRegistry: ToolRegistry? = null,
+    private val openRouterProvider: OpenRouterProvider? = null,
+    private val localInferenceEngine: LocalInferenceEngine? = null,
+    private val onLocalServerBaseUrlChanged: ((String) -> Unit)? = null
 ) : ViewModel() {
     private val orchestrator: AgentOrchestrator? = toolRegistry?.let {
         AgentOrchestrator(
@@ -67,8 +77,22 @@ class NovaStateHolder(
 
     private var activeConversationId: String = DEFAULT_CONVERSATION_ID
 
-    private val _settings = MutableStateFlow(NovaSettingsState(aiProvider = "gemini"))
+    private val _settings = MutableStateFlow(NovaSettingsState(aiProvider = "openrouter", selectedModel = "openrouter/free"))
     val settings: StateFlow<NovaSettingsState> = _settings.asStateFlow()
+
+    private val _emptyFallback = MutableStateFlow<List<FallbackModelEntry>>(emptyList())
+    val fallbackEntries: StateFlow<List<FallbackModelEntry>>
+        get() = openRouterProvider?.fallbackManager?.entries ?: _emptyFallback
+
+    private val _emptyLocalStatus = MutableStateFlow(LocalEngineStatus())
+    val localEngineStatus: StateFlow<LocalEngineStatus>
+        get() = localInferenceEngine?.status ?: _emptyLocalStatus
+
+    private val _emptyLocalModels = MutableStateFlow<List<LocalModelFile>>(emptyList())
+    val localModels: StateFlow<List<LocalModelFile>>
+        get() = localInferenceEngine?.models ?: _emptyLocalModels
+
+    private val messageModelMeta = mutableMapOf<String, Pair<String, Int>>()
 
     private val _connectionStatus = MutableStateFlow(ConnectionStatus.OFFLINE)
     val connectionStatus: StateFlow<ConnectionStatus> = _connectionStatus.asStateFlow()
@@ -120,7 +144,7 @@ class NovaStateHolder(
     private var messageObserverJob: Job? = null
 
     init {
-        if (secureStorage?.hasApiKey() == true) {
+        if (hasAnyConfiguredProvider()) {
             _settings.update { it.copy(apiConfigured = true) }
             _connectionStatus.value = ConnectionStatus.CONNECTED
         }
@@ -139,8 +163,9 @@ class NovaStateHolder(
         if (prefs != null) {
             viewModelScope.launch {
                 prefs.settingsFlow.collect { saved ->
-                    val hasKey = secureStorage?.hasApiKey() == true
-                    _settings.value = saved.copy(apiConfigured = hasKey)
+                    onLocalServerBaseUrlChanged?.invoke(saved.localServerBaseUrl)
+                    val configured = isProviderConfigured(saved.aiProvider)
+                    _settings.value = saved.copy(apiConfigured = configured)
                     _voiceState.update { it.copy(selectedLanguage = saved.language) }
                 }
             }
@@ -224,12 +249,15 @@ class NovaStateHolder(
                     )
                 } else {
                     _messages.value = rows.map {
+                        val meta = messageModelMeta[it.id]
                         ChatMessage(
                             id = it.id,
                             isUser = it.isUser,
                             text = it.text,
                             timestampLabel = it.timestampLabel,
-                            attachmentLabel = it.attachmentLabel
+                            attachmentLabel = it.attachmentLabel,
+                            modelUsed = meta?.first,
+                            failoverAttempts = meta?.second ?: 0
                         )
                     }
                 }
@@ -285,50 +313,225 @@ class NovaStateHolder(
         persistSettings()
     }
 
+    private fun hasAnyConfiguredProvider(): Boolean {
+        return secureStorage?.hasOpenRouterKey() == true ||
+            secureStorage?.hasApiKey() == true ||
+            localInferenceEngine?.status?.value?.loadedModelPath != null
+    }
+
+    private fun isProviderConfigured(providerId: String): Boolean {
+        return when (providerId) {
+            "openrouter" -> secureStorage?.hasOpenRouterKey() == true
+            "gemini" -> secureStorage?.hasApiKey() == true
+            "local_openai" -> _settings.value.localServerBaseUrl.isNotBlank()
+            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelPath != null
+            else -> hasAnyConfiguredProvider()
+        }
+    }
+
+    private fun activeKeyForProvider(providerId: String): String {
+        return when (providerId) {
+            "openrouter" -> secureStorage?.getOpenRouterKey().orEmpty()
+            "gemini" -> secureStorage?.getApiKey().orEmpty()
+            "local_openai" -> secureStorage?.getLocalServerKey().orEmpty()
+            else -> ""
+        }
+    }
+
     fun updateProvider(providerId: String) {
-        _settings.update { it.copy(aiProvider = providerId) }
+        val nextModel = when (providerId) {
+            "openrouter" -> _settings.value.openRouterModel
+            "gemini" -> if (_settings.value.selectedModel.startsWith("gemini")) _settings.value.selectedModel else "gemini-2.5-flash"
+            "local_openai" -> _settings.value.localServerModel
+            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName ?: "on-device-mediapipe"
+            else -> _settings.value.selectedModel
+        }
+        _settings.update {
+            it.copy(
+                aiProvider = providerId,
+                selectedModel = nextModel,
+                apiConfigured = isProviderConfigured(providerId)
+            )
+        }
         persistSettings()
     }
 
     fun updateModel(model: String) {
-        _settings.update { it.copy(selectedModel = model) }
+        _settings.update {
+            if (it.aiProvider == "openrouter") {
+                it.copy(selectedModel = model, openRouterModel = model)
+            } else if (it.aiProvider == "local_openai") {
+                it.copy(selectedModel = model, localServerModel = model)
+            } else {
+                it.copy(selectedModel = model)
+            }
+        }
         persistSettings()
     }
 
     fun saveApiKey(rawKey: String) {
         val clean = rawKey.trim()
         secureStorage?.saveApiKey(clean)
-        val hasKey = clean.isNotEmpty()
-        _settings.update { it.copy(apiConfigured = hasKey) }
-        _connectionStatus.value = if (hasKey) ConnectionStatus.OFFLINE else ConnectionStatus.OFFLINE
-        _connectionMessage.value = if (hasKey) {
-            if (_settings.value.language == AppLanguage.FA) "کلید با AES-256-GCM در Keystore ذخیره شد." else "Key encrypted in Android Keystore (AES-256-GCM)."
+        _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
+        _connectionStatus.value = ConnectionStatus.OFFLINE
+        _connectionMessage.value = if (clean.isNotEmpty()) {
+            if (_settings.value.language == AppLanguage.FA) "کلید Gemini با AES-256-GCM ذخیره شد." else "Gemini key encrypted in Android Keystore."
         } else {
-            if (_settings.value.language == AppLanguage.FA) "کلید حذف شد." else "API key cleared."
+            if (_settings.value.language == AppLanguage.FA) "کلید Gemini حذف شد." else "Gemini key cleared."
         }
         persistSettings()
     }
 
     fun clearApiKey() {
         secureStorage?.clearApiKey()
-        _settings.update { it.copy(apiConfigured = false) }
+        _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
         _connectionStatus.value = ConnectionStatus.OFFLINE
-        _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "کلید از Keystore پاک شد." else "API key removed from Keystore."
+        _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "کلید Gemini پاک شد." else "Gemini key removed."
         persistSettings()
     }
 
+    fun saveOpenRouterKey(rawKey: String) {
+        val clean = rawKey.trim()
+        secureStorage?.saveOpenRouterKey(clean)
+        _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
+        _connectionStatus.value = ConnectionStatus.OFFLINE
+        _connectionMessage.value = if (clean.isNotEmpty()) {
+            if (_settings.value.language == AppLanguage.FA) "کلید OpenRouter با AES-256-GCM ذخیره شد." else "OpenRouter key encrypted in Keystore."
+        } else {
+            if (_settings.value.language == AppLanguage.FA) "کلید OpenRouter حذف شد." else "OpenRouter key cleared."
+        }
+        persistSettings()
+    }
+
+    fun clearOpenRouterKey() {
+        secureStorage?.clearOpenRouterKey()
+        _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
+        _connectionStatus.value = ConnectionStatus.OFFLINE
+        _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "کلید OpenRouter پاک شد." else "OpenRouter key removed."
+        persistSettings()
+    }
+
+    fun updateLocalServerPreset(preset: LocalServerPreset) {
+        onLocalServerBaseUrlChanged?.invoke(preset.defaultBaseUrl)
+        _settings.update {
+            it.copy(
+                localServerPreset = preset.id,
+                localServerBaseUrl = preset.defaultBaseUrl,
+                localServerModel = preset.defaultModel,
+                selectedModel = if (it.aiProvider == "local_openai") preset.defaultModel else it.selectedModel
+            )
+        }
+        persistSettings()
+    }
+
+    fun updateLocalServerBaseUrl(url: String) {
+        val clean = url.trim()
+        onLocalServerBaseUrlChanged?.invoke(clean)
+        _settings.update { it.copy(localServerBaseUrl = clean, apiConfigured = isProviderConfigured(it.aiProvider)) }
+        persistSettings()
+    }
+
+    fun updateLocalServerModel(model: String) {
+        val clean = model.trim()
+        _settings.update {
+            it.copy(
+                localServerModel = clean,
+                selectedModel = if (it.aiProvider == "local_openai") clean else it.selectedModel
+            )
+        }
+        persistSettings()
+    }
+
+    fun saveLocalServerKey(rawKey: String) {
+        secureStorage?.saveLocalServerKey(rawKey.trim())
+    }
+
+    fun refreshOpenRouterFreeModels() {
+        val provider = openRouterProvider ?: return
+        val key = secureStorage?.getOpenRouterKey().orEmpty()
+        val isFa = _settings.value.language == AppLanguage.FA
+        _connectionStatus.value = ConnectionStatus.TESTING
+        _connectionMessage.value = if (isFa) "در حال دریافت لیست مدل‌های رایگان OpenRouter…" else "Fetching free models from OpenRouter…"
+        viewModelScope.launch {
+            when (val res = provider.fetchFreeModels(key)) {
+                is AiResult.Success -> {
+                    provider.fallbackManager.replaceWithLiveFreeModels(res.data)
+                    _connectionStatus.value = ConnectionStatus.CONNECTED
+                    _connectionMessage.value = if (isFa) {
+                        "${res.data.size} مدل رایگان به‌روز شد."
+                    } else {
+                        "Updated ${res.data.size} free models."
+                    }
+                }
+                is AiResult.Failure -> {
+                    _connectionStatus.value = ConnectionStatus.ERROR
+                    _connectionMessage.value = if (isFa) res.messageFa else res.messageEn
+                }
+            }
+        }
+    }
+
+    fun moveFallbackUp(modelId: String) {
+        openRouterProvider?.fallbackManager?.moveUp(modelId)
+    }
+
+    fun moveFallbackDown(modelId: String) {
+        openRouterProvider?.fallbackManager?.moveDown(modelId)
+    }
+
+    fun toggleFallbackEnabled(modelId: String) {
+        openRouterProvider?.fallbackManager?.toggleEnabled(modelId)
+    }
+
+    fun resetFallbackCooldowns() {
+        openRouterProvider?.fallbackManager?.resetCooldowns()
+    }
+
+    fun refreshLocalModels() {
+        localInferenceEngine?.refresh()
+    }
+
+    fun importLocalModel(uri: Uri, displayName: String) {
+        val engine = localInferenceEngine ?: return
+        viewModelScope.launch {
+            engine.importModel(uri, displayName)
+        }
+    }
+
+    fun loadLocalModel(modelPath: String) {
+        val engine = localInferenceEngine ?: return
+        viewModelScope.launch {
+            val ok = engine.loadModel(modelPath)
+            if (ok) {
+                _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
+                persistSettings()
+            }
+        }
+    }
+
+    fun unloadLocalModel() {
+        localInferenceEngine?.unloadModel()
+        _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
+        persistSettings()
+    }
+
+    fun deleteLocalModel(modelPath: String) {
+        localInferenceEngine?.deleteModel(modelPath)
+    }
+
     fun testApiConnection() {
-        val provider = providerRegistry?.get(_settings.value.aiProvider) ?: providerRegistry?.defaultProvider()
-        val key = secureStorage?.getApiKey().orEmpty()
+        val providerId = _settings.value.aiProvider
+        val provider = providerRegistry?.get(providerId) ?: providerRegistry?.defaultProvider()
+        val key = activeKeyForProvider(providerId)
         val isFa = _settings.value.language == AppLanguage.FA
         if (provider == null) {
             _connectionStatus.value = ConnectionStatus.ERROR
             _connectionMessage.value = if (isFa) "هیچ Provider فعالی ثبت نشده است." else "No AI provider registered."
             return
         }
-        if (key.isBlank()) {
+        if ((providerId == "openrouter" || providerId == "gemini") && key.isBlank()) {
             _connectionStatus.value = ConnectionStatus.ERROR
-            _connectionMessage.value = if (isFa) "ابتدا کلید API را ذخیره کنید." else "Save an API key first."
+            _connectionMessage.value = if (isFa) "ابتدا کلید API مربوط به این سرویس را ذخیره کنید." else "Save an API key for this provider first."
             return
         }
         _connectionStatus.value = ConnectionStatus.TESTING
@@ -423,12 +626,16 @@ class NovaStateHolder(
             )
             database.messageDao().upsert(userEntity)
 
-            val apiKey = secureStorage?.getApiKey().orEmpty()
-            val provider = providerRegistry?.get(_settings.value.aiProvider) ?: providerRegistry?.defaultProvider()
+            val activeProviderId = _settings.value.aiProvider
+            val apiKey = activeKeyForProvider(activeProviderId)
+            val provider = providerRegistry?.get(activeProviderId) ?: providerRegistry?.defaultProvider()
+            val canCallWithoutKey = activeProviderId == "local_openai" || activeProviderId == "local_mediapipe"
             val replyText: String
             val usedTokens: Int
+            var answeredModel: String? = null
+            var failoverCount = 0
 
-            if (provider != null && apiKey.isNotBlank()) {
+            if (provider != null && (apiKey.isNotBlank() || canCallWithoutKey)) {
                 val sysPrompt = if (isFa) {
                     "تو NOVA، دستیار هوشمند اندروید هستی. دقیق، فنی و به زبان فارسی پاسخ بده."
                 } else {
@@ -446,6 +653,8 @@ class NovaStateHolder(
                     is AiResult.Success -> {
                         replyText = result.data.text
                         usedTokens = result.data.usage.totalTokens
+                        answeredModel = result.data.model
+                        failoverCount = result.data.failoverAttempts
                         _connectionStatus.value = ConnectionStatus.CONNECTED
                         _connectionMessage.value = ""
                     }
@@ -458,16 +667,20 @@ class NovaStateHolder(
                 }
             } else {
                 replyText = if (isFa) {
-                    "پیام شما در Room ذخیره شد. برای دریافت پاسخ واقعی Gemini، کلید API را در تنظیمات > پیکربندی API وارد کنید."
+                    "پیام شما در Room ذخیره شد. کلید OpenRouter (sk-or-v1-...) یا Gemini را در تنظیمات وارد کنید، یا از مدل آفلاین / سرور Ollama استفاده کنید."
                 } else {
-                    "Message saved to Room. Add a Gemini API key in Settings > API Configuration for live replies."
+                    "Message saved to Room. Add an OpenRouter/Gemini key in Settings, or switch to Ollama / On-Device MediaPipe."
                 }
                 usedTokens = 0
             }
 
+            val assistantMsgId = "a-${UUID.randomUUID()}"
+            if (answeredModel != null) {
+                messageModelMeta[assistantMsgId] = answeredModel to failoverCount
+            }
             database.messageDao().upsert(
                 MessageEntity(
-                    id = "a-${UUID.randomUUID()}",
+                    id = assistantMsgId,
                     conversationId = activeConversationId,
                     isUser = false,
                     text = replyText,
@@ -894,7 +1107,10 @@ class NovaStateHolder(
             secureStorage: SecureStorageManager,
             preferencesStore: PreferencesStore,
             providerRegistry: ProviderRegistry,
-            toolRegistry: ToolRegistry
+            toolRegistry: ToolRegistry,
+            openRouterProvider: OpenRouterProvider? = null,
+            localInferenceEngine: LocalInferenceEngine? = null,
+            onLocalServerBaseUrlChanged: ((String) -> Unit)? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -903,7 +1119,10 @@ class NovaStateHolder(
                     secureStorage = secureStorage,
                     preferencesStore = preferencesStore,
                     providerRegistry = providerRegistry,
-                    toolRegistry = toolRegistry
+                    toolRegistry = toolRegistry,
+                    openRouterProvider = openRouterProvider,
+                    localInferenceEngine = localInferenceEngine,
+                    onLocalServerBaseUrlChanged = onLocalServerBaseUrlChanged
                 ) as T
             }
         }

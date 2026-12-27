@@ -3,10 +3,14 @@ package com.example.novaaiagent
 import android.app.Application
 import com.example.novaaiagent.agent.ToolRegistry
 import com.example.novaaiagent.core.ai.GeminiApiProvider
+import com.example.novaaiagent.core.ai.LocalInferenceProvider
+import com.example.novaaiagent.core.ai.OpenAiCompatibleProvider
+import com.example.novaaiagent.core.ai.OpenRouterProvider
 import com.example.novaaiagent.core.ai.ProviderRegistry
 import com.example.novaaiagent.core.security.SecureStorageManager
 import com.example.novaaiagent.data.local.NovaDatabase
 import com.example.novaaiagent.data.preferences.PreferencesStore
+import com.example.novaaiagent.platform.localai.LocalInferenceEngine
 import com.example.novaaiagent.platform.tools.BatteryStatusTool
 import com.example.novaaiagent.platform.tools.DeviceInfoTool
 import com.example.novaaiagent.platform.tools.LaunchIntentActionTool
@@ -23,17 +27,40 @@ class NovaApp : Application() {
         private set
     lateinit var preferencesStore: PreferencesStore
         private set
+    lateinit var localInferenceEngine: LocalInferenceEngine
+        private set
+    lateinit var openRouterProvider: OpenRouterProvider
+        private set
     lateinit var providerRegistry: ProviderRegistry
         private set
     lateinit var toolRegistry: ToolRegistry
         private set
+
+    @Volatile
+    var currentLocalServerBaseUrl: String = "http://127.0.0.1:11434/v1"
 
     override fun onCreate() {
         super.onCreate()
         database = NovaDatabase.getInstance(this)
         secureStorage = SecureStorageManager(this)
         preferencesStore = PreferencesStore(this)
-        providerRegistry = ProviderRegistry(listOf(GeminiApiProvider()))
+        localInferenceEngine = LocalInferenceEngine(this)
+        openRouterProvider = OpenRouterProvider()
+
+        val localOpenAiProvider = OpenAiCompatibleProvider(
+            baseUrlProvider = { currentLocalServerBaseUrl }
+        )
+        val localMediaPipeProvider = LocalInferenceProvider(localInferenceEngine)
+
+        providerRegistry = ProviderRegistry(
+            listOf(
+                openRouterProvider,
+                GeminiApiProvider(),
+                localOpenAiProvider,
+                localMediaPipeProvider
+            )
+        )
+
         toolRegistry = ToolRegistry(
             listOf(
                 BatteryStatusTool(this),

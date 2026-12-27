@@ -23,7 +23,8 @@ data class AiUsage(
 data class AiResponse(
     val text: String,
     val model: String,
-    val usage: AiUsage
+    val usage: AiUsage,
+    val failoverAttempts: Int = 0
 )
 
 sealed class AiResult<out T> {

@@ -12,19 +12,22 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedTextField
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -40,14 +43,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.BuildConfig
+import com.example.novaaiagent.core.ai.LocalServerPreset
 import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.NovaSettingsState
 import com.example.novaaiagent.domain.model.SettingsSection
 import com.example.novaaiagent.platform.NovaPermissions
 import com.example.novaaiagent.platform.media.ScreenCapturePolicy
+import com.example.novaaiagent.ui.theme.NovaAmber
+import com.example.novaaiagent.ui.theme.NovaTeal
 import com.example.novaaiagent.worker.BackgroundTaskScheduler
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -55,6 +63,7 @@ import com.example.novaaiagent.worker.BackgroundTaskScheduler
 fun SettingsScreen(
     stateHolder: NovaStateHolder,
     settings: NovaSettingsState,
+    onOpenLocalModels: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -83,13 +92,15 @@ fun SettingsScreen(
             items(SettingsSection.entries, key = { it.id }) { section ->
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(16.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { activeSection = section }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -140,11 +151,15 @@ fun SettingsScreen(
     activeSection?.let { section ->
         SettingsSectionDialog(
             section = section,
-            settings = settings,
             stateHolder = stateHolder,
+            settings = settings,
             isFa = isFa,
+            permissionsList = remember { NovaPermissions.checkAll(context) },
             onOpenAppSettings = { NovaPermissions.openAppSettings(context) },
-            permissionsList = NovaPermissions.getAllStatuses(context),
+            onOpenLocalModels = {
+                activeSection = null
+                onOpenLocalModels()
+            },
             onDismiss = { activeSection = null }
         )
     }
@@ -153,46 +168,95 @@ fun SettingsScreen(
 @Composable
 private fun SettingsSectionDialog(
     section: SettingsSection,
-    settings: NovaSettingsState,
     stateHolder: NovaStateHolder,
+    settings: NovaSettingsState,
     isFa: Boolean,
-    onOpenAppSettings: () -> Unit,
     permissionsList: List<com.example.novaaiagent.platform.PermissionStatus>,
+    onOpenAppSettings: () -> Unit,
+    onOpenLocalModels: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (isFa) section.titleFa else section.titleEn) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 when (section) {
                     SettingsSection.AI_PROVIDER -> {
-                        listOf("Gemini (Proxy-Ready)", "Vertex AI Enterprise", "Local Simulation").forEach { provider ->
+                        val options = listOf(
+                            "openrouter" to (if (isFa) "OpenRouter (مدل‌های رایگان + Failover خودکار)" else "OpenRouter (Free Models + Auto-Failover)"),
+                            "gemini" to (if (isFa) "Google Gemini (مستقیم)" else "Google Gemini (Direct API)"),
+                            "local_openai" to (if (isFa) "سرور محلی / شبکه LAN (Ollama / LM Studio / FreeLLMAPI)" else "Local / LAN Server (OpenAI-Compatible)"),
+                            "local_mediapipe" to (if (isFa) "اجرای کاملاً آفلاین روی گوشی (MediaPipe)" else "On-Device Offline (MediaPipe)")
+                        )
+                        options.forEach { (id, label) ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { stateHolder.updateProvider(provider) }
+                                    .clickable { stateHolder.updateProvider(id) }
                             ) {
-                                RadioButton(selected = settings.aiProvider == provider, onClick = { stateHolder.updateProvider(provider) })
-                                Text(provider)
+                                RadioButton(
+                                    selected = settings.aiProvider == id,
+                                    onClick = { stateHolder.updateProvider(id) }
+                                )
+                                Text(label, style = MaterialTheme.typography.bodyMedium)
                             }
                         }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        TextButton(onClick = onOpenLocalModels) {
+                            Text(if (isFa) "مدیریت مدل‌های آفلاین (.task / .bin)" else "Manage Offline Models (.task / .bin)")
+                        }
                     }
+
                     SettingsSection.API_CONFIG -> {
                         val connectionStatus by stateHolder.connectionStatus.collectAsStateWithLifecycle()
                         val connectionMessage by stateHolder.connectionMessage.collectAsStateWithLifecycle()
-                        var apiKeyInput by remember { mutableStateOf("") }
+                        var openRouterKeyInput by remember { mutableStateOf("") }
+                        var geminiKeyInput by remember { mutableStateOf("") }
+                        var localUrlInput by remember(settings.localServerBaseUrl) { mutableStateOf(settings.localServerBaseUrl) }
+                        var localModelInput by remember(settings.localServerModel) { mutableStateOf(settings.localServerModel) }
+                        var localKeyInput by remember { mutableStateOf("") }
+
                         Text(
                             text = if (isFa) {
-                                "کلید API با رمزنگاری AES-256-GCM در Android Keystore ذخیره می‌شود و هرگز داخل کد یا APK قرار نمی‌گیرد."
+                                "همه کلیدها با رمزنگاری AES-256-GCM در Android Keystore ذخیره می‌شوند و هرگز داخل کد یا APK قرار نمی‌گیرند."
                             } else {
-                                "Your API key is encrypted with AES-256-GCM inside Android Keystore and never embedded in the APK."
-                            }
+                                "All keys are encrypted with AES-256-GCM in Android Keystore and never hardcoded in the APK."
+                            },
+                            style = MaterialTheme.typography.bodySmall
                         )
+
+                        HorizontalDivider()
+                        Text("OpenRouter (sk-or-v1-...)", style = MaterialTheme.typography.titleSmall)
                         OutlinedTextField(
-                            value = apiKeyInput,
-                            onValueChange = { apiKeyInput = it },
+                            value = openRouterKeyInput,
+                            onValueChange = { openRouterKeyInput = it },
+                            label = { Text(if (isFa) "کلید OpenRouter API" else "OpenRouter API Key") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                stateHolder.saveOpenRouterKey(openRouterKeyInput)
+                                openRouterKeyInput = ""
+                            }) {
+                                Text(if (isFa) "ذخیره" else "Save")
+                            }
+                            TextButton(onClick = { stateHolder.clearOpenRouterKey() }) {
+                                Text(if (isFa) "حذف" else "Clear")
+                            }
+                        }
+
+                        HorizontalDivider()
+                        Text("Google Gemini", style = MaterialTheme.typography.titleSmall)
+                        OutlinedTextField(
+                            value = geminiKeyInput,
+                            onValueChange = { geminiKeyInput = it },
                             label = { Text(if (isFa) "کلید Gemini API" else "Gemini API Key") },
                             visualTransformation = PasswordVisualTransformation(),
                             singleLine = true,
@@ -200,40 +264,180 @@ private fun SettingsSectionDialog(
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = {
-                                stateHolder.saveApiKey(apiKeyInput)
-                                apiKeyInput = ""
+                                stateHolder.saveApiKey(geminiKeyInput)
+                                geminiKeyInput = ""
                             }) {
-                                Text(if (isFa) "ذخیره امن" else "Save")
+                                Text(if (isFa) "ذخیره" else "Save")
                             }
-                            TextButton(onClick = { stateHolder.testApiConnection() }) {
-                                Text(if (isFa) "تست اتصال" else "Test Connection")
-                            }
-                        }
-                        if (settings.apiConfigured) {
                             TextButton(onClick = { stateHolder.clearApiKey() }) {
-                                Text(if (isFa) "حذف کلید ذخیره‌شده" else "Clear Stored Key")
+                                Text(if (isFa) "حذف" else "Clear")
                             }
                         }
-                        Text(
-                            text = (if (isFa) "وضعیت: ${connectionStatus.labelFa}" else "Status: ${connectionStatus.labelEn}") +
-                                if (connectionMessage.isNotBlank()) "\n$connectionMessage" else "",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                    SettingsSection.MODEL_SELECTION -> {
-                        listOf("gemini-2.5-flash", "gemini-2.5-pro", "on-device-fallback").forEach { model ->
+
+                        HorizontalDivider()
+                        Text(if (isFa) "سرور محلی / شبکه LAN" else "Local / LAN Server", style = MaterialTheme.typography.titleSmall)
+                        LocalServerPreset.entries.forEach { preset ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { stateHolder.updateModel(model) }
+                                    .clickable { stateHolder.updateLocalServerPreset(preset) }
                             ) {
-                                RadioButton(selected = settings.selectedModel == model, onClick = { stateHolder.updateModel(model) })
-                                Text(model)
+                                RadioButton(
+                                    selected = settings.localServerPreset == preset.id,
+                                    onClick = { stateHolder.updateLocalServerPreset(preset) }
+                                )
+                                Text(preset.label, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        OutlinedTextField(
+                            value = localUrlInput,
+                            onValueChange = { localUrlInput = it },
+                            label = { Text("Base URL") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = localModelInput,
+                            onValueChange = { localModelInput = it },
+                            label = { Text(if (isFa) "نام مدل محلی" else "Local Model Name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        OutlinedTextField(
+                            value = localKeyInput,
+                            onValueChange = { localKeyInput = it },
+                            label = { Text(if (isFa) "کلید اختیاری سرور" else "Optional Server Key") },
+                            visualTransformation = PasswordVisualTransformation(),
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                stateHolder.updateLocalServerBaseUrl(localUrlInput)
+                                stateHolder.updateLocalServerModel(localModelInput)
+                                if (localKeyInput.isNotBlank()) {
+                                    stateHolder.saveLocalServerKey(localKeyInput)
+                                    localKeyInput = ""
+                                }
+                            }) {
+                                Text(if (isFa) "ثبت سرور" else "Save Server")
+                            }
+                            TextButton(onClick = { stateHolder.testApiConnection() }) {
+                                Text(if (isFa) "تست اتصال" else "Test")
+                            }
+                        }
+
+                        Text(
+                            text = (if (isFa) "وضعیت: ${connectionStatus.labelFa}" else "Status: ${connectionStatus.labelEn}") +
+                                if (connectionMessage.isNotBlank()) "\n$connectionMessage" else "",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
+                    SettingsSection.MODEL_SELECTION -> {
+                        val fallbackEntries by stateHolder.fallbackEntries.collectAsStateWithLifecycle()
+                        val now = System.currentTimeMillis()
+                        if (settings.aiProvider == "openrouter") {
+                            Text(
+                                text = if (isFa) {
+                                    "صف Failover خودکار: در خطای 429/402/404/502/503/504 یا timeout، مدل بعدی بدون وقفه انتخاب می‌شود."
+                                } else {
+                                    "Auto-Failover Queue: rotates automatically on HTTP 429/402/404/502/503/504 or timeouts."
+                                },
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(onClick = { stateHolder.refreshOpenRouterFreeModels() }) {
+                                    Text(if (isFa) "به‌روزرسانی رایگان‌ها" else "Refresh Free")
+                                }
+                                TextButton(onClick = { stateHolder.resetFallbackCooldowns() }) {
+                                    Text(if (isFa) "ریست Cooldown" else "Reset Cooldown")
+                                }
+                            }
+                            fallbackEntries.forEach { entry ->
+                                val inCooldown = entry.cooldownUntilMillis > now
+                                val remainSec = ((entry.cooldownUntilMillis - now) / 1000L).coerceAtLeast(0L)
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Column(modifier = Modifier.padding(8.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            RadioButton(
+                                                selected = settings.openRouterModel == entry.id,
+                                                onClick = { stateHolder.updateModel(entry.id) }
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(entry.label, style = MaterialTheme.typography.bodySmall)
+                                                Text(
+                                                    text = if (inCooldown) {
+                                                        if (isFa) "خنک‌سازی: ${remainSec}s" else "Cooldown: ${remainSec}s"
+                                                    } else {
+                                                        entry.id
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (inCooldown) NovaAmber else NovaTeal
+                                                )
+                                            }
+                                            Switch(
+                                                checked = entry.enabled,
+                                                onCheckedChange = { stateHolder.toggleFallbackEnabled(entry.id) }
+                                            )
+                                        }
+                                        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                            IconButton(onClick = { stateHolder.moveFallbackUp(entry.id) }) {
+                                                Icon(Icons.Rounded.ArrowUpward, contentDescription = "Move up")
+                                            }
+                                            IconButton(onClick = { stateHolder.moveFallbackDown(entry.id) }) {
+                                                Icon(Icons.Rounded.ArrowDownward, contentDescription = "Move down")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (settings.aiProvider == "gemini") {
+                            listOf("gemini-2.5-flash", "gemini-2.5-pro").forEach { model ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { stateHolder.updateModel(model) }
+                                ) {
+                                    RadioButton(
+                                        selected = settings.selectedModel == model,
+                                        onClick = { stateHolder.updateModel(model) }
+                                    )
+                                    Text(model)
+                                }
+                            }
+                        } else if (settings.aiProvider == "local_openai") {
+                            listOf("llama3.2", "qwen2.5:3b", "gemma3:4b", "local-model").forEach { model ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { stateHolder.updateModel(model) }
+                                ) {
+                                    RadioButton(
+                                        selected = settings.selectedModel == model,
+                                        onClick = { stateHolder.updateModel(model) }
+                                    )
+                                    Text(model)
+                                }
+                            }
+                        } else {
+                            TextButton(onClick = onOpenLocalModels) {
+                                Text(if (isFa) "بازکردن صفحه مدل‌های آفلاین" else "Open Offline Models Screen")
                             }
                         }
                     }
+
                     SettingsSection.VOICE_SETTINGS -> {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -291,7 +495,7 @@ private fun SettingsSectionDialog(
                         Text("NOVA AI AGENT ANDROID")
                         Text("Package: ${BuildConfig.APPLICATION_ID}")
                         Text("Version: ${BuildConfig.VERSION_NAME}")
-                        Text("Layout: Root-flat Stage 2 UI")
+                        Text("Layout: Root-flat Unified v0.6.0")
                     }
                     SettingsSection.DIAGNOSTICS -> {
                         NovaPermissions.getDeviceDiagnostics().forEach { (k, v) ->

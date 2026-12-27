@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoCamera
+import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.DrawerValue
@@ -77,6 +78,7 @@ fun ChatScreen(
     settings: NovaSettingsState,
     onOpenAgent: (String) -> Unit,
     onOpenVoice: () -> Unit,
+    onOpenLocalModels: () -> Unit,
     onOpenTools: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -167,6 +169,15 @@ fun ChatScreen(
                         onClick = {
                             scope.launch { drawerState.close() }
                             onOpenHistory()
+                        }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text(if (isFa) "مدل‌های آفلاین" else "Offline Models") },
+                        icon = { Icon(Icons.Rounded.CloudOff, contentDescription = null) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenLocalModels()
                         }
                     )
                     NavigationDrawerItem(
@@ -424,7 +435,22 @@ private fun ChatBubble(message: ChatMessage) {
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(modifier = Modifier.height(4.dp))
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (!message.isUser && !message.modelUsed.isNullOrBlank()) {
+                        val failoverTag = if (message.failoverAttempts > 0) " • ↻${message.failoverAttempts}" else ""
+                        Text(
+                            text = "${message.modelUsed}$failoverTag",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            maxLines = 1
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.height(0.dp))
+                    }
                     Text(
                         text = message.timestampLabel,
                         style = MaterialTheme.typography.labelMedium,

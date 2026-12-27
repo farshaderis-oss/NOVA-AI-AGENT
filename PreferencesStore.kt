@@ -21,9 +21,13 @@ class PreferencesStore(context: Context) {
         NovaSettingsState(
             isDarkTheme = prefs[KEY_DARK_THEME] ?: true,
             language = if (prefs[KEY_LANGUAGE] == AppLanguage.EN.code) AppLanguage.EN else AppLanguage.FA,
-            aiProvider = prefs[KEY_PROVIDER] ?: "gemini",
-            selectedModel = prefs[KEY_MODEL] ?: "gemini-2.5-flash",
+            aiProvider = prefs[KEY_PROVIDER] ?: "openrouter",
+            selectedModel = prefs[KEY_MODEL] ?: "openrouter/free",
             apiConfigured = prefs[KEY_API_CONFIGURED] ?: false,
+            openRouterModel = prefs[KEY_OPENROUTER_MODEL] ?: "openrouter/free",
+            localServerPreset = prefs[KEY_LOCAL_PRESET] ?: "ollama",
+            localServerBaseUrl = prefs[KEY_LOCAL_BASE_URL] ?: "http://127.0.0.1:11434/v1",
+            localServerModel = prefs[KEY_LOCAL_MODEL] ?: "llama3.2",
             voiceAutoSpeak = prefs[KEY_VOICE_AUTO_SPEAK] ?: true,
             memoryEnabled = prefs[KEY_MEMORY_ENABLED] ?: true,
             notificationsEnabled = prefs[KEY_NOTIFICATIONS] ?: true,
@@ -44,6 +48,10 @@ class PreferencesStore(context: Context) {
             prefs[KEY_PROVIDER] = state.aiProvider
             prefs[KEY_MODEL] = state.selectedModel
             prefs[KEY_API_CONFIGURED] = state.apiConfigured
+            prefs[KEY_OPENROUTER_MODEL] = state.openRouterModel
+            prefs[KEY_LOCAL_PRESET] = state.localServerPreset
+            prefs[KEY_LOCAL_BASE_URL] = state.localServerBaseUrl
+            prefs[KEY_LOCAL_MODEL] = state.localServerModel
             prefs[KEY_VOICE_AUTO_SPEAK] = state.voiceAutoSpeak
             prefs[KEY_MEMORY_ENABLED] = state.memoryEnabled
             prefs[KEY_NOTIFICATIONS] = state.notificationsEnabled
@@ -65,6 +73,10 @@ class PreferencesStore(context: Context) {
         private val KEY_PROVIDER = stringPreferencesKey("ai_provider")
         private val KEY_MODEL = stringPreferencesKey("selected_model")
         private val KEY_API_CONFIGURED = booleanPreferencesKey("api_configured")
+        private val KEY_OPENROUTER_MODEL = stringPreferencesKey("openrouter_model")
+        private val KEY_LOCAL_PRESET = stringPreferencesKey("local_server_preset")
+        private val KEY_LOCAL_BASE_URL = stringPreferencesKey("local_server_base_url")
+        private val KEY_LOCAL_MODEL = stringPreferencesKey("local_server_model")
         private val KEY_VOICE_AUTO_SPEAK = booleanPreferencesKey("voice_auto_speak")
         private val KEY_MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
         private val KEY_NOTIFICATIONS = booleanPreferencesKey("notifications_enabled")

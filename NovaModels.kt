@@ -60,7 +60,9 @@ data class ChatMessage(
     val isUser: Boolean,
     val text: String,
     val timestampLabel: String,
-    val attachmentLabel: String? = null
+    val attachmentLabel: String? = null,
+    val modelUsed: String? = null,
+    val failoverAttempts: Int = 0
 )
 
 data class ConversationSummary(
@@ -137,9 +139,13 @@ data class HistoryRecord(
 data class NovaSettingsState(
     val isDarkTheme: Boolean = true,
     val language: AppLanguage = AppLanguage.FA,
-    val aiProvider: String = "Gemini (Proxy-Ready)",
-    val selectedModel: String = "gemini-2.5-flash",
+    val aiProvider: String = "openrouter",
+    val selectedModel: String = "openrouter/free",
     val apiConfigured: Boolean = false,
+    val openRouterModel: String = "openrouter/free",
+    val localServerPreset: String = "ollama",
+    val localServerBaseUrl: String = "http://127.0.0.1:11434/v1",
+    val localServerModel: String = "llama3.2",
     val voiceAutoSpeak: Boolean = true,
     val memoryEnabled: Boolean = true,
     val notificationsEnabled: Boolean = true,
@@ -155,9 +161,9 @@ enum class SettingsSection(
     val subtitleFa: String,
     val subtitleEn: String
 ) {
-    AI_PROVIDER("ai_provider", "ارائه‌دهنده هوش مصنوعی", "AI Provider", "انتخاب سرویس‌دهنده اصلی", "Select primary provider"),
-    API_CONFIG("api_config", "پیکربندی API", "API Configuration", "کلید فقط از Proxy امن یا Keystore", "Proxy or Keystore only"),
-    MODEL_SELECTION("model", "انتخاب مدل", "Model Selection", "تعادل سرعت و دقت استنتاج", "Balance speed and reasoning"),
+    AI_PROVIDER("ai_provider", "ارائه‌دهنده هوش مصنوعی", "AI Provider", "OpenRouter / Gemini / محلی / آفلاین", "OpenRouter / Gemini / LAN / On-Device"),
+    API_CONFIG("api_config", "پیکربندی API و سرور", "API & Server Config", "کلیدهای رمزنگاری‌شده AES-256-GCM", "Encrypted Keystore keys & LAN URL"),
+    MODEL_SELECTION("model", "انتخاب مدل و Failover", "Model & Failover Queue", "صف خودکار OpenRouter و مدل‌های رایگان", "OpenRouter auto-failover & free models"),
     VOICE_SETTINGS("voice", "تنظیمات صدا", "Voice Settings", "TTS و زبان تشخیص گفتار", "TTS and STT preferences"),
     LANGUAGE("language", "زبان و جهت صفحه", "Language & Direction", "فارسی (RTL) / انگلیسی (LTR)", "Persian (RTL) / English (LTR)"),
     THEME("theme", "پوسته ظاهری", "Theme", "حالت تیره یا روشن Material 3", "Dark or Light Material 3"),
@@ -168,10 +174,9 @@ enum class SettingsSection(
     BACKGROUND_TASKS("background", "وظایف پس‌زمینه", "Background Tasks", "هماهنگی WorkManager", "WorkManager scheduling"),
     AUTOMATION("automation", "اتوماسیون", "Automation", "الزام تأیید برای HIGH/CRITICAL", "Require approval for risky tools"),
     DATA_MANAGEMENT("data", "مدیریت داده‌ها", "Data Management", "پاک‌سازی تاریخچه و حافظه", "Clear history & memory"),
-    ABOUT("about", "درباره NOVA", "About", "نسخه و ساختار Root-flat", "Version & Root-flat build info"),
+    ABOUT("about", "درباره NOVA", "About", "نسخه و ساختار یکپارچه v0.6.0", "Version & unified build info"),
     DIAGNOSTICS("diagnostics", "عیب‌یابی دستگاه", "Diagnostics", "نسخه اندروید، SDK و معماری", "OS, SDK & device diagnostics")
 }
-
 
 enum class ConnectionStatus(val labelFa: String, val labelEn: String) {
     OFFLINE("آفلاین", "Offline"),

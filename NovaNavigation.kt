@@ -12,6 +12,7 @@ import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.feature.agent.AgentWorkspaceScreen
 import com.example.novaaiagent.feature.chat.ChatScreen
 import com.example.novaaiagent.feature.history.HistoryScreen
+import com.example.novaaiagent.feature.localmodels.LocalModelsScreen
 import com.example.novaaiagent.feature.memory.MemoryScreen
 import com.example.novaaiagent.feature.settings.SettingsScreen
 import com.example.novaaiagent.feature.tools.ToolsScreen
@@ -36,6 +37,7 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                     navController.navigate(NovaRoutes.AGENT_WORKSPACE)
                 },
                 onOpenVoice = { navController.navigate(NovaRoutes.LIVE_VOICE) },
+                onOpenLocalModels = { navController.navigate(NovaRoutes.LOCAL_MODELS) },
                 onOpenTools = { navController.navigate(NovaRoutes.TOOLS) },
                 onOpenMemory = { navController.navigate(NovaRoutes.MEMORY) },
                 onOpenHistory = { navController.navigate(NovaRoutes.HISTORY) },
@@ -51,6 +53,13 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
         }
         composable(NovaRoutes.LIVE_VOICE) {
             LiveVoiceScreen(
+                stateHolder = stateHolder,
+                language = settings.language,
+                onBack = { navController.popBackStack() }
+            )
+        }
+        composable(NovaRoutes.LOCAL_MODELS) {
+            LocalModelsScreen(
                 stateHolder = stateHolder,
                 language = settings.language,
                 onBack = { navController.popBackStack() }
@@ -81,6 +90,7 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
             SettingsScreen(
                 stateHolder = stateHolder,
                 settings = settings,
+                onOpenLocalModels = { navController.navigate(NovaRoutes.LOCAL_MODELS) },
                 onBack = { navController.popBackStack() }
             )
         }

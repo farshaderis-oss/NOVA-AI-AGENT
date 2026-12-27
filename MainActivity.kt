@@ -27,7 +27,10 @@ class MainActivity : ComponentActivity() {
                     secureStorage = novaApp.secureStorage,
                     preferencesStore = novaApp.preferencesStore,
                     providerRegistry = novaApp.providerRegistry,
-                    toolRegistry = novaApp.toolRegistry
+                    toolRegistry = novaApp.toolRegistry,
+                    openRouterProvider = novaApp.openRouterProvider,
+                    localInferenceEngine = novaApp.localInferenceEngine,
+                    onLocalServerBaseUrlChanged = { novaApp.currentLocalServerBaseUrl = it }
                 )
             )
             val settings by stateHolder.settings.collectAsStateWithLifecycle()
