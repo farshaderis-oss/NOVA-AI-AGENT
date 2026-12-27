@@ -77,6 +77,16 @@ import com.example.novaaiagent.domain.model.NovaSettingsState
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.platform.LocalContext
 import com.example.novaaiagent.ui.components.AgentLiveMonitorCard
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
+import androidx.core.content.ContextCompat
+import com.example.novaaiagent.platform.media.MediaHelper
+import com.example.novaaiagent.ui.components.ExpandedLiveViewOverlay
+import com.example.novaaiagent.ui.components.MarkdownMessageText
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Tune
+
 import com.example.novaaiagent.ui.components.NovaLogoMark
 import com.example.novaaiagent.ui.components.StatusPill
 import com.example.novaaiagent.ui.theme.NovaAmber
@@ -91,6 +101,7 @@ fun ChatScreen(
     onOpenAgent: (String) -> Unit,
     onOpenVoice: () -> Unit,
     onOpenLocalModels: () -> Unit,
+    onOpenProviders: () -> Unit = {},
     onOpenTools: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenHistory: () -> Unit,
@@ -106,6 +117,26 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val isFa = settings.language == AppLanguage.FA
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        if (success && pendingCameraUri != null) {
+            pendingAttachment = if (isFa) "عکس دوربین پیوست شد" else "Camera photo attached"
+        }
+    }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val uri = MediaHelper.createCameraCaptureUri(context)
+            pendingCameraUri = uri
+            cameraLauncher.launch(uri)
+        } else {
+            pendingAttachment = if (isFa) "مجوز دوربین رد شد" else "Camera permission denied"
+        }
+    }
+
     var inputText by remember { mutableStateOf("") }
     var pendingAttachment by remember { mutableStateOf<String?>(null) }
     var showRoleDialog by remember { mutableStateOf(false) }
@@ -221,6 +252,15 @@ fun ChatScreen(
                             scope.launch { drawerState.close() }
                             onOpenLocalModels()
                         }
+                        NavigationDrawerItem(
+                            icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                            label = { Text(if (isFa) "ارائه‌دهندگان (۳۲ سرویس)" else "Providers (32+)") },
+                            selected = false,
+                            onClick = {
+                                scope.launch { drawerState.close() }
+                                onOpenProviders()
+                            }
+                        )
                     )
                     NavigationDrawerItem(
                         label = { Text(if (isFa) "تنظیمات" else "Settings") },
@@ -283,6 +323,9 @@ fun ChatScreen(
                             },
                             contentColor = if (settings.apiConfigured) NovaTeal else NovaAmber
                         )
+                        IconButton(onClick = { stateHolder.performGlobalRamKill() }) {
+                            Icon(Icons.Rounded.Memory, contentDescription = if (isFa) "تخلیه رم" else "Kill RAM")
+                        }
                         IconButton(onClick = onOpenSettings) {
                             Icon(Icons.Rounded.Settings, contentDescription = "Settings")
                         }
@@ -454,7 +497,14 @@ fun ChatScreen(
                                     Icon(Icons.Rounded.Image, contentDescription = "Pick image")
                                 }
                                 IconButton(onClick = {
-                                    pendingAttachment = if (isFa) "دوربین آماده اتصال (مرحله ۶)" else "Camera ready (Stage 6)"
+                                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        val uri = MediaHelper.createCameraCaptureUri(context)
+                                        pendingCameraUri = uri
+                                        cameraLauncher.launch(uri)
+                                    } else {
+                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                    }
                                 }) {
                                     Icon(Icons.Rounded.PhotoCamera, contentDescription = "Camera")
                                 }
@@ -534,6 +584,13 @@ fun ChatScreen(
             }
         )
     }
+
+    ExpandedLiveViewOverlay(
+        monitor = liveMonitor,
+        language = settings.language,
+        onClose = { stateHolder.collapseLiveMonitor() },
+        onCancelAgent = { stateHolder.cancelAgent() }
+    )
 }
 
 @Composable

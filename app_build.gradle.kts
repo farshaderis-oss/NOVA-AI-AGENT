@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.novaaiagent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.6.2-graph-voice"
+        versionCode = 9
+        versionName = "0.7.0-pro"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

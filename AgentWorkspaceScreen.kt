@@ -3,6 +3,8 @@ package com.example.novaaiagent.feature.agent
 import androidx.activity.compose.BackHandler
 import com.example.novaaiagent.ui.components.AgentGraphStatusCard
 import com.example.novaaiagent.ui.components.AgentLiveMonitorCard
+import com.example.novaaiagent.ui.components.DeviceStatusGaugesCard
+import com.example.novaaiagent.ui.components.ExpandedLiveViewOverlay
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -122,6 +124,8 @@ fun AgentWorkspaceScreen(
             }
             if (liveMonitor.isVisible) {
                 item {
+                    DeviceStatusGaugesCard(language = language)
+                    Spacer(Modifier.height(12.dp))
                     AgentLiveMonitorCard(
                         monitor = liveMonitor,
                         lifecycle = state.lifecycle,

@@ -129,15 +129,15 @@ class FallbackChainManager(
             return id.substringAfter("/").removeSuffix(":free")
         }
 
-        // Verified free-tier OpenRouter model slugs (December 2026)
+        // Verified free-tier OpenRouter model slugs (prioritizing clean Persian capability)
         fun defaultFreeModels(): List<FallbackModelEntry> = listOf(
-            FallbackModelEntry("openrouter/free", "OpenRouter Free Auto-Router"),
+            FallbackModelEntry("google/gemma-4-31b-it:free", "Gemma 4 31B IT (Best Persian, 262K)"),
+            FallbackModelEntry("google/gemma-4-26b-a4b-it:free", "Gemma 4 26B A4B (Multimodal, Persian)"),
+            FallbackModelEntry("nvidia/nemotron-3-ultra-550b-a55b:free", "Nemotron 3 Ultra 550B (Agentic)"),
             FallbackModelEntry("nvidia/nemotron-3.5-super-vl:free", "Nemotron 3.5 Super VL (1M, Vision)"),
             FallbackModelEntry("nvidia/nemotron-3.5-lightning:free", "Nemotron 3.5 Lightning (1M, Tools)"),
-            FallbackModelEntry("nvidia/nemotron-3-ultra-550b-a55b:free", "Nemotron 3 Ultra 550B (Agentic)"),
-            FallbackModelEntry("google/gemma-4-26b-a4b-it:free", "Gemma 4 26B A4B (Multimodal)"),
-            FallbackModelEntry("google/gemma-4-31b-it:free", "Gemma 4 31B IT (Multimodal)"),
-            FallbackModelEntry("cohere/north-mini-code:free", "Cohere North Mini Code (256K)")
+            FallbackModelEntry("cohere/north-mini-code:free", "Cohere North Mini Code (256K)"),
+            FallbackModelEntry("openrouter/free", "OpenRouter Free Auto-Router (Fallback)")
         )
     }
 }
