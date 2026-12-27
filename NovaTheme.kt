@@ -15,6 +15,9 @@ val NovaViolet = Color(0xFF7A68F6)
 val NovaTeal = Color(0xFF00BFA5)
 val NovaAmber = Color(0xFFE5A000)
 val NovaRed = Color(0xFFE5484D)
+val NovaGreen = Color(0xFF22C55E)
+val NovaYellow = Color(0xFFF59E0B)
+val NovaPurple = Color(0xFF8B5CF6)
 
 private val NovaDarkColors = darkColorScheme(
     primary = Color(0xFF8AB4FF),
