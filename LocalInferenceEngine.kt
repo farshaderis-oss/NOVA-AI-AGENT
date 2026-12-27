@@ -10,14 +10,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+
+data class LocalModelSpec(
+    val id: String,
+    val displayName: String,
+    val expectedExtension: String,
+    val isMediaPipeTasksGenAiCompatible: Boolean,
+    val compatibilityNoteEn: String,
+    val compatibilityNoteFa: String
+)
 
 data class LocalModelFile(
     val name: String,
     val path: String,
     val sizeMb: Long,
-    val isMediaPipeCompatible: Boolean = name.endsWith(".task") || name.endsWith(".bin")
+    val isMediaPipeCompatible: Boolean = name.lowercase().endsWith(".task") || name.lowercase().endsWith(".bin")
 )
 
 data class LocalEngineStatus(
@@ -27,13 +38,14 @@ data class LocalEngineStatus(
     val isBusy: Boolean = false,
     val availableRamMb: Long = 0L,
     val totalRamMb: Long = 0L,
-    val messageFa: String = "هیچ مدل آفلاینی در حافظه RAM بارگذاری نشده است.",
-    val messageEn: String = "No offline model loaded in RAM."
+    val messageFa: String = "هیچ مدل آفلاینی در حافظه بارگذاری نشده است.",
+    val messageEn: String = "No offline model loaded in memory."
 )
 
 class LocalInferenceEngine(context: Context) {
     private val appContext = context.applicationContext
     private val modelsDir = File(appContext.filesDir, "local_models").apply { mkdirs() }
+    private val mutex = Mutex()
     private var llmInference: LlmInference? = null
 
     private val _status = MutableStateFlow(buildBaseStatus())
@@ -61,12 +73,12 @@ class LocalInferenceEngine(context: Context) {
             availableRamMb = availMb,
             totalRamMb = totalMb,
             messageFa = if (arm64) {
-                "آماده اسکن و بارگذاری فایل‌های .task یا .bin"
+                "آماده اسکن و بارگذاری فایل‌های MediaPipe (.task یا .bin)"
             } else {
                 "این دستگاه/شبیه‌ساز arm64-v8a نیست؛ اجرای آفلاین MediaPipe در حالت ایمن غیرفعال است."
             },
             messageEn = if (arm64) {
-                "Ready to scan and load .task or .bin models."
+                "Ready to scan and load MediaPipe .task or .bin bundles."
             } else {
                 "Non-arm64-v8a device/emulator; MediaPipe offline engine safely disabled."
             }
@@ -94,13 +106,14 @@ class LocalInferenceEngine(context: Context) {
             runCatching {
                 if (dir.exists() && dir.canRead()) {
                     dir.listFiles()?.forEach { file ->
-                        if (file.isFile && isSupportedExtension(file.name) && existingPaths.add(file.absolutePath)) {
+                        val lower = file.name.lowercase()
+                        if (file.isFile && isSupportedExtension(lower) && existingPaths.add(file.absolutePath)) {
                             found.add(
                                 LocalModelFile(
                                     name = file.name,
                                     path = file.absolutePath,
                                     sizeMb = file.length() / (1024L * 1024L),
-                                    isMediaPipeCompatible = file.name.endsWith(".task") || file.name.endsWith(".bin")
+                                    isMediaPipeCompatible = lower.endsWith(".task") || lower.endsWith(".bin")
                                 )
                             )
                         }
@@ -132,11 +145,12 @@ class LocalInferenceEngine(context: Context) {
             ?.filter { it.isFile && isSupportedExtension(it.name) }
             ?.sortedBy { it.name.lowercase() }
             ?.map {
+                val lower = it.name.lowercase()
                 LocalModelFile(
                     name = it.name,
                     path = it.absolutePath,
                     sizeMb = it.length() / (1024L * 1024L),
-                    isMediaPipeCompatible = it.name.endsWith(".task") || it.name.endsWith(".bin")
+                    isMediaPipeCompatible = lower.endsWith(".task") || lower.endsWith(".bin")
                 )
             }
             .orEmpty()
@@ -157,76 +171,88 @@ class LocalInferenceEngine(context: Context) {
     }
 
     suspend fun loadModel(modelPath: String): Boolean = withContext(Dispatchers.IO) {
-        val file = File(modelPath)
-        if (!file.exists()) {
-            _status.value = _status.value.copy(
-                messageFa = "فایل مدل یافت نشد.",
-                messageEn = "Model file not found."
-            )
-            return@withContext false
-        }
-        val lower = file.name.lowercase()
-        if (!lower.endsWith(".task") && !lower.endsWith(".bin")) {
-            _status.value = _status.value.copy(
-                messageFa = "این فایل (${file.extension}) برای موتور MediaPipe مستقیم نیست؛ برای Ollama/llama.cpp مناسب است.",
-                messageEn = "File (.${file.extension}) is not directly supported by MediaPipe; use .task or .bin."
-            )
-            return@withContext false
-        }
-        if (!isArm64Device()) {
-            _status.value = _status.value.copy(
-                messageFa = "بارگذاری روی پردازنده غیر arm64-v8a پشتیبانی نمی‌شود.",
-                messageEn = "Offline MediaPipe requires arm64-v8a."
-            )
-            return@withContext false
-        }
-        unloadModel()
-        _status.value = _status.value.copy(isBusy = true)
-        return@withContext runCatching {
-            val options = LlmInference.LlmInferenceOptions.builder()
-                .setModelPath(file.absolutePath)
-                .setMaxTokens(1024)
-                .setPreferredBackend(LlmInference.Backend.CPU)
-                .build()
-            llmInference = LlmInference.createFromOptions(appContext, options)
-            refresh()
-            _status.value = _status.value.copy(
-                loadedModelPath = file.absolutePath,
-                loadedModelName = file.name,
-                isBusy = false,
-                messageFa = "مدل ${file.name} در RAM بارگذاری شد.",
-                messageEn = "Loaded ${file.name} into RAM."
-            )
-            true
-        }.getOrElse { err ->
-            _status.value = _status.value.copy(
-                isBusy = false,
-                messageFa = "خطا در بارگذاری مدل آفلاین: ${err.message ?: "نامشخص"}",
-                messageEn = "Failed to load offline model: ${err.message ?: "unknown"}"
-            )
-            false
+        mutex.withLock {
+            val file = File(modelPath)
+            if (!file.exists()) {
+                _status.value = _status.value.copy(
+                    messageFa = "فایل مدل یافت نشد.",
+                    messageEn = "Model file not found."
+                )
+                return@withLock false
+            }
+            val lower = file.name.lowercase()
+            if (!lower.endsWith(".task") && !lower.endsWith(".bin")) {
+                _status.value = _status.value.copy(
+                    messageFa = "فرمت .${file.extension} توسط MediaPipe Tasks GenAI 0.10.22 اجرا نمی‌شود؛ فقط فایل‌های .task یا .bin پشتیبانی می‌شوند.",
+                    messageEn = "Format .${file.extension} is not runnable by MediaPipe Tasks GenAI 0.10.22; import a .task or .bin bundle."
+                )
+                return@withLock false
+            }
+            if (!isArm64Device()) {
+                _status.value = _status.value.copy(
+                    messageFa = "بارگذاری روی پردازنده غیر arm64-v8a پشتیبانی نمی‌شود.",
+                    messageEn = "Offline MediaPipe requires arm64-v8a."
+                )
+                return@withLock false
+            }
+            unloadModelLocked()
+            _status.value = _status.value.copy(isBusy = true)
+            return@withLock try {
+                val options = LlmInference.LlmInferenceOptions.builder()
+                    .setModelPath(file.absolutePath)
+                    .setMaxTokens(1024)
+                    .setPreferredBackend(LlmInference.Backend.CPU)
+                    .build()
+                llmInference = LlmInference.createFromOptions(appContext, options)
+                refresh()
+                _status.value = _status.value.copy(
+                    loadedModelPath = file.absolutePath,
+                    loadedModelName = file.name,
+                    isBusy = false,
+                    messageFa = "مدل ${file.name} بارگذاری شد.",
+                    messageEn = "Loaded ${file.name} into memory."
+                )
+                true
+            } catch (_: OutOfMemoryError) {
+                unloadModelLocked()
+                _status.value = _status.value.copy(
+                    isBusy = false,
+                    messageFa = "حافظه رم برای بارگذاری این مدل کافی نیست (OutOfMemory).",
+                    messageEn = "Insufficient memory to load this model (OutOfMemory)."
+                )
+                false
+            } catch (err: Exception) {
+                unloadModelLocked()
+                _status.value = _status.value.copy(
+                    isBusy = false,
+                    messageFa = "خطا در بارگذاری مدل آفلاین: ${err.message ?: "نامشخص"}",
+                    messageEn = "Failed to load offline model: ${err.message ?: "unknown"}"
+                )
+                false
+            }
         }
     }
 
-    fun unloadModel() {
+    private fun unloadModelLocked() {
         runCatching { llmInference?.close() }
         llmInference = null
         refreshStatusRam()
+    }
+
+    fun unloadModel() {
+        unloadModelLocked()
         _status.value = _status.value.copy(
             loadedModelPath = null,
             loadedModelName = null,
             isBusy = false,
-            messageFa = "مدل از حافظه RAM تخلیه شد.",
-            messageEn = "Model unloaded from RAM."
+            messageFa = "حافظه مدل آزاد شد.",
+            messageEn = "Model memory released."
         )
     }
 
-    fun killAndUnload(): Long {
+    fun releaseModelMemory(): Long {
         val (beforeAvailMb, _) = getMemorySnapshotMb()
-        runCatching { llmInference?.close() }
-        llmInference = null
-        Runtime.getRuntime().gc()
-        System.runFinalization()
+        unloadModelLocked()
         val (afterAvailMb, totalMb) = getMemorySnapshotMb()
         val freedMb = (afterAvailMb - beforeAvailMb).coerceAtLeast(0L)
         _status.value = _status.value.copy(
@@ -236,18 +262,20 @@ class LocalInferenceEngine(context: Context) {
             availableRamMb = afterAvailMb,
             totalRamMb = totalMb,
             messageFa = if (freedMb > 0L) {
-                "مدل تخلیه و حدود ${freedMb}MB از RAM آزاد شد."
+                "حافظه مدل آزاد شد (حدود ${freedMb}MB تغییر مشاهده‌شده)."
             } else {
-                "مدل تخلیه شد و حافظه آزادسازی گردید."
+                "حافظه مدل آزاد شد و منابع MediaPipe بسته شدند."
             },
             messageEn = if (freedMb > 0L) {
-                "Model unloaded; freed ~${freedMb}MB RAM."
+                "Model memory released (~${freedMb}MB observed delta)."
             } else {
-                "Model unloaded and memory cleanup requested."
+                "Model memory released and MediaPipe resources closed."
             }
         )
         return freedMb
     }
+
+    fun killAndUnload(): Long = releaseModelMemory()
 
     fun deleteModel(modelPath: String) {
         if (_status.value.loadedModelPath == modelPath) unloadModel()
@@ -256,9 +284,11 @@ class LocalInferenceEngine(context: Context) {
     }
 
     suspend fun generate(prompt: String): Result<String> = withContext(Dispatchers.IO) {
-        val engine = llmInference ?: return@withContext Result.failure(
-            IllegalStateException("No offline model loaded in RAM.")
-        )
-        runCatching { engine.generateResponse(prompt).trim() }
+        mutex.withLock {
+            val engine = llmInference ?: return@withLock Result.failure(
+                IllegalStateException("No offline model loaded in memory.")
+            )
+            runCatching { engine.generateResponse(prompt).trim() }
+        }
     }
 }

@@ -321,7 +321,7 @@ fun ChatScreen(
                             contentColor = if (settings.apiConfigured) NovaTeal else NovaAmber
                         )
                         IconButton(onClick = { stateHolder.performGlobalRamKill() }) {
-                            Icon(Icons.Rounded.Memory, contentDescription = if (isFa) "تخلیه رم" else "Kill RAM")
+                            Icon(Icons.Rounded.Memory, contentDescription = if (isFa) "آزادسازی حافظه مدل" else "Release Model")
                         }
                         IconButton(onClick = onOpenSettings) {
                             Icon(Icons.Rounded.Settings, contentDescription = "Settings")

@@ -187,7 +187,7 @@ fun LocalModelsScreen(
                     ) {
                         Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text(if (isFa) "تخلیه رم" else "Kill RAM", maxLines = 1)
+                        Text(if (isFa) "آزادسازی حافظه مدل" else "Release Model", maxLines = 1)
                     }
                 }
                 if (ramKillNote.isNotBlank()) {

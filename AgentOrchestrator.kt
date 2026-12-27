@@ -37,6 +37,19 @@ sealed class AgentEvent {
     data class ToolCompleted(val toolId: String, val output: ToolOutput) : AgentEvent()
 }
 
+enum class AgentExecutionPhase {
+    CREATED,
+    PLANNING,
+    WAITING_FOR_APPROVAL,
+    RUNNING,
+    PAUSED,
+    CANCELLING,
+    CANCELLED,
+    FAILED,
+    COMPLETED,
+    RECOVERABLE
+}
+
 class AgentOrchestrator(
     private val scope: CoroutineScope,
     private val toolRegistry: ToolRegistry,
@@ -320,7 +333,7 @@ class AgentOrchestrator(
     fun cancelAll() {
         approvalDeferred?.cancel()
         approvalDeferred = null
-        pauseGate?.complete(Unit)
+        pauseGate?.cancel()
         pauseGate = null
         runJob?.cancel()
         timerJob?.cancel()
