@@ -18,6 +18,7 @@ import com.example.novaaiagent.core.ai.ProviderRegistry
 import com.example.novaaiagent.platform.localai.LocalEngineStatus
 import com.example.novaaiagent.platform.localai.LocalInferenceEngine
 import com.example.novaaiagent.platform.localai.LocalModelFile
+import com.example.novaaiagent.platform.voice.VoiceEngine
 import com.example.novaaiagent.core.security.SecureStorageManager
 import com.example.novaaiagent.data.local.AgentRunEntity
 import com.example.novaaiagent.data.local.AgentStepEntity
@@ -29,6 +30,7 @@ import com.example.novaaiagent.data.preferences.PreferencesStore
 import com.example.novaaiagent.domain.model.AgentLifecycleState
 import com.example.novaaiagent.domain.model.AgentStep
 import com.example.novaaiagent.domain.model.AgentTaskState
+import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.ChatMessage
 import com.example.novaaiagent.domain.model.ConnectionStatus
@@ -64,7 +66,8 @@ class NovaStateHolder(
     private val toolRegistry: ToolRegistry? = null,
     private val openRouterProvider: OpenRouterProvider? = null,
     private val localInferenceEngine: LocalInferenceEngine? = null,
-    private val onLocalServerBaseUrlChanged: ((String) -> Unit)? = null
+    private val onLocalServerBaseUrlChanged: ((String) -> Unit)? = null,
+    private val voiceEngine: VoiceEngine? = null
 ) : ViewModel() {
     private val orchestrator: AgentOrchestrator? = toolRegistry?.let {
         AgentOrchestrator(
@@ -103,6 +106,9 @@ class NovaStateHolder(
 
     private val _totalTokensUsed = MutableStateFlow(0)
     val totalTokensUsed: StateFlow<Int> = _totalTokensUsed.asStateFlow()
+
+    private val _lastFailoverPath = MutableStateFlow<String?>(null)
+    val lastFailoverPath: StateFlow<String?> = _lastFailoverPath.asStateFlow()
 
     private val _isSendingMessage = MutableStateFlow(false)
     val isSendingMessage: StateFlow<Boolean> = _isSendingMessage.asStateFlow()
@@ -154,6 +160,7 @@ class NovaStateHolder(
             _connectionStatus.value = ConnectionStatus.CONNECTED
         }
         observePersistentData()
+        observeVoiceEngine()
         orchestrator?.let { engine ->
             viewModelScope.launch {
                 engine.state.collect { _agentState.value = it }
@@ -589,7 +596,7 @@ class NovaStateHolder(
         persistSettings()
     }
 
-    fun sendUserMessage(text: String, attachmentLabel: String? = null) {
+    fun sendUserMessage(text: String, attachmentLabel: String? = null, speakReplyOverride: Boolean = false) {
         val trimmed = text.trim()
         if (trimmed.isEmpty() && attachmentLabel == null) return
         val content = if (trimmed.isEmpty()) "پیوست ارسال شد" else trimmed
@@ -641,11 +648,8 @@ class NovaStateHolder(
             var failoverCount = 0
 
             if (provider != null && (apiKey.isNotBlank() || canCallWithoutKey)) {
-                val sysPrompt = if (isFa) {
-                    "تو NOVA، دستیار هوشمند اندروید هستی. دقیق، فنی و به زبان فارسی پاسخ بده."
-                } else {
-                    "You are NOVA, an Android AI assistant. Respond accurately and concisely in English."
-                }
+                val role = _settings.value.activeRole
+                val sysPrompt = if (isFa) role.systemPromptFa else role.systemPromptEn
                 when (val result = provider.sendMessage(
                     apiKey = apiKey,
                     request = AiRequest(
@@ -662,6 +666,15 @@ class NovaStateHolder(
                         failoverCount = result.data.failoverAttempts
                         _connectionStatus.value = ConnectionStatus.CONNECTED
                         _connectionMessage.value = ""
+                        if (failoverCount > 0) {
+                            _lastFailoverPath.value = "${_settings.value.selectedModel} -> $answeredModel"
+                        }
+                        _voiceState.update { it.copy(lastReply = replyText.take(280)) }
+                        if (speakReplyOverride || _settings.value.voiceAutoSpeak) {
+                            if (speakReplyOverride) {
+                                voiceEngine?.speak(replyText, _voiceState.value.selectedLanguage)
+                            }
+                        }
                     }
                     is AiResult.Failure -> {
                         replyText = if (isFa) result.messageFa else result.messageEn
@@ -722,11 +735,17 @@ class NovaStateHolder(
 
     fun startAgentTask(requestText: String) {
         orchestrator?.let {
+            val (providerLabel, _, modelLabel) = activeConnectionSummary()
             it.startTask(
                 userRequest = requestText,
                 language = _settings.value.language,
                 model = _settings.value.selectedModel,
                 requireApprovalForRisky = _settings.value.automationRequireApproval
+            )
+            it.updateConnectionMeta(
+                providerLabel = providerLabel,
+                activeModelLabel = modelLabel,
+                failoverPath = _lastFailoverPath.value
             )
             return
         }
@@ -983,20 +1002,118 @@ class NovaStateHolder(
         _voiceState.update { it.copy(permissionGranted = granted) }
     }
 
+    private fun observeVoiceEngine() {
+        val engine = voiceEngine ?: return
+        viewModelScope.launch {
+            engine.isListening.collect { listening ->
+                _voiceState.update {
+                    it.copy(
+                        isListening = listening,
+                        statusFa = if (listening) "در حال شنیدن…" else "آماده شنیدن فرمان صوتی",
+                        statusEn = if (listening) "Listening…" else "Ready to listen"
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            engine.isSpeaking.collect { speaking ->
+                _voiceState.update { it.copy(isSpeaking = speaking) }
+            }
+        }
+        viewModelScope.launch {
+            engine.transcript.collect { text ->
+                if (text.isNotBlank()) {
+                    _voiceState.update { it.copy(transcript = text) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            engine.rmsLevel.collect { level ->
+                _voiceState.update { it.copy(rmsLevel = level) }
+            }
+        }
+        viewModelScope.launch {
+            engine.statusMessage.collect { msg ->
+                if (msg.isNotBlank()) {
+                    _voiceState.update { it.copy(statusFa = msg, statusEn = msg) }
+                }
+            }
+        }
+        viewModelScope.launch {
+            engine.diagnosticFa.collect { diag ->
+                _voiceState.update { it.copy(diagnosticMessageFa = diag) }
+            }
+        }
+        viewModelScope.launch {
+            engine.diagnosticEn.collect { diag ->
+                _voiceState.update { it.copy(diagnosticMessageEn = diag) }
+            }
+        }
+        viewModelScope.launch {
+            engine.finalTranscript.collect { finalText ->
+                if (!finalText.isNullOrBlank()) {
+                    engine.consumeFinalTranscript()
+                    sendUserMessage(text = finalText, speakReplyOverride = true)
+                }
+            }
+        }
+    }
+
+    fun setAgentRole(role: AgentRolePreset) {
+        _settings.update { it.copy(activeRole = role) }
+        persistSettings()
+    }
+
+    fun refreshVoiceDiagnostics() {
+        voiceEngine?.refreshDiagnostics(_voiceState.value.selectedLanguage)
+    }
+
+    fun stopVoiceSpeaking() {
+        voiceEngine?.stopSpeaking()
+    }
+
+    fun activeConnectionSummary(): Triple<String, String, String> {
+        val s = _settings.value
+        val providerLabel = when (s.aiProvider) {
+            "openrouter" -> "OpenRouter"
+            "gemini" -> "Google Gemini"
+            "local_openai" -> "Local / LAN"
+            "local_mediapipe" -> "Offline MediaPipe"
+            else -> s.aiProvider
+        }
+        val maskedKey = when (s.aiProvider) {
+            "openrouter" -> maskApiKey(secureStorage?.getOpenRouterKey())
+            "gemini" -> maskApiKey(secureStorage?.getApiKey())
+            "local_openai" -> s.localServerBaseUrl.ifBlank { "LAN Server" }
+            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName ?: "No Model"
+            else -> "Not set"
+        }
+        return Triple(providerLabel, maskedKey, s.selectedModel)
+    }
+
+    private fun maskApiKey(raw: String?): String {
+        val k = raw?.trim().orEmpty()
+        if (k.isEmpty()) return "Not set"
+        if (k.length <= 10) return "***"
+        return "${k.take(6)}***${k.takeLast(3)}"
+    }
+
     fun toggleVoiceListening() {
-        val next = !_voiceState.value.isListening
-        val isFa = _voiceState.value.selectedLanguage == AppLanguage.FA
-        _voiceState.update {
-            it.copy(
-                isListening = next,
-                transcript = if (next) {
-                    if (isFa) "در حال شنیدن… (آماده اتصال SpeechRecognizer در مرحله ۴–۵)" else "Listening… (Ready for SpeechRecognizer)"
-                } else {
-                    if (isFa) "شنیدن متوقف شد." else "Listening stopped."
-                },
-                statusFa = if (next) "میکروفون فعال است" else "آماده شنیدن فرمان صوتی",
-                statusEn = if (next) "Microphone active" else "Ready to listen"
-            )
+        val engine = voiceEngine
+        val lang = _voiceState.value.selectedLanguage
+        if (engine == null) {
+            _voiceState.update {
+                it.copy(
+                    statusFa = "موتور صوتی روی این نمونه در دسترس نیست.",
+                    statusEn = "Voice engine is unavailable."
+                )
+            }
+            return
+        }
+        if (_voiceState.value.isListening) {
+            engine.stopListening()
+        } else {
+            engine.startListening(lang)
         }
     }
 
@@ -1116,6 +1233,7 @@ class NovaStateHolder(
         agentJob?.cancel()
         timerJob?.cancel()
         messageObserverJob?.cancel()
+        voiceEngine?.release()
     }
 
     companion object {
@@ -1135,7 +1253,8 @@ class NovaStateHolder(
             toolRegistry: ToolRegistry,
             openRouterProvider: OpenRouterProvider? = null,
             localInferenceEngine: LocalInferenceEngine? = null,
-            onLocalServerBaseUrlChanged: ((String) -> Unit)? = null
+            onLocalServerBaseUrlChanged: ((String) -> Unit)? = null,
+            voiceEngine: VoiceEngine? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1147,7 +1266,8 @@ class NovaStateHolder(
                     toolRegistry = toolRegistry,
                     openRouterProvider = openRouterProvider,
                     localInferenceEngine = localInferenceEngine,
-                    onLocalServerBaseUrlChanged = onLocalServerBaseUrlChanged
+                    onLocalServerBaseUrlChanged = onLocalServerBaseUrlChanged,
+                    voiceEngine = voiceEngine
                 ) as T
             }
         }

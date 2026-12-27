@@ -1,7 +1,7 @@
 package com.example.novaaiagent.feature.voice
 
-import androidx.activity.compose.BackHandler
 import android.Manifest
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
@@ -27,12 +27,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.VolumeOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,6 +56,7 @@ import com.example.novaaiagent.platform.NovaPermissions
 import com.example.novaaiagent.ui.components.StatusPill
 import com.example.novaaiagent.ui.theme.NovaAmber
 import com.example.novaaiagent.ui.theme.NovaBlue
+import com.example.novaaiagent.ui.theme.NovaRed
 import com.example.novaaiagent.ui.theme.NovaTeal
 import com.example.novaaiagent.ui.theme.NovaViolet
 
@@ -72,24 +75,42 @@ fun LiveVoiceScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         stateHolder.setVoicePermission(granted)
+        stateHolder.refreshVoiceDiagnostics()
     }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(language) {
         stateHolder.setVoicePermission(
             NovaPermissions.isGranted(context, Manifest.permission.RECORD_AUDIO)
         )
+        stateHolder.refreshVoiceDiagnostics()
     }
 
-    val transition = rememberInfiniteTransition(label = "wave")
-    val waveScale by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1.0f,
+    BackHandler {
+        if (voice.isSpeaking) {
+            stateHolder.stopVoiceSpeaking()
+        } else {
+            onBack()
+        }
+    }
+
+    val transition = rememberInfiniteTransition(label = "voice_idle_pulse")
+    val idlePulse by transition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 0.55f,
         animationSpec = infiniteRepeatable(
-            animation = tween(650),
+            animation = tween(850),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "waveScale"
+        label = "idlePulse"
     )
+
+    val liveAmp = if (voice.isListening) {
+        (0.28f + voice.rmsLevel * 0.72f).coerceIn(0.28f, 1.0f)
+    } else if (voice.isSpeaking) {
+        0.45f + idlePulse * 0.5f
+    } else {
+        idlePulse * 0.45f
+    }
 
     Scaffold(
         topBar = {
@@ -122,42 +143,74 @@ fun LiveVoiceScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = voice.selectedLanguage == AppLanguage.FA,
-                    onClick = { stateHolder.setLanguage(AppLanguage.FA) },
-                    label = { Text("فارسی (FA)") }
-                )
-                FilterChip(
-                    selected = voice.selectedLanguage == AppLanguage.EN,
-                    onClick = { stateHolder.setLanguage(AppLanguage.EN) },
-                    label = { Text("English (EN)") }
-                )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = voice.selectedLanguage == AppLanguage.FA,
+                        onClick = {
+                            stateHolder.setLanguage(AppLanguage.FA)
+                            stateHolder.refreshVoiceDiagnostics()
+                        },
+                        label = { Text("فارسی (FA)") }
+                    )
+                    FilterChip(
+                        selected = voice.selectedLanguage == AppLanguage.EN,
+                        onClick = {
+                            stateHolder.setLanguage(AppLanguage.EN)
+                            stateHolder.refreshVoiceDiagnostics()
+                        },
+                        label = { Text("English (EN)") }
+                    )
+                }
+
+                val diagnostic = if (isFa) voice.diagnosticMessageFa else voice.diagnosticMessageEn
+                if (diagnostic.isNotBlank()) {
+                    Surface(
+                        color = NovaAmber.copy(alpha = 0.14f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = diagnostic,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = NovaAmber,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
             }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.height(72.dp)
+                    modifier = Modifier.height(76.dp)
                 ) {
-                    val factors = listOf(0.55f, 0.9f, 0.7f, 1.0f, 0.6f, 0.85f, 0.5f)
+                    val factors = listOf(0.55f, 0.9f, 0.7f, 1.0f, 0.65f, 0.85f, 0.5f)
                     factors.forEach { base ->
-                        val heightDp = if (voice.isListening) (18 + 46 * base * waveScale) else 14f
+                        val heightDp = (14f + 58f * base * liveAmp).coerceIn(12f, 74f)
                         Box(
                             modifier = Modifier
                                 .width(8.dp)
                                 .height(heightDp.dp)
                                 .clip(RoundedCornerShape(99.dp))
                                 .background(
-                                    Brush.verticalGradient(listOf(NovaBlue, NovaViolet))
+                                    Brush.verticalGradient(
+                                        if (voice.isSpeaking) listOf(NovaTeal, NovaBlue) else listOf(NovaBlue, NovaViolet)
+                                    )
                                 )
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
-                    text = if (isFa) voice.statusFa else voice.statusEn,
+                    text = when {
+                        voice.isSpeaking -> if (isFa) "دستیار در حال پاسخ صوتی…" else "Assistant speaking…"
+                        else -> if (isFa) voice.statusFa else voice.statusEn
+                    },
                     style = MaterialTheme.typography.titleMedium
                 )
                 Spacer(modifier = Modifier.height(12.dp))
@@ -166,18 +219,61 @@ fun LiveVoiceScreen(
                     shape = RoundedCornerShape(20.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = voice.transcript.ifEmpty {
-                            if (isFa) "متن تشخیص‌داده‌شده اینجا نمایش داده می‌شود." else "Recognized transcript will appear here."
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(18.dp)
-                    )
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (isFa) "گفتار تشخیص‌داده‌شده:" else "Recognized speech:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            text = voice.transcript.ifEmpty {
+                                if (isFa) "برای شروع صحبت، دکمه میکروفون پایین را لمس کنید." else "Tap the microphone below and speak."
+                            },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                if (voice.lastReply.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(20.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = if (isFa) "آخرین پاسخ NOVA:" else "Last NOVA reply:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = voice.lastReply,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
                 }
             }
 
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                if (voice.isSpeaking) {
+                    OutlinedButton(
+                        onClick = { stateHolder.stopVoiceSpeaking() },
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    ) {
+                        Icon(Icons.Rounded.VolumeOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (isFa) "قطع فوری صدا (Barge-in)" else "Stop Speaking (Barge-in)")
+                    }
+                }
                 if (!voice.permissionGranted) {
                     Button(
                         onClick = { permissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
@@ -195,7 +291,7 @@ fun LiveVoiceScreen(
                         }
                     },
                     shape = CircleShape,
-                    color = if (voice.isListening) MaterialTheme.colorScheme.error else NovaBlue,
+                    color = if (voice.isListening) NovaRed else NovaBlue,
                     modifier = Modifier.size(76.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {

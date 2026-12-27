@@ -79,7 +79,8 @@ data class AgentStep(
     val toolName: String,
     val riskLevel: RiskLevel,
     val status: AgentLifecycleState,
-    val output: String? = null
+    val output: String? = null,
+    val durationMs: Long = 0L
 )
 
 data class AgentTaskState(
@@ -99,10 +100,15 @@ data class AgentTaskState(
 
 data class VoiceSessionState(
     val isListening: Boolean = false,
+    val isSpeaking: Boolean = false,
     val selectedLanguage: AppLanguage = AppLanguage.FA,
     val transcript: String = "",
+    val lastReply: String = "",
+    val rmsLevel: Float = 0f,
     val statusFa: String = "آماده شنیدن فرمان صوتی",
     val statusEn: String = "Ready to listen",
+    val diagnosticMessageFa: String = "",
+    val diagnosticMessageEn: String = "",
     val permissionGranted: Boolean = false
 )
 
@@ -151,7 +157,8 @@ data class NovaSettingsState(
     val notificationsEnabled: Boolean = true,
     val backgroundTasksEnabled: Boolean = true,
     val automationRequireApproval: Boolean = true,
-    val privacyRedactionEnabled: Boolean = true
+    val privacyRedactionEnabled: Boolean = true,
+    val activeRole: AgentRolePreset = AgentRolePreset.ALL_MODELS
 )
 
 enum class SettingsSection(
@@ -219,5 +226,85 @@ data class LiveMonitorState(
     val pointerXFraction: Float = 0.5f,
     val pointerYFraction: Float = 0.45f,
     val isTyping: Boolean = false,
-    val events: List<AgentActionEvent> = emptyList()
+    val events: List<AgentActionEvent> = emptyList(),
+    val metrics: Map<String, String> = emptyMap(),
+    val providerLabel: String = "",
+    val activeModelLabel: String = "",
+    val failoverPath: String? = null
 )
+
+enum class AgentRolePreset(
+    val id: String,
+    val labelFa: String,
+    val labelEn: String,
+    val descriptionFa: String,
+    val descriptionEn: String,
+    val systemPromptFa: String,
+    val systemPromptEn: String,
+    val suggestedHintFa: String,
+    val suggestedHintEn: String,
+    val requiresExternalMediaApi: Boolean = false
+) {
+    ALL_MODELS(
+        id = "all_models",
+        labelFa = "همه مدل‌ها",
+        labelEn = "All Models",
+        descriptionFa = "حالت عمومی با Failover خودکار روی مدل‌های رایگان",
+        descriptionEn = "General mode with auto-failover across free models",
+        systemPromptFa = "تو NOVA، دستیار هوشمند اندروید هستی. دقیق، فنی و به زبان فارسی پاسخ بده.",
+        systemPromptEn = "You are NOVA, an Android AI assistant. Respond accurately and concisely in English.",
+        suggestedHintFa = "پیشنهاد: openrouter/free یا Gemini",
+        suggestedHintEn = "Suggested: openrouter/free or Gemini"
+    ),
+    ANALYST(
+        id = "analyst",
+        labelFa = "تحلیلگر",
+        labelEn = "Analyst",
+        descriptionFa = "پژوهش عمیق، جمع‌بندی عددی و مقایسه گزینه‌ها",
+        descriptionEn = "Deep research, structured analysis, and trade-off comparison",
+        systemPromptFa = "تو NOVA در نقش تحلیلگر ارشد هستی. داده‌محور، ساختاریافته، با مقایسه عددی و نتیجه‌گیری شفاف به فارسی پاسخ بده.",
+        systemPromptEn = "You are NOVA acting as a Senior Analyst. Provide structured, data-driven analysis with clear trade-offs.",
+        suggestedHintFa = "پیشنهاد: مدل‌های Reasoning یا gemini-2.5-pro",
+        suggestedHintEn = "Suggested: Reasoning models or gemini-2.5-pro"
+    ),
+    CODING(
+        id = "coding",
+        labelFa = "کدنویسی",
+        labelEn = "Coding",
+        descriptionFa = "معماری، دیباگ، نوشتن کد تمیز و بازبینی خطاها",
+        descriptionEn = "Architecture, debugging, clean code, and review",
+        systemPromptFa = "تو NOVA در نقش مهندس ارشد نرم‌افزار هستی. کد تمیز، بدون TODO و با توضیح دقیق علت ریشه‌ای خطاها ارائه بده.",
+        systemPromptEn = "You are NOVA acting as a Principal Software Engineer. Deliver clean, complete code with root-cause debugging.",
+        suggestedHintFa = "پیشنهاد: cohere/north-mini-code:free یا gemini-2.5-flash",
+        suggestedHintEn = "Suggested: cohere/north-mini-code:free or gemini-2.5-flash"
+    ),
+    IMAGE_GEN(
+        id = "image_gen",
+        labelFa = "ساخت عکس",
+        labelEn = "Image Gen",
+        descriptionFa = "طراحی پرامپت حرفه‌ای تصویر (نیازمند سرویس تصویر بیرونی)",
+        descriptionEn = "Craft production image prompts (requires external image API)",
+        systemPromptFa = "تو NOVA در نقش متخصص تولید تصویر هستی. پرامپت دقیق و آماده اجرا برای تولید تصویر بساز و اگر API تصویر بیرونی متصل نیست شفاف اعلام کن.",
+        systemPromptEn = "You are NOVA acting as an Image Prompt Specialist. Craft detailed prompts and honestly note if no image API is connected.",
+        suggestedHintFa = "توجه: تولید مستقیم تصویر نیازمند اتصال API تصویر بیرونی است.",
+        suggestedHintEn = "Note: Direct image rendering requires an external image generation API.",
+        requiresExternalMediaApi = true
+    ),
+    VOICE_AUDIO(
+        id = "voice_audio",
+        labelFa = "ساخت و تغییر صدا",
+        labelEn = "Voice & Audio",
+        descriptionFa = "نگارش اسکریپت صوتی، TTS و راهنمای پردازش صدا",
+        descriptionEn = "Voice scripting, TTS read-aloud, and audio guidance",
+        systemPromptFa = "تو NOVA در نقش دستیار صوتی هستی. پاسخ‌های کوتاه، طبیعی و مناسب خواندن با TTS به فارسی بنویس. اگر API تبدیل صدای بیرونی متصل نیست شفاف بگو.",
+        systemPromptEn = "You are NOVA acting as a Voice & Audio assistant. Write concise, natural speech-ready replies.",
+        suggestedHintFa = "TTS محلی فعال است؛ کلون/تغییر صدای بیرونی نیازمند API جداگانه است.",
+        suggestedHintEn = "Local TTS is active; external voice cloning requires a separate API.",
+        requiresExternalMediaApi = true
+    );
+
+    companion object {
+        fun fromId(id: String?): AgentRolePreset =
+            entries.find { it.id == id } ?: ALL_MODELS
+    }
+}

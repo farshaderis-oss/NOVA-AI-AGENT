@@ -11,6 +11,7 @@ import com.example.novaaiagent.core.security.SecureStorageManager
 import com.example.novaaiagent.data.local.NovaDatabase
 import com.example.novaaiagent.data.preferences.PreferencesStore
 import com.example.novaaiagent.platform.localai.LocalInferenceEngine
+import com.example.novaaiagent.platform.voice.VoiceEngine
 import com.example.novaaiagent.platform.tools.BatteryStatusTool
 import com.example.novaaiagent.platform.tools.DeviceInfoTool
 import com.example.novaaiagent.platform.tools.LaunchIntentActionTool
@@ -29,6 +30,8 @@ class NovaApp : Application() {
         private set
     lateinit var localInferenceEngine: LocalInferenceEngine
         private set
+    lateinit var voiceEngine: VoiceEngine
+        private set
     lateinit var openRouterProvider: OpenRouterProvider
         private set
     lateinit var providerRegistry: ProviderRegistry
@@ -45,6 +48,7 @@ class NovaApp : Application() {
         secureStorage = SecureStorageManager(this)
         preferencesStore = PreferencesStore(this)
         localInferenceEngine = LocalInferenceEngine(this)
+        voiceEngine = VoiceEngine(this)
         openRouterProvider = OpenRouterProvider()
 
         val localOpenAiProvider = OpenAiCompatibleProvider(
