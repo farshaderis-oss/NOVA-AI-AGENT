@@ -84,7 +84,6 @@ import androidx.core.content.ContextCompat
 import com.example.novaaiagent.platform.media.MediaHelper
 import com.example.novaaiagent.ui.components.ExpandedLiveViewOverlay
 import com.example.novaaiagent.ui.components.MarkdownMessageText
-import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Tune
 
 import com.example.novaaiagent.ui.components.NovaLogoMark
@@ -112,11 +111,12 @@ fun ChatScreen(
     val connectionStatus by stateHolder.connectionStatus.collectAsStateWithLifecycle()
     val totalTokensUsed by stateHolder.totalTokensUsed.collectAsStateWithLifecycle()
     val liveMonitor by stateHolder.liveMonitor.collectAsStateWithLifecycle()
-    val agentState by stateHolder.agentState.collectAsStateWithLifecycle()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val isFa = settings.language == AppLanguage.FA
+    var inputText by remember { mutableStateOf("") }
+    var pendingAttachment by remember { mutableStateOf<String?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -136,9 +136,6 @@ fun ChatScreen(
             pendingAttachment = if (isFa) "مجوز دوربین رد شد" else "Camera permission denied"
         }
     }
-
-    var inputText by remember { mutableStateOf("") }
-    var pendingAttachment by remember { mutableStateOf<String?>(null) }
     var showRoleDialog by remember { mutableStateOf(false) }
     var lastBackPressMillis by remember { mutableLongStateOf(0L) }
 
@@ -252,15 +249,15 @@ fun ChatScreen(
                             scope.launch { drawerState.close() }
                             onOpenLocalModels()
                         }
-                        NavigationDrawerItem(
-                            icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-                            label = { Text(if (isFa) "ارائه‌دهندگان (۳۲ سرویس)" else "Providers (32+)") },
-                            selected = false,
-                            onClick = {
-                                scope.launch { drawerState.close() }
-                                onOpenProviders()
-                            }
-                        )
+                    )
+                    NavigationDrawerItem(
+                        icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                        label = { Text(if (isFa) "ارائه‌دهندگان (۳۲ سرویس)" else "Providers (32+)") },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenProviders()
+                        }
                     )
                     NavigationDrawerItem(
                         label = { Text(if (isFa) "تنظیمات" else "Settings") },
@@ -428,13 +425,11 @@ fun ChatScreen(
                 if (liveMonitor.isVisible) {
                     AgentLiveMonitorCard(
                         monitor = liveMonitor,
-                        lifecycle = agentState.lifecycle,
                         language = settings.language,
                         onToggleExpand = { stateHolder.toggleLiveMonitorExpanded() },
-                        onPause = { stateHolder.pauseAgent() },
-                        onResume = { stateHolder.resumeAgent() },
-                        onCancel = { stateHolder.cancelAgent() },
+                        onCollapse = { stateHolder.collapseLiveMonitor() },
                         onDismiss = { stateHolder.dismissLiveMonitor() },
+                        onCancelAgent = { stateHolder.cancelAgent() },
                         modifier = Modifier
                             .align(Alignment.TopCenter)
                             .padding(top = 8.dp, start = 16.dp, end = 16.dp)
@@ -617,11 +612,18 @@ private fun ChatBubble(message: ChatMessage) {
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                 }
-                Text(
-                    text = message.text,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                if (message.isUser) {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                } else {
+                    MarkdownMessageText(
+                        markdown = message.text,
+                        textColor = MaterialTheme.colorScheme.onSurface
+                    )
+                }
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
