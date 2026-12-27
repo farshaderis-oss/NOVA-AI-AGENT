@@ -1,5 +1,6 @@
 package com.example.novaaiagent.feature.settings
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -69,6 +70,14 @@ fun SettingsScreen(
     val context = LocalContext.current
     val isFa = settings.language == AppLanguage.FA
     var activeSection by remember { mutableStateOf<SettingsSection?>(null) }
+
+    BackHandler {
+        if (activeSection != null) {
+            activeSection = null
+        } else {
+            onBack()
+        }
+    }
 
     Scaffold(
         topBar = {
