@@ -1,0 +1,147 @@
+name: NOVA AI Agent Android CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-debug:
+    name: Build Debug APK & Run Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Assemble Android project structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p gradle/wrapper
+          mkdir -p app/src/main/java/com/example/novaaiagent/agent
+          mkdir -p app/src/main/java/com/example/novaaiagent/core/ai
+          mkdir -p app/src/main/java/com/example/novaaiagent/core/security
+          mkdir -p app/src/main/java/com/example/novaaiagent/domain/model
+          mkdir -p app/src/main/java/com/example/novaaiagent/platform/tools
+          mkdir -p app/src/main/java/com/example/novaaiagent/platform/voice
+          mkdir -p app/src/main/java/com/example/novaaiagent/platform/media
+          mkdir -p app/src/main/java/com/example/novaaiagent/platform/notifications
+          mkdir -p app/src/main/java/com/example/novaaiagent/platform/localai
+          mkdir -p app/src/main/java/com/example/novaaiagent/worker
+          mkdir -p app/src/main/java/com/example/novaaiagent/data/local
+          mkdir -p app/src/main/java/com/example/novaaiagent/data/preferences
+          mkdir -p app/src/main/java/com/example/novaaiagent/ui/theme
+          mkdir -p app/src/main/java/com/example/novaaiagent/ui/navigation
+          mkdir -p app/src/main/java/com/example/novaaiagent/ui/components
+          mkdir -p app/src/main/java/com/example/novaaiagent/feature/chat
+          mkdir -p app/src/main/java/com/example/novaaiagent/feature/agent
+          mkdir -p app/src/main/java/com/example/novaaiagent/feature/voice
+          mkdir -p app/src/main/java/com/example/novaaiagent/feature/localmodels
+          mkdir -p app/src/main/java/com/example/novaaiagent/feature/tools
+          mkdir -p app/src/main/java/com/example/novaaiagent/feature/memory
+          mkdir -p app/src/main/java/com/example/novaaiagent/feature/history
+          mkdir -p app/src/main/java/com/example/novaaiagent/feature/settings
+          mkdir -p app/src/main/res/values
+          mkdir -p app/src/main/res/mipmap-anydpi-v26
+          mkdir -p app/src/main/res/drawable
+          mkdir -p app/src/main/res/xml
+          mkdir -p app/src/test/java/com/example/novaaiagent
+
+          [ -f root_build.gradle.kts ] && cp root_build.gradle.kts build.gradle.kts
+          [ -f app_build.gradle.kts ] && cp app_build.gradle.kts app/build.gradle.kts
+          [ -f gradle-wrapper.properties ] && cp gradle-wrapper.properties gradle/wrapper/gradle-wrapper.properties
+          [ -f proguard-rules.pro ] && cp proguard-rules.pro app/proguard-rules.pro
+
+          cp AndroidManifest.xml app/src/main/AndroidManifest.xml
+          cp strings.xml app/src/main/res/values/strings.xml
+          cp colors.xml app/src/main/res/values/colors.xml
+          cp themes.xml app/src/main/res/values/themes.xml
+          cp mipmap_ic_launcher.xml app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          cp mipmap_ic_launcher_round.xml app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+          cp drawable_ic_launcher_background.xml app/src/main/res/drawable/ic_launcher_background.xml
+          cp drawable_ic_launcher_foreground.xml app/src/main/res/drawable/ic_launcher_foreground.xml
+          cp xml_backup_rules.xml app/src/main/res/xml/backup_rules.xml
+          cp xml_data_extraction_rules.xml app/src/main/res/xml/data_extraction_rules.xml
+          cp xml_file_paths.xml app/src/main/res/xml/file_paths.xml
+
+          cp NovaApp.kt app/src/main/java/com/example/novaaiagent/NovaApp.kt
+          cp MainActivity.kt app/src/main/java/com/example/novaaiagent/MainActivity.kt
+          cp ToolContract.kt app/src/main/java/com/example/novaaiagent/agent/ToolContract.kt
+          cp ToolRegistry.kt app/src/main/java/com/example/novaaiagent/agent/ToolRegistry.kt
+          cp RiskPolicyEngine.kt app/src/main/java/com/example/novaaiagent/agent/RiskPolicyEngine.kt
+          cp AgentOrchestrator.kt app/src/main/java/com/example/novaaiagent/agent/AgentOrchestrator.kt
+          cp AiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/AiProvider.kt
+          cp ProviderRegistry.kt app/src/main/java/com/example/novaaiagent/core/ai/ProviderRegistry.kt
+          cp GeminiApiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/GeminiApiProvider.kt
+          cp FallbackChainManager.kt app/src/main/java/com/example/novaaiagent/core/ai/FallbackChainManager.kt
+          cp OpenRouterProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/OpenRouterProvider.kt
+          cp OpenAiCompatibleProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/OpenAiCompatibleProvider.kt
+          cp LocalInferenceProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/LocalInferenceProvider.kt
+          cp SecureStorageManager.kt app/src/main/java/com/example/novaaiagent/core/security/SecureStorageManager.kt
+          cp NovaEntities.kt app/src/main/java/com/example/novaaiagent/data/local/NovaEntities.kt
+          cp NovaDaos.kt app/src/main/java/com/example/novaaiagent/data/local/NovaDaos.kt
+          cp NovaDatabase.kt app/src/main/java/com/example/novaaiagent/data/local/NovaDatabase.kt
+          cp PreferencesStore.kt app/src/main/java/com/example/novaaiagent/data/preferences/PreferencesStore.kt
+          cp NovaModels.kt app/src/main/java/com/example/novaaiagent/domain/model/NovaModels.kt
+          cp NovaPermissions.kt app/src/main/java/com/example/novaaiagent/platform/NovaPermissions.kt
+          cp SystemControlTools.kt app/src/main/java/com/example/novaaiagent/platform/tools/SystemControlTools.kt
+          cp MemoryTools.kt app/src/main/java/com/example/novaaiagent/platform/tools/MemoryTools.kt
+          cp WebTools.kt app/src/main/java/com/example/novaaiagent/platform/tools/WebTools.kt
+          cp VoiceNotificationTools.kt app/src/main/java/com/example/novaaiagent/platform/tools/VoiceNotificationTools.kt
+          cp VoiceEngine.kt app/src/main/java/com/example/novaaiagent/platform/voice/VoiceEngine.kt
+          cp MediaHelper.kt app/src/main/java/com/example/novaaiagent/platform/media/MediaHelper.kt
+          cp ScreenCapturePolicy.kt app/src/main/java/com/example/novaaiagent/platform/media/ScreenCapturePolicy.kt
+          cp NovaNotificationListenerService.kt app/src/main/java/com/example/novaaiagent/platform/notifications/NovaNotificationListenerService.kt
+          cp LocalInferenceEngine.kt app/src/main/java/com/example/novaaiagent/platform/localai/LocalInferenceEngine.kt
+          cp NovaBackgroundWorker.kt app/src/main/java/com/example/novaaiagent/worker/NovaBackgroundWorker.kt
+          cp BackgroundTaskScheduler.kt app/src/main/java/com/example/novaaiagent/worker/BackgroundTaskScheduler.kt
+          cp NovaStateHolder.kt app/src/main/java/com/example/novaaiagent/data/NovaStateHolder.kt
+          cp NovaTheme.kt app/src/main/java/com/example/novaaiagent/ui/theme/NovaTheme.kt
+          cp NovaRoutes.kt app/src/main/java/com/example/novaaiagent/ui/navigation/NovaRoutes.kt
+          cp NovaNavigation.kt app/src/main/java/com/example/novaaiagent/ui/navigation/NovaNavigation.kt
+          cp NovaComponents.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaComponents.kt
+          cp AgentLiveMonitorCard.kt app/src/main/java/com/example/novaaiagent/ui/components/AgentLiveMonitorCard.kt
+          cp ChatScreen.kt app/src/main/java/com/example/novaaiagent/feature/chat/ChatScreen.kt
+          cp AgentWorkspaceScreen.kt app/src/main/java/com/example/novaaiagent/feature/agent/AgentWorkspaceScreen.kt
+          cp LiveVoiceScreen.kt app/src/main/java/com/example/novaaiagent/feature/voice/LiveVoiceScreen.kt
+          cp LocalModelsScreen.kt app/src/main/java/com/example/novaaiagent/feature/localmodels/LocalModelsScreen.kt
+          cp ToolsScreen.kt app/src/main/java/com/example/novaaiagent/feature/tools/ToolsScreen.kt
+          cp MemoryScreen.kt app/src/main/java/com/example/novaaiagent/feature/memory/MemoryScreen.kt
+          cp HistoryScreen.kt app/src/main/java/com/example/novaaiagent/feature/history/HistoryScreen.kt
+          cp SettingsScreen.kt app/src/main/java/com/example/novaaiagent/feature/settings/SettingsScreen.kt
+          cp NovaStateUnitTest.kt app/src/test/java/com/example/novaaiagent/NovaStateUnitTest.kt
+          cp NovaStage3UnitTest.kt app/src/test/java/com/example/novaaiagent/NovaStage3UnitTest.kt
+          cp NovaStage4UnitTest.kt app/src/test/java/com/example/novaaiagent/NovaStage4UnitTest.kt
+          cp NovaStage5UnitTest.kt app/src/test/java/com/example/novaaiagent/NovaStage5UnitTest.kt
+          cp Test_AgentOrchestrator.kt app/src/test/java/com/example/novaaiagent/Test_AgentOrchestrator.kt
+          cp Test_OpenRouterFailover.kt app/src/test/java/com/example/novaaiagent/Test_OpenRouterFailover.kt
+          cp Test_LiveMonitorBackNav.kt app/src/test/java/com/example/novaaiagent/Test_LiveMonitorBackNav.kt
+
+          echo "Unified v0.6.0 structure assembled successfully."
+
+      - name: Run unit tests
+        run: gradle testDebugUnitTest --no-daemon --stacktrace
+
+      - name: Assemble Debug APK
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-AI-Agent-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

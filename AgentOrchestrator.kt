@@ -10,7 +10,13 @@ import com.example.novaaiagent.data.local.AgentStepEntity
 import com.example.novaaiagent.domain.model.AgentLifecycleState
 import com.example.novaaiagent.domain.model.AgentStep
 import com.example.novaaiagent.domain.model.AgentTaskState
+import com.example.novaaiagent.domain.model.AgentActionEvent
+import com.example.novaaiagent.domain.model.AgentActionKind
 import com.example.novaaiagent.domain.model.AppLanguage
+import com.example.novaaiagent.domain.model.LiveMonitorState
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -40,6 +46,9 @@ class AgentOrchestrator(
 ) {
     private val _state = MutableStateFlow(AgentTaskState())
     val state: StateFlow<AgentTaskState> = _state.asStateFlow()
+
+    private val _liveMonitor = MutableStateFlow(LiveMonitorState())
+    val liveMonitor: StateFlow<LiveMonitorState> = _liveMonitor.asStateFlow()
 
     private val _events = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 16)
     val events: SharedFlow<AgentEvent> = _events.asSharedFlow()
@@ -90,6 +99,32 @@ class AgentOrchestrator(
             statusNoteFa = "مرحله ۱–۳: درک هدف، بازیابی حافظه و برنامه‌ریزی…",
             statusNoteEn = "Stages 1–3: Intent, Context, and Planning…"
         )
+        val detectedUrl = extractHttpsUrl(lastRequest)
+        _liveMonitor.value = LiveMonitorState(
+            isVisible = true,
+            isExpanded = false,
+            activeKind = if (detectedUrl != null) AgentActionKind.BROWSING else AgentActionKind.THINKING,
+            statusFa = if (detectedUrl != null) "در حال بررسی وب…" else "در حال فکر کردن…",
+            statusEn = if (detectedUrl != null) "Browsing the web" else "Thinking…",
+            thinkingSummaryFa = "در حال تحلیل درخواست و انتخاب ابزارهای مناسب…",
+            thinkingSummaryEn = "Analyzing request and selecting tools…",
+            activeUrl = detectedUrl,
+            activeToolName = plannedTools.firstOrNull()?.id,
+            pointerXFraction = 0.4f,
+            pointerYFraction = 0.42f,
+            isTyping = true,
+            events = listOf(
+                AgentActionEvent(
+                    id = "ev-${UUID.randomUUID()}",
+                    kind = AgentActionKind.THINKING,
+                    titleFa = "درک هدف و برنامه‌ریزی",
+                    titleEn = "Intent & planning",
+                    detail = lastRequest.take(90),
+                    url = detectedUrl,
+                    timestampLabel = nowTimeLabel()
+                )
+            )
+        )
         startTimer(startMillis)
 
         runJob = scope.launch {
@@ -116,6 +151,16 @@ class AgentOrchestrator(
                             statusNoteEn = "Waiting for user approval…"
                         )
                     }
+                    pushMonitorEvent(
+                        kind = AgentActionKind.WAITING_APPROVAL,
+                        statusFa = "در انتظار تأیید کاربر",
+                        statusEn = "Waiting for approval",
+                        titleFa = "توقف برای تأیید امنیتی",
+                        titleEn = "Paused for security approval",
+                        detail = tool.name,
+                        toolName = tool.id,
+                        isTyping = false
+                    )
                     persistRun(runId, lastRequest, AgentLifecycleState.WAITING_APPROVAL, startMillis, currentSteps)
                     val deferred = CompletableDeferred<Boolean>()
                     approvalDeferred = deferred
@@ -140,8 +185,24 @@ class AgentOrchestrator(
                     )
                 }
 
+                val toolInput = buildToolInput(tool, lastRequest)
+                val stepUrl = toolInput.params["url"]?.takeIf { it.startsWith("https://") } ?: extractHttpsUrl(lastRequest)
+                val isWebTool = tool.id.contains("web", ignoreCase = true) || stepUrl != null
+                pushMonitorEvent(
+                    kind = if (isWebTool) AgentActionKind.BROWSING else AgentActionKind.TOOL_CALL,
+                    statusFa = if (isWebTool) "در حال بررسی وب…" else "در حال اجرای ${tool.id}…",
+                    statusEn = if (isWebTool) "Browsing the web" else "Running ${tool.id}…",
+                    titleFa = "اجرای ابزار: ${tool.name}",
+                    titleEn = "Executing: ${tool.name}",
+                    detail = lastRequest.take(80),
+                    url = stepUrl,
+                    toolName = tool.id,
+                    pointerX = (0.28f + (i * 0.18f)).coerceAtMost(0.78f),
+                    pointerY = if (i % 2 == 0) 0.36f else 0.58f,
+                    isTyping = true
+                )
                 val rawOutput = withTimeoutOrNull(tool.timeoutMs) {
-                    tool.execute(buildToolInput(tool, lastRequest))
+                    tool.execute(toolInput)
                 } ?: ToolOutput(
                     toolId = tool.id,
                     success = false,
@@ -167,6 +228,16 @@ class AgentOrchestrator(
                         lastToolOutput = if (language == AppLanguage.FA) validated.summaryFa else validated.summaryEn
                     )
                 }
+                pushMonitorEvent(
+                    kind = if (validated.success) AgentActionKind.CLICKING else AgentActionKind.ERROR,
+                    statusFa = if (validated.success) "نتیجه ابزار ثبت شد" else "خطا در اجرای ابزار",
+                    statusEn = if (validated.success) "Tool result captured" else "Tool error",
+                    titleFa = if (validated.success) "تکمیل ${tool.id}" else "خطای ${tool.id}",
+                    titleEn = if (validated.success) "Completed ${tool.id}" else "Failed ${tool.id}",
+                    detail = if (language == AppLanguage.FA) validated.summaryFa.take(110) else validated.summaryEn.take(110),
+                    toolName = tool.id,
+                    isTyping = false
+                )
             }
 
             // Stage 9–10: Final Response (Gemini if key set, else deterministic summary)
@@ -185,6 +256,15 @@ class AgentOrchestrator(
                     statusNoteEn = finalNote.second
                 )
             }
+            pushMonitorEvent(
+                kind = if (finalLifecycle == AgentLifecycleState.COMPLETED) AgentActionKind.COMPLETED else AgentActionKind.ERROR,
+                statusFa = if (finalLifecycle == AgentLifecycleState.COMPLETED) "کار تکمیل شد" else "پایان با خطا",
+                statusEn = if (finalLifecycle == AgentLifecycleState.COMPLETED) "Completed" else "Finished with error",
+                titleFa = if (finalLifecycle == AgentLifecycleState.COMPLETED) "خلاصه نهایی آماده است" else "پایان عملیات",
+                titleEn = if (finalLifecycle == AgentLifecycleState.COMPLETED) "Final summary ready" else "Run ended",
+                detail = if (language == AppLanguage.FA) finalNote.first.take(110) else finalNote.second.take(110),
+                isTyping = false
+            )
             persistRun(runId, lastRequest, finalLifecycle, startMillis, currentSteps)
             _events.tryEmit(AgentEvent.StateChanged(finalLifecycle, if (language == AppLanguage.FA) finalNote.first else finalNote.second))
         }
@@ -252,7 +332,80 @@ class AgentOrchestrator(
                     statusNoteEn = "All active jobs cancelled via Kill Switch."
                 )
             }
+            pushMonitorEvent(
+                kind = AgentActionKind.ERROR,
+                statusFa = "عملیات لغو شد",
+                statusEn = "Cancelled",
+                titleFa = "لغو با Kill Switch",
+                titleEn = "Cancelled via Kill Switch",
+                isTyping = false
+            )
         }
+    }
+
+    fun toggleMonitorExpanded() {
+        _liveMonitor.update { it.copy(isExpanded = !it.isExpanded) }
+    }
+
+    fun setMonitorExpanded(expanded: Boolean) {
+        _liveMonitor.update { it.copy(isExpanded = expanded) }
+    }
+
+    fun openMonitor() {
+        _liveMonitor.update { it.copy(isVisible = true) }
+    }
+
+    fun dismissMonitor() {
+        _liveMonitor.update { it.copy(isVisible = false, isExpanded = false) }
+    }
+
+    private fun pushMonitorEvent(
+        kind: AgentActionKind,
+        statusFa: String,
+        statusEn: String,
+        titleFa: String,
+        titleEn: String,
+        detail: String = "",
+        url: String? = null,
+        toolName: String? = null,
+        pointerX: Float? = null,
+        pointerY: Float? = null,
+        isTyping: Boolean = false
+    ) {
+        val event = AgentActionEvent(
+            id = "ev-${UUID.randomUUID()}",
+            kind = kind,
+            titleFa = titleFa,
+            titleEn = titleEn,
+            detail = detail,
+            url = url,
+            timestampLabel = nowTimeLabel()
+        )
+        _liveMonitor.update { current ->
+            current.copy(
+                isVisible = true,
+                activeKind = kind,
+                statusFa = statusFa,
+                statusEn = statusEn,
+                thinkingSummaryFa = if (detail.isNotBlank()) detail else titleFa,
+                thinkingSummaryEn = if (detail.isNotBlank()) detail else titleEn,
+                activeUrl = url ?: current.activeUrl,
+                activeToolName = toolName ?: current.activeToolName,
+                pointerXFraction = pointerX ?: current.pointerXFraction,
+                pointerYFraction = pointerY ?: current.pointerYFraction,
+                isTyping = isTyping,
+                events = (current.events + event).takeLast(40)
+            )
+        }
+    }
+
+    companion object {
+        fun extractHttpsUrl(text: String): String? {
+            return Regex("https://\\S+").find(text)?.value
+        }
+
+        private fun nowTimeLabel(): String =
+            SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
     }
 
     private suspend fun waitIfPaused() {

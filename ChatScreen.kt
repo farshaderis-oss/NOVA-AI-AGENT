@@ -1,5 +1,8 @@
 package com.example.novaaiagent.feature.chat
 
+import android.app.Activity
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -65,6 +68,9 @@ import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.ChatMessage
 import com.example.novaaiagent.domain.model.NovaSettingsState
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.ui.platform.LocalContext
+import com.example.novaaiagent.ui.components.AgentLiveMonitorCard
 import com.example.novaaiagent.ui.components.NovaLogoMark
 import com.example.novaaiagent.ui.components.StatusPill
 import com.example.novaaiagent.ui.theme.NovaAmber
@@ -88,11 +94,40 @@ fun ChatScreen(
     val conversations by stateHolder.conversations.collectAsStateWithLifecycle()
     val connectionStatus by stateHolder.connectionStatus.collectAsStateWithLifecycle()
     val totalTokensUsed by stateHolder.totalTokensUsed.collectAsStateWithLifecycle()
+    val liveMonitor by stateHolder.liveMonitor.collectAsStateWithLifecycle()
+    val agentState by stateHolder.agentState.collectAsStateWithLifecycle()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val isFa = settings.language == AppLanguage.FA
     var inputText by remember { mutableStateOf("") }
     var pendingAttachment by remember { mutableStateOf<String?>(null) }
+    var lastBackPressMillis by remember { mutableLongStateOf(0L) }
+
+    BackHandler(enabled = true) {
+        when {
+            drawerState.isOpen -> {
+                scope.launch { drawerState.close() }
+            }
+            liveMonitor.isVisible && liveMonitor.isExpanded -> {
+                stateHolder.collapseLiveMonitor()
+            }
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressMillis <= 2_000L) {
+                    (context as? Activity)?.finish()
+                } else {
+                    lastBackPressMillis = now
+                    val msg = if (isFa) {
+                        "برای خروج دوباره دکمه برگشت را بزنید"
+                    } else {
+                        "Press back again to exit"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -256,8 +291,9 @@ fun ChatScreen(
                     .imePadding()
                     .navigationBarsPadding()
             ) {
+                Box(modifier = Modifier.weight(1f)) {
                 LazyColumn(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -320,6 +356,23 @@ fun ChatScreen(
                     items(messages, key = { it.id }) { msg ->
                         ChatBubble(message = msg)
                     }
+                }
+
+                if (liveMonitor.isVisible) {
+                    AgentLiveMonitorCard(
+                        monitor = liveMonitor,
+                        lifecycle = agentState.lifecycle,
+                        language = settings.language,
+                        onToggleExpand = { stateHolder.toggleLiveMonitorExpanded() },
+                        onPause = { stateHolder.pauseAgent() },
+                        onResume = { stateHolder.resumeAgent() },
+                        onCancel = { stateHolder.cancelAgent() },
+                        onDismiss = { stateHolder.dismissLiveMonitor() },
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 8.dp, start = 16.dp, end = 16.dp)
+                    )
+                }
                 }
 
                 Surface(

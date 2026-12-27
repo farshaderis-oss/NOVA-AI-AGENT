@@ -1,5 +1,7 @@
 package com.example.novaaiagent.feature.agent
 
+import androidx.activity.compose.BackHandler
+import com.example.novaaiagent.ui.components.AgentLiveMonitorCard
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -54,10 +56,13 @@ fun AgentWorkspaceScreen(
     onBack: () -> Unit
 ) {
     val state by stateHolder.agentState.collectAsStateWithLifecycle()
+    val liveMonitor by stateHolder.liveMonitor.collectAsStateWithLifecycle()
     val isFa = language == AppLanguage.FA
     val startTimeText = state.startedAtMillis?.let {
         SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(it))
     } ?: "--:--:--"
+
+    BackHandler { onBack() }
 
     Scaffold(
         topBar = {
@@ -81,6 +86,21 @@ fun AgentWorkspaceScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (liveMonitor.isVisible) {
+                item {
+                    AgentLiveMonitorCard(
+                        monitor = liveMonitor,
+                        lifecycle = state.lifecycle,
+                        language = language,
+                        onToggleExpand = { stateHolder.toggleLiveMonitorExpanded() },
+                        onPause = { stateHolder.pauseAgent() },
+                        onResume = { stateHolder.resumeAgent() },
+                        onCancel = { stateHolder.cancelAgent() },
+                        onDismiss = { stateHolder.dismissLiveMonitor() },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
             item {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
