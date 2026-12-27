@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [
@@ -28,6 +30,32 @@ abstract class NovaDatabase : RoomDatabase() {
         @Volatile
         private var instance: NovaDatabase? = null
 
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `local_models` (
+                        `id` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `parametersLabel` TEXT NOT NULL,
+                        `sizeLabel` TEXT NOT NULL,
+                        `contextLabel` TEXT NOT NULL,
+                        `formatBadge` TEXT NOT NULL,
+                        `isMediaPipeDirect` INTEGER NOT NULL,
+                        `downloadUrl` TEXT NOT NULL,
+                        `localPath` TEXT,
+                        `isDownloaded` INTEGER NOT NULL,
+                        `isEnabled` INTEGER NOT NULL,
+                        `isSelected` INTEGER NOT NULL,
+                        `notesFa` TEXT NOT NULL,
+                        `notesEn` TEXT NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): NovaDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -35,7 +63,7 @@ abstract class NovaDatabase : RoomDatabase() {
                     NovaDatabase::class.java,
                     "nova_ai_agent.db"
                 )
-                    .fallbackToDestructiveMigration()
+                    .addMigrations(MIGRATION_1_2)
                     .build()
                     .also { instance = it }
             }

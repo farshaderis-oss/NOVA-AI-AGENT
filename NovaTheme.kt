@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 val NovaBlue = Color(0xFF4F7DFF)
@@ -106,4 +107,18 @@ fun NovaTheme(
         typography = NovaTypography,
         content = content
     )
+}
+
+object NovaSpacing {
+    val xs = 4.dp
+    val sm = 8.dp
+    val md = 12.dp
+    val lg = 16.dp
+    val xl = 24.dp
+}
+
+object NovaRadii {
+    val chip = 999.dp
+    val card = 18.dp
+    val sheet = 24.dp
 }

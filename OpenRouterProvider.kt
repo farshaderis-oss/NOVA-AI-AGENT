@@ -1,6 +1,8 @@
 package com.example.novaaiagent.core.ai
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlin.random.Random
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -239,10 +241,24 @@ class OpenRouterProvider(
 
         fun shouldRotateToNextModel(httpCode: Int?): Boolean {
             return when (httpCode) {
-                402, 404, 429, 502, 503, 504 -> true
+                // Stop retrying immediately on 402 (credits required) and 404 (endpoint/model missing)
+                401, 402, 404 -> false
+                429, 502, 503, 504 -> true
                 null -> true
                 else -> false
             }
+        }
+
+        fun parseRetryAfterMillis(headerValue: String?): Long? {
+            val seconds = headerValue?.trim()?.toLongOrNull() ?: return null
+            return (seconds * 1000L).coerceIn(500L, 60_000L)
+        }
+
+        fun computeBackoffMillis(attempt: Int, retryAfterHeader: String? = null): Long {
+            parseRetryAfterMillis(retryAfterHeader)?.let { return it }
+            val base = (400L * (1L shl attempt.coerceAtMost(4))).coerceAtMost(8_000L)
+            val jitter = Random.nextLong(0L, 250L)
+            return base + jitter
         }
 
         fun mapOpenRouterError(code: Int, modelId: String): AiResult.Failure {

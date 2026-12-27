@@ -2,9 +2,11 @@ package com.example.novaaiagent.core.security
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -16,9 +18,13 @@ class SecureStorageManager(context: Context) {
         PREFS_NAME,
         Context.MODE_PRIVATE
     )
+    private val secureRandom = SecureRandom()
 
-    private fun getOrCreateKey(): SecretKey {
+    private fun getOrCreateKey(forceRecreate: Boolean = false): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+        if (forceRecreate && keyStore.containsAlias(KEY_ALIAS)) {
+            runCatching { keyStore.deleteEntry(KEY_ALIAS) }
+        }
         val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
         if (existing != null) return existing
 
@@ -33,7 +39,7 @@ class SecureStorageManager(context: Context) {
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
-            .setRandomizedEncryptionRequired(true)
+            .setRandomizedEncryptionRequired(false)
             .build()
         generator.init(spec)
         return generator.generateKey()
@@ -44,27 +50,49 @@ class SecureStorageManager(context: Context) {
             removeSecret(key)
             return
         }
+        try {
+            encryptAndStore(key, plainValue, forceRecreate = false)
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            prefs.edit().clear().apply()
+            encryptAndStore(key, plainValue, forceRecreate = true)
+        } catch (_: Exception) {
+            // Never log secret values.
+        }
+    }
+
+    private fun encryptAndStore(key: String, plainValue: String, forceRecreate: Boolean) {
+        val ivBytes = ByteArray(GCM_IV_BYTES).also { secureRandom.nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        val iv = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(forceRecreate), GCMParameterSpec(GCM_TAG_BITS, ivBytes))
+        val iv = Base64.encodeToString(ivBytes, Base64.NO_WRAP)
         val encrypted = cipher.doFinal(plainValue.toByteArray(Charsets.UTF_8))
         val encoded = Base64.encodeToString(encrypted, Base64.NO_WRAP)
         prefs.edit()
-            .putString(key, "$iv:$encoded")
+            .putString(key, "$FORMAT_V2_PREFIX$iv:$encoded")
             .apply()
     }
 
     fun getSecret(key: String): String? {
         val stored = prefs.getString(key, null) ?: return null
-        val parts = stored.split(":", limit = 2)
+        val payload = if (stored.startsWith(FORMAT_V2_PREFIX)) {
+            stored.removePrefix(FORMAT_V2_PREFIX)
+        } else {
+            stored // Backward compatible with legacy v1 format
+        }
+        val parts = payload.split(":", limit = 2)
         if (parts.size != 2) return null
-        return runCatching {
+        return try {
             val iv = Base64.decode(parts[0], Base64.NO_WRAP)
             val data = Base64.decode(parts[1], Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(data), Charsets.UTF_8)
-        }.getOrNull()
+        } catch (_: KeyPermanentlyInvalidatedException) {
+            removeSecret(key)
+            null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     fun hasSecret(key: String): Boolean = !getSecret(key).isNullOrBlank()
@@ -88,11 +116,11 @@ class SecureStorageManager(context: Context) {
     fun hasLocalServerKey(): Boolean = hasSecret(KEY_LOCAL_SERVER_API)
     fun clearLocalServerKey() = removeSecret(KEY_LOCAL_SERVER_API)
 
+    // Isolated per-provider API key storage (fixes shared key leakage across local/custom providers)
     fun saveProviderKey(providerId: String, apiKey: String) {
         when (providerId) {
             "gemini" -> saveApiKey(apiKey)
             "openrouter" -> saveOpenRouterKey(apiKey)
-            "local_openai", "ollama", "lm_studio", "freellmapi" -> saveLocalServerKey(apiKey)
             else -> saveSecret("provider_key_$providerId", apiKey.trim())
         }
     }
@@ -101,18 +129,27 @@ class SecureStorageManager(context: Context) {
         return when (providerId) {
             "gemini" -> getApiKey()
             "openrouter" -> getOpenRouterKey()
-            "local_openai", "ollama", "lm_studio", "freellmapi" -> getLocalServerKey()
             else -> getSecret("provider_key_$providerId")
         }
     }
 
     fun hasProviderKey(providerId: String): Boolean = !getProviderKey(providerId).isNullOrBlank()
 
+    fun deleteProviderKey(providerId: String) {
+        when (providerId) {
+            "gemini" -> clearApiKey()
+            "openrouter" -> clearOpenRouterKey()
+            else -> removeSecret("provider_key_$providerId")
+        }
+    }
+
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "nova_ai_agent_master_aes_gcm_key"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_TAG_BITS = 128
+        private const val GCM_IV_BYTES = 12
+        private const val FORMAT_V2_PREFIX = "v2:"
         private const val PREFS_NAME = "nova_secure_vault"
         private const val KEY_GEMINI_API = "gemini_api_key"
         private const val KEY_OPENROUTER_API = "openrouter_api_key"
