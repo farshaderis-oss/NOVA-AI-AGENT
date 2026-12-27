@@ -4,7 +4,6 @@ import androidx.activity.compose.BackHandler
 import com.example.novaaiagent.ui.components.AgentGraphStatusCard
 import com.example.novaaiagent.ui.components.AgentLiveMonitorCard
 import com.example.novaaiagent.ui.components.DeviceStatusGaugesCard
-import com.example.novaaiagent.ui.components.ExpandedLiveViewOverlay
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -128,13 +127,11 @@ fun AgentWorkspaceScreen(
                     Spacer(Modifier.height(12.dp))
                     AgentLiveMonitorCard(
                         monitor = liveMonitor,
-                        lifecycle = state.lifecycle,
                         language = language,
                         onToggleExpand = { stateHolder.toggleLiveMonitorExpanded() },
-                        onPause = { stateHolder.pauseAgent() },
-                        onResume = { stateHolder.resumeAgent() },
-                        onCancel = { stateHolder.cancelAgent() },
+                        onCollapse = { stateHolder.collapseLiveMonitor() },
                         onDismiss = { stateHolder.dismissLiveMonitor() },
+                        onCancelAgent = { stateHolder.cancelAgent() },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
