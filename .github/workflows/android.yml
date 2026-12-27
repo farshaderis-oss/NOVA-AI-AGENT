@@ -26,6 +26,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+          cache-read-only: false
 
       - name: Assemble Android project structure
         shell: bash
@@ -109,6 +110,7 @@ jobs:
           cp ScreenCapturePolicy.kt app/src/main/java/com/example/novaaiagent/platform/media/ScreenCapturePolicy.kt
           cp NovaNotificationListenerService.kt app/src/main/java/com/example/novaaiagent/platform/notifications/NovaNotificationListenerService.kt
           cp LocalInferenceEngine.kt app/src/main/java/com/example/novaaiagent/platform/localai/LocalInferenceEngine.kt
+          cp ResourceGovernor.kt app/src/main/java/com/example/novaaiagent/platform/localai/ResourceGovernor.kt
           cp NovaBackgroundWorker.kt app/src/main/java/com/example/novaaiagent/worker/NovaBackgroundWorker.kt
           cp BackgroundTaskScheduler.kt app/src/main/java/com/example/novaaiagent/worker/BackgroundTaskScheduler.kt
           cp NovaStateHolder.kt app/src/main/java/com/example/novaaiagent/data/NovaStateHolder.kt
@@ -137,17 +139,34 @@ jobs:
           cp Test_OpenRouterFailover.kt app/src/test/java/com/example/novaaiagent/Test_OpenRouterFailover.kt
           cp Test_LiveMonitorBackNav.kt app/src/test/java/com/example/novaaiagent/Test_LiveMonitorBackNav.kt
 
-          echo "NOVA AI Agent v0.7.0-Pro structure assembled successfully."
+          echo "NOVA AI Agent v0.8.0-Pro structure assembled successfully."
 
       - name: Run unit tests
         run: gradle testDebugUnitTest --no-daemon --stacktrace
 
+      - name: Run Android Lint
+        continue-on-error: true
+        run: gradle lintDebug --no-daemon
+
+      - name: Upload Lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-AI-Agent-lint-report
+          path: app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+
       - name: Assemble Debug APK
         run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Compute APK SHA-256 checksum
+        run: sha256sum app/build/outputs/apk/debug/app-debug.apk | tee app/build/outputs/apk/debug/app-debug.apk.sha256
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-AI-Agent-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            app/build/outputs/apk/debug/app-debug.apk
+            app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
