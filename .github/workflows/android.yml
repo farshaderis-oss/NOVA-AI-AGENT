@@ -51,6 +51,7 @@ jobs:
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/agent
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/voice
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/localmodels
+          mkdir -p app/src/main/java/com/example/novaaiagent/feature/providers
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/tools
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/memory
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/history
@@ -85,6 +86,7 @@ jobs:
           cp RiskPolicyEngine.kt app/src/main/java/com/example/novaaiagent/agent/RiskPolicyEngine.kt
           cp AgentOrchestrator.kt app/src/main/java/com/example/novaaiagent/agent/AgentOrchestrator.kt
           cp AiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/AiProvider.kt
+          cp ProviderCatalog.kt app/src/main/java/com/example/novaaiagent/core/ai/ProviderCatalog.kt
           cp ProviderRegistry.kt app/src/main/java/com/example/novaaiagent/core/ai/ProviderRegistry.kt
           cp GeminiApiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/GeminiApiProvider.kt
           cp FallbackChainManager.kt app/src/main/java/com/example/novaaiagent/core/ai/FallbackChainManager.kt
@@ -116,10 +118,13 @@ jobs:
           cp NovaComponents.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaComponents.kt
           cp AgentLiveMonitorCard.kt app/src/main/java/com/example/novaaiagent/ui/components/AgentLiveMonitorCard.kt
           cp AgentGraphStatusCard.kt app/src/main/java/com/example/novaaiagent/ui/components/AgentGraphStatusCard.kt
+          cp DeviceStatusGauges.kt app/src/main/java/com/example/novaaiagent/ui/components/DeviceStatusGauges.kt
+          cp MarkdownMessageText.kt app/src/main/java/com/example/novaaiagent/ui/components/MarkdownMessageText.kt
           cp ChatScreen.kt app/src/main/java/com/example/novaaiagent/feature/chat/ChatScreen.kt
           cp AgentWorkspaceScreen.kt app/src/main/java/com/example/novaaiagent/feature/agent/AgentWorkspaceScreen.kt
           cp LiveVoiceScreen.kt app/src/main/java/com/example/novaaiagent/feature/voice/LiveVoiceScreen.kt
           cp LocalModelsScreen.kt app/src/main/java/com/example/novaaiagent/feature/localmodels/LocalModelsScreen.kt
+          cp ProvidersScreen.kt app/src/main/java/com/example/novaaiagent/feature/providers/ProvidersScreen.kt
           cp ToolsScreen.kt app/src/main/java/com/example/novaaiagent/feature/tools/ToolsScreen.kt
           cp MemoryScreen.kt app/src/main/java/com/example/novaaiagent/feature/memory/MemoryScreen.kt
           cp HistoryScreen.kt app/src/main/java/com/example/novaaiagent/feature/history/HistoryScreen.kt
@@ -132,7 +137,7 @@ jobs:
           cp Test_OpenRouterFailover.kt app/src/test/java/com/example/novaaiagent/Test_OpenRouterFailover.kt
           cp Test_LiveMonitorBackNav.kt app/src/test/java/com/example/novaaiagent/Test_LiveMonitorBackNav.kt
 
-          echo "Unified v0.6.0 structure assembled successfully."
+          echo "NOVA AI Agent v0.7.0-Pro structure assembled successfully."
 
       - name: Run unit tests
         run: gradle testDebugUnitTest --no-daemon --stacktrace
