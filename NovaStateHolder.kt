@@ -14,7 +14,9 @@ import com.example.novaaiagent.core.ai.AiResult
 import com.example.novaaiagent.core.ai.FallbackModelEntry
 import com.example.novaaiagent.core.ai.LocalServerPreset
 import com.example.novaaiagent.core.ai.OpenRouterProvider
+import com.example.novaaiagent.core.ai.ProviderCatalog
 import com.example.novaaiagent.core.ai.ProviderRegistry
+import com.example.novaaiagent.data.local.LocalModelEntity
 import com.example.novaaiagent.platform.localai.LocalEngineStatus
 import com.example.novaaiagent.platform.localai.LocalInferenceEngine
 import com.example.novaaiagent.platform.localai.LocalModelFile
@@ -85,6 +87,11 @@ class NovaStateHolder(
     val settings: StateFlow<NovaSettingsState> = _settings.asStateFlow()
 
     private val _emptyFallback = MutableStateFlow<List<FallbackModelEntry>>(emptyList())
+    private val _localModelCatalog = MutableStateFlow<List<LocalModelEntity>>(seedOfflineModelsList())
+    val localModelCatalog: StateFlow<List<LocalModelEntity>> = _localModelCatalog.asStateFlow()
+
+    private val _ramKillNotice = MutableStateFlow("")
+    val ramKillNotice: StateFlow<String> = _ramKillNotice.asStateFlow()
     val fallbackEntries: StateFlow<List<FallbackModelEntry>>
         get() = openRouterProvider?.fallbackManager?.entries ?: _emptyFallback
 
@@ -252,7 +259,7 @@ class NovaStateHolder(
                             id = "msg-welcome",
                             isUser = false,
                             text = if (_settings.value.language == AppLanguage.FA) {
-                                "سلام! من NOVA هستم. پیام‌های شما در Room ذخیره می‌شوند و با ذخیره کلید API می‌توانید به Gemini متصل شوید."
+                                "سلام! من NOVA هستم. پیام‌های شما در Room ذخیره می‌شوند و با ذخیره کلید API سرویس فعال شما آماده پاسخ‌گویی است."
                             } else {
                                 "Hi! I am NOVA. Messages persist in Room, and saving an API key enables live Gemini responses."
                             },
@@ -499,6 +506,83 @@ class NovaStateHolder(
         openRouterProvider?.fallbackManager?.resetCooldowns()
     }
 
+    fun hasProviderKey(providerId: String): Boolean {
+        if (providerId == "ollama" || providerId == "lm_studio" || providerId == "freellmapi" || providerId == "local_openai") {
+            return true
+        }
+        return secureStorage?.hasProviderKey(providerId) ?: false
+    }
+
+    fun getProviderKey(providerId: String): String? = secureStorage?.getProviderKey(providerId)
+
+    fun configureAndSelectProvider(
+        providerId: String,
+        baseUrl: String,
+        modelId: String,
+        apiKey: String
+    ) {
+        if (apiKey.isNotBlank()) {
+            secureStorage?.saveProviderKey(providerId, apiKey)
+        }
+        if (baseUrl.isNotBlank() && providerId != "openrouter" && providerId != "gemini" && providerId != "local_mediapipe") {
+            onLocalServerBaseUrlChanged?.invoke(baseUrl)
+        }
+        val effectiveConfigured = when (providerId) {
+            "ollama", "lm_studio", "freellmapi", "local_openai", "custom" -> true
+            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName != null
+            else -> secureStorage?.hasProviderKey(providerId) == true || apiKey.isNotBlank()
+        }
+        _settings.update {
+            it.copy(
+                aiProvider = providerId,
+                selectedModel = modelId.ifBlank { it.selectedModel },
+                localServerBaseUrl = if (baseUrl.isNotBlank() && providerId != "openrouter" && providerId != "gemini") baseUrl else it.localServerBaseUrl,
+                localServerModel = if (providerId != "openrouter" && providerId != "gemini") modelId else it.localServerModel,
+                apiConfigured = effectiveConfigured
+            )
+        }
+        persistSettings()
+        val isFa = _settings.value.language == AppLanguage.FA
+        _connectionMessage.value = if (isFa) {
+            "تنظیمات ${ProviderCatalog.findById(providerId)?.displayName ?: providerId} ذخیره و فعال شد."
+        } else {
+            "Saved and activated ${ProviderCatalog.findById(providerId)?.displayName ?: providerId}."
+        }
+    }
+
+    fun scanDeviceForLocalModels() {
+        val engine = localInferenceEngine ?: return
+        viewModelScope.launch {
+            val found = engine.scanDeviceForModels()
+            val dao = database?.localModelDao()
+            if (dao != null && dao.count() == 0) {
+                dao.insertAllIgnore(seedOfflineModelsList())
+            }
+            val isFa = _settings.value.language == AppLanguage.FA
+            _ramKillNotice.value = if (isFa) {
+                "اسکن انجام شد: ${found.size} فایل مدل روی گوشی یافت شد."
+            } else {
+                "Scan complete: ${found.size} model file(s) found."
+            }
+        }
+    }
+
+    fun performGlobalRamKill() {
+        cancelAgent()
+        voiceEngine?.stopListening()
+        voiceEngine?.stopSpeaking()
+        val freedMb = localInferenceEngine?.killAndUnload() ?: 0L
+        _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
+        val isFa = _settings.value.language == AppLanguage.FA
+        _ramKillNotice.value = if (isFa) {
+            if (freedMb > 0L) "همه پردازش‌ها متوقف و حدود ${freedMb}MB از RAM آزاد شد."
+            else "همه پردازش‌ها متوقف و حافظه تخلیه شد."
+        } else {
+            if (freedMb > 0L) "All jobs stopped; freed ~${freedMb}MB RAM."
+            else "All jobs stopped and memory cleared."
+        }
+    }
+
     fun refreshLocalModels() {
         localInferenceEngine?.refresh()
     }
@@ -641,7 +725,7 @@ class NovaStateHolder(
             val activeProviderId = _settings.value.aiProvider
             val apiKey = activeKeyForProvider(activeProviderId)
             val provider = providerRegistry?.get(activeProviderId) ?: providerRegistry?.defaultProvider()
-            val canCallWithoutKey = activeProviderId == "local_openai" || activeProviderId == "local_mediapipe"
+            val canCallWithoutKey = activeProviderId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
             val replyText: String
             val usedTokens: Int
             var answeredModel: String? = null
@@ -649,7 +733,7 @@ class NovaStateHolder(
 
             if (provider != null && (apiKey.isNotBlank() || canCallWithoutKey)) {
                 val role = _settings.value.activeRole
-                val sysPrompt = if (isFa) role.systemPromptFa else role.systemPromptEn
+                val sysPrompt = if (isFa) "${role.systemPromptFa} پاسخ باید صددرصد به زبان فارسی معیار و روان باشد." else role.systemPromptEn
                 when (val result = provider.sendMessage(
                     apiKey = apiKey,
                     request = AiRequest(
@@ -1072,21 +1156,138 @@ class NovaStateHolder(
         voiceEngine?.stopSpeaking()
     }
 
+    private fun seedOfflineModelsList(): List<LocalModelEntity> = listOf(
+        LocalModelEntity(
+            id = "gemma3-1b-it-mediapipe",
+            name = "Gemma 3 1B IT",
+            parametersLabel = "1B parameters",
+            sizeLabel = "555 MB",
+            contextLabel = "2,048 token context",
+            formatBadge = "MediaPipe .task",
+            isMediaPipeDirect = true,
+            downloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT",
+            notesFa = "مستقیماً سازگار با موتور آفلاین MediaPipe در NOVA",
+            notesEn = "Direct MediaPipe tasks-genai compatible"
+        ),
+        LocalModelEntity(
+            id = "qwen3-4b-litert",
+            name = "Qwen3 4B (LiteRT-LM)",
+            parametersLabel = "4B parameters",
+            sizeLabel = "2.2 GB",
+            contextLabel = "4,096 token context",
+            formatBadge = ".litertlm",
+            isMediaPipeDirect = false,
+            downloadUrl = "https://huggingface.co/litert-community/Qwen3-4B",
+            notesFa = "بهینه برای موبایل (فرمت LiteRT-LM)",
+            notesEn = "Mobile-optimized LiteRT-LM build"
+        ),
+        LocalModelEntity(
+            id = "gemma-2b-it-mediapipe",
+            name = "Gemma 2B IT (MediaPipe)",
+            parametersLabel = "2B parameters",
+            sizeLabel = "1.5 GB",
+            contextLabel = "2,048 token context",
+            formatBadge = "MediaPipe .bin",
+            isMediaPipeDirect = true,
+            downloadUrl = "https://huggingface.co/xianbao/mediapipe-gemma-2b-it",
+            notesFa = "نسخه تبدیل‌شده برای MediaPipe",
+            notesEn = "Converted MediaPipe build"
+        ),
+        LocalModelEntity(
+            id = "gemma-2b-it-official",
+            name = "Google Gemma 2B IT",
+            parametersLabel = "2B parameters",
+            sizeLabel = "1.6 GB",
+            contextLabel = "8,192 token context",
+            formatBadge = "Official Repo",
+            isMediaPipeDirect = false,
+            downloadUrl = "https://huggingface.co/google/gemma-2b-it",
+            notesFa = "مخزن رسمی گوگل (نیازمند تأیید مجوز)",
+            notesEn = "Official Google repository"
+        ),
+        LocalModelEntity(
+            id = "qwen3-4b-gguf",
+            name = "Qwen3 4B (GGUF)",
+            parametersLabel = "4B parameters",
+            sizeLabel = "2.5 GB",
+            contextLabel = "32,768 token context",
+            formatBadge = "GGUF / Ollama",
+            isMediaPipeDirect = false,
+            downloadUrl = "https://huggingface.co/Qwen/Qwen3-4B-GGUF",
+            notesFa = "مناسب Ollama / LM Studio / llama.cpp",
+            notesEn = "For Ollama / LM Studio / llama.cpp"
+        ),
+        LocalModelEntity(
+            id = "qwen25-15b-gguf",
+            name = "Qwen 2.5 1.5B Instruct",
+            parametersLabel = "1.5B parameters",
+            sizeLabel = "1.0 GB",
+            contextLabel = "32,768 token context",
+            formatBadge = "GGUF / Ollama",
+            isMediaPipeDirect = false,
+            downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF",
+            notesFa = "سبک، سریع و چندزبانه",
+            notesEn = "Fast multilingual GGUF model"
+        ),
+        LocalModelEntity(
+            id = "llama-32-1b-gguf",
+            name = "Llama 3.2 1B Instruct",
+            parametersLabel = "1B parameters",
+            sizeLabel = "0.8 GB",
+            contextLabel = "8,192 token context",
+            formatBadge = "GGUF / Ollama",
+            isMediaPipeDirect = false,
+            downloadUrl = "https://huggingface.co/bartowski/Llama-3.2-1B-Instruct-GGUF",
+            notesFa = "خیلی سبک برای سرور محلی یا llama.cpp",
+            notesEn = "Ultra-light GGUF model"
+        ),
+        LocalModelEntity(
+            id = "deepseek-r1-15b-unsloth",
+            name = "DeepSeek R1 Distill Qwen 1.5B (Unsloth)",
+            parametersLabel = "1.5B parameters",
+            sizeLabel = "1.1 GB",
+            contextLabel = "4,096 token context",
+            formatBadge = "GGUF Reasoning",
+            isMediaPipeDirect = false,
+            downloadUrl = "https://huggingface.co/unsloth/DeepSeek-R1-Distill-Qwen-1.5B-GGUF",
+            notesFa = "مدل استدلالی سبک (Q4_K_XL)",
+            notesEn = "Lightweight reasoning GGUF"
+        ),
+        LocalModelEntity(
+            id = "deepseek-r1-15b-bartowski",
+            name = "DeepSeek R1 Distill Qwen 1.5B (Q4_K_M)",
+            parametersLabel = "1.5B parameters",
+            sizeLabel = "1.12 GB",
+            contextLabel = "4,096 token context",
+            formatBadge = "GGUF Reasoning",
+            isMediaPipeDirect = false,
+            downloadUrl = "https://huggingface.co/bartowski/DeepSeek-R1-Distill-Qwen-1.5B-GGUF",
+            notesFa = "نسخه کوانتیزه‌شده imatrix Q4_K_M",
+            notesEn = "imatrix quantized Q4_K_M GGUF"
+        ),
+        LocalModelEntity(
+            id = "smollm2-17b-gguf",
+            name = "SmolLM2 1.7B Instruct",
+            parametersLabel = "1.7B parameters",
+            sizeLabel = "1.05 GB",
+            contextLabel = "8,192 token context",
+            formatBadge = "GGUF / Fast",
+            isMediaPipeDirect = false,
+            downloadUrl = "https://huggingface.co/HuggingFaceTB/SmolLM2-1.7B-Instruct-GGUF",
+            notesFa = "سرعت بسیار بالا روی سخت‌افزار سبک",
+            notesEn = "Very fast compact GGUF"
+        )
+    )
+
     fun activeConnectionSummary(): Triple<String, String, String> {
         val s = _settings.value
-        val providerLabel = when (s.aiProvider) {
-            "openrouter" -> "OpenRouter"
-            "gemini" -> "Google Gemini"
-            "local_openai" -> "Local / LAN"
-            "local_mediapipe" -> "Offline MediaPipe"
-            else -> s.aiProvider
-        }
+        val providerLabel = ProviderCatalog.findById(s.aiProvider)?.displayName ?: s.aiProvider
         val maskedKey = when (s.aiProvider) {
             "openrouter" -> maskApiKey(secureStorage?.getOpenRouterKey())
             "gemini" -> maskApiKey(secureStorage?.getApiKey())
-            "local_openai" -> s.localServerBaseUrl.ifBlank { "LAN Server" }
+            "local_openai", "ollama", "lm_studio", "freellmapi", "custom" -> s.localServerBaseUrl.ifBlank { "LAN Server" }
             "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName ?: "No Model"
-            else -> "Not set"
+            else -> maskApiKey(secureStorage?.getProviderKey(s.aiProvider))
         }
         return Triple(providerLabel, maskedKey, s.selectedModel)
     }

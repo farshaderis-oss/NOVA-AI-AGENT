@@ -15,6 +15,7 @@ import com.example.novaaiagent.feature.chat.ChatScreen
 import com.example.novaaiagent.feature.history.HistoryScreen
 import com.example.novaaiagent.feature.localmodels.LocalModelsScreen
 import com.example.novaaiagent.feature.memory.MemoryScreen
+import com.example.novaaiagent.feature.providers.ProvidersScreen
 import com.example.novaaiagent.feature.settings.SettingsScreen
 import com.example.novaaiagent.feature.tools.ToolsScreen
 import com.example.novaaiagent.feature.voice.LiveVoiceScreen
@@ -55,6 +56,7 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                 },
                 onOpenVoice = { navController.navigateSingleTop(NovaRoutes.LIVE_VOICE) },
                 onOpenLocalModels = { navController.navigateSingleTop(NovaRoutes.LOCAL_MODELS) },
+                onOpenProviders = { navController.navigateSingleTop(NovaRoutes.PROVIDERS) },
                 onOpenTools = { navController.navigateSingleTop(NovaRoutes.TOOLS) },
                 onOpenMemory = { navController.navigateSingleTop(NovaRoutes.MEMORY) },
                 onOpenHistory = { navController.navigateSingleTop(NovaRoutes.HISTORY) },
@@ -79,6 +81,14 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
             LocalModelsScreen(
                 stateHolder = stateHolder,
                 language = settings.language,
+                onBack = { navController.safePopBack() }
+            )
+        }
+        composable(NovaRoutes.PROVIDERS) {
+            ProvidersScreen(
+                stateHolder = stateHolder,
+                language = settings.language,
+                onOpenLocalModels = { navController.navigateSingleTop(NovaRoutes.LOCAL_MODELS) },
                 onBack = { navController.safePopBack() }
             )
         }
@@ -108,6 +118,7 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                 stateHolder = stateHolder,
                 settings = settings,
                 onOpenLocalModels = { navController.navigateSingleTop(NovaRoutes.LOCAL_MODELS) },
+                onOpenProviders = { navController.navigateSingleTop(NovaRoutes.PROVIDERS) },
                 onBack = { navController.safePopBack() }
             )
         }

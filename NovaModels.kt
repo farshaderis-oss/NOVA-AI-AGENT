@@ -181,7 +181,7 @@ enum class SettingsSection(
     BACKGROUND_TASKS("background", "وظایف پس‌زمینه", "Background Tasks", "هماهنگی WorkManager", "WorkManager scheduling"),
     AUTOMATION("automation", "اتوماسیون", "Automation", "الزام تأیید برای HIGH/CRITICAL", "Require approval for risky tools"),
     DATA_MANAGEMENT("data", "مدیریت داده‌ها", "Data Management", "پاک‌سازی تاریخچه و حافظه", "Clear history & memory"),
-    ABOUT("about", "درباره NOVA", "About", "نسخه و ساختار یکپارچه v0.6.0", "Version & unified build info"),
+    ABOUT("about", "درباره NOVA", "About", "نسخه و ساختار یکپارچه v0.7.0-pro", "Version & unified build info"),
     DIAGNOSTICS("diagnostics", "عیب‌یابی دستگاه", "Diagnostics", "نسخه اندروید، SDK و معماری", "OS, SDK & device diagnostics")
 }
 
@@ -251,7 +251,7 @@ enum class AgentRolePreset(
         labelEn = "All Models",
         descriptionFa = "حالت عمومی با Failover خودکار روی مدل‌های رایگان",
         descriptionEn = "General mode with auto-failover across free models",
-        systemPromptFa = "تو NOVA، دستیار هوشمند اندروید هستی. دقیق، فنی و به زبان فارسی پاسخ بده.",
+        systemPromptFa = "تو NOVA، دستیار هوشمند اندروید هستی. فقط و فقط به زبان فارسی روان، دقیق و طبیعی پاسخ بده و از آوردن کلمات خارجی غیرضروری (مثل ترکی یا آلمانی) خودداری کن.",
         systemPromptEn = "You are NOVA, an Android AI assistant. Respond accurately and concisely in English.",
         suggestedHintFa = "پیشنهاد: openrouter/free یا Gemini",
         suggestedHintEn = "Suggested: openrouter/free or Gemini"
@@ -262,7 +262,7 @@ enum class AgentRolePreset(
         labelEn = "Analyst",
         descriptionFa = "پژوهش عمیق، جمع‌بندی عددی و مقایسه گزینه‌ها",
         descriptionEn = "Deep research, structured analysis, and trade-off comparison",
-        systemPromptFa = "تو NOVA در نقش تحلیلگر ارشد هستی. داده‌محور، ساختاریافته، با مقایسه عددی و نتیجه‌گیری شفاف به فارسی پاسخ بده.",
+        systemPromptFa = "تو NOVA در نقش تحلیلگر ارشد هستی. فقط به فارسی روان، داده‌محور، ساختاریافته و با نتیجه‌گیری شفاف پاسخ بده.",
         systemPromptEn = "You are NOVA acting as a Senior Analyst. Provide structured, data-driven analysis with clear trade-offs.",
         suggestedHintFa = "پیشنهاد: مدل‌های Reasoning یا gemini-2.5-pro",
         suggestedHintEn = "Suggested: Reasoning models or gemini-2.5-pro"

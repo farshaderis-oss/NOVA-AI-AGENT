@@ -1,36 +1,42 @@
 package com.example.novaaiagent.feature.localmodels
 
-import androidx.activity.compose.BackHandler
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Memory
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -38,16 +44,21 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.domain.model.AppLanguage
-import com.example.novaaiagent.platform.localai.LocalEngineStatus
-import com.example.novaaiagent.ui.theme.NovaAmber
-import com.example.novaaiagent.ui.theme.NovaTeal
+import com.example.novaaiagent.ui.theme.NovaBlue
+import com.example.novaaiagent.ui.theme.NovaGreen
+import com.example.novaaiagent.ui.theme.NovaRed
+import com.example.novaaiagent.ui.theme.NovaYellow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -56,139 +67,298 @@ fun LocalModelsScreen(
     language: AppLanguage,
     onBack: () -> Unit
 ) {
-    val context = LocalContext.current
+    BackHandler { onBack() }
     val isFa = language == AppLanguage.FA
+    val context = LocalContext.current
     val status by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
-    val models by stateHolder.localModels.collectAsStateWithLifecycle()
+    val poolModels by stateHolder.localModelCatalog.collectAsStateWithLifecycle()
+    val scannedFiles by stateHolder.localModels.collectAsStateWithLifecycle()
+    val ramKillNote by stateHolder.ramKillNotice.collectAsStateWithLifecycle()
+    var searchQuery by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         stateHolder.refreshLocalModels()
     }
 
-    val modelPicker = rememberLauncherForActivityResult(
+    val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         if (uri != null) {
-            val fileName = resolveDisplayName(context, uri) ?: "model.task"
-            stateHolder.importLocalModel(uri, fileName)
+            val displayName = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+            }.getOrNull() ?: "model.task"
+            stateHolder.importLocalModel(uri, displayName)
+        }
+    }
+
+    val filteredPool = remember(poolModels, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) poolModels else poolModels.filter {
+            it.name.lowercase().contains(q) ||
+                it.formatBadge.lowercase().contains(q) ||
+                it.parametersLabel.lowercase().contains(q)
         }
     }
 
     Scaffold(
         topBar = {
             TopAppBar(
+                title = { Text(if (isFa) "On-device (آفلاین)" else "On-device", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
                 },
-                title = { Text(if (isFa) "مدل‌های آفلاین (MediaPipe)" else "Offline Models (MediaPipe)") }
+                actions = {
+                    IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
+                        Icon(Icons.Rounded.UploadFile, contentDescription = if (isFa) "وارد کردن مدل" else "Import model")
+                    }
+                }
             )
         }
     ) { padding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(16.dp),
+                .padding(padding)
+                .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Top Status/Family/Current model card matching 20725.jpg
             item {
-                EngineStatusCard(status = status, isFa = isFa)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        StatusInfoRow(
+                            label = if (isFa) "وضعیت" else "Status",
+                            value = if (status.loadedModelName != null) {
+                                if (isFa) "آماده (Ready)" else "Ready"
+                            } else {
+                                if (isFa) "آزاد (Unloaded)" else "Unloaded"
+                            },
+                            valueColor = if (status.loadedModelName != null) NovaGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        StatusInfoRow(
+                            label = if (isFa) "خانواده" else "Family",
+                            value = "on-device"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        StatusInfoRow(
+                            label = if (isFa) "مدل فعلی" else "Current model",
+                            value = status.loadedModelName ?: (if (isFa) "انتخاب نشده" else "None")
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                        StatusInfoRow(
+                            label = if (isFa) "رم آزاد" else "Free RAM",
+                            value = "${status.availableRamMb} / ${status.totalRamMb} MB"
+                        )
+                    }
+                }
             }
 
+            // Refresh / Disable / Kill RAM buttons matching 20725.jpg
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { modelPicker.launch(arrayOf("*/*")) },
-                        enabled = !status.isBusy,
+                        onClick = { stateHolder.scanDeviceForLocalModels() },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant, contentColor = MaterialTheme.colorScheme.onSurface),
+                        shape = RoundedCornerShape(999.dp),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Rounded.Download, contentDescription = null)
-                        Spacer(modifier = Modifier.height(0.dp))
-                        Text(if (isFa) " ورود فایل .task / .bin" else " Import .task / .bin")
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isFa) "اسکن گوشی" else "Refresh", maxLines = 1)
                     }
-                    if (status.loadedModelPath != null) {
-                        OutlinedButton(
-                            onClick = { stateHolder.unloadLocalModel() },
-                            enabled = !status.isBusy
-                        ) {
-                            Icon(Icons.Rounded.Stop, contentDescription = null)
-                            Text(if (isFa) " آزادسازی" else " Unload")
-                        }
+                    OutlinedButton(
+                        onClick = { stateHolder.performGlobalRamKill() },
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = NovaRed),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Rounded.Memory, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (isFa) "تخلیه رم" else "Kill RAM", maxLines = 1)
                     }
+                }
+                if (ramKillNote.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = ramKillNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NovaGreen
+                    )
                 }
             }
 
+            // Section header + Search matching 20725.jpg / 20726.jpg
             item {
-                Text(
-                    text = if (isFa) "مدل‌های ذخیره‌شده روی دستگاه" else "Imported On-Device Models",
-                    style = MaterialTheme.typography.titleMedium
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (isFa) "مدل‌های دانلودشده روی این دستگاه می‌مانند" else "Downloaded models stay on this device",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = { stateHolder.scanDeviceForLocalModels() },
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(if (isFa) "بروزرسانی" else "Refresh", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text(if (isFa) "جستجوی مدل‌ها…" else "Search models") },
+                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
 
-            if (models.isEmpty()) {
+            // Scanned local files on device
+            if (scannedFiles.isNotEmpty()) {
                 item {
+                    Text(
+                        text = if (isFa) "فایل‌های یافت‌شده روی گوشی (${scannedFiles.size})" else "Detected files on device (${scannedFiles.size})",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                items(scannedFiles, key = { it.path }) { file ->
+                    val isLoaded = status.loadedModelPath == file.path
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = if (isFa) {
-                                    "هنوز مدلی وارد نشده است. فایل‌های Gemma 3 1B IT (.task یا .bin) را از حافظه دستگاه انتخاب کنید."
-                                } else {
-                                    "No models imported yet. Select a compatible .task or .bin model such as Gemma 3 1B IT."
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(file.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = "${file.sizeMb} MB • ${if (file.isMediaPipeCompatible) "MediaPipe Ready" else "GGUF/LiteRT Reference"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (file.isMediaPipeCompatible) NovaGreen else NovaYellow
+                                    )
+                                }
+                                if (isLoaded) {
+                                    Icon(Icons.Rounded.Check, contentDescription = "Active", tint = NovaGreen)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(
+                                    onClick = { stateHolder.loadLocalModel(file.path) },
+                                    enabled = !isLoaded && file.isMediaPipeCompatible,
+                                    shape = RoundedCornerShape(999.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(if (isLoaded) (if (isFa) "فعلی" else "Current") else (if (isFa) "بارگذاری" else "Load"))
+                                }
+                                OutlinedButton(
+                                    onClick = { stateHolder.deleteLocalModel(file.path) },
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete", modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(if (isFa) "حذف" else "Delete")
+                                }
+                            }
                         }
                     }
                 }
-            } else {
-                items(models, key = { it.path }) { model ->
-                    val isLoaded = status.loadedModelPath == model.path
-                    Surface(
-                        color = if (isLoaded) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
+            }
+
+            // Curated pool of 10 real Hugging Face offline models matching 20726.jpg
+            item {
+                Text(
+                    text = if (isFa) "مخزن ۱۰ مدل سبک آفلاین (لینک واقعی Hugging Face)" else "Top 10 Verified Lightweight Offline Models",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            items(filteredPool, key = { it.id }) { model ->
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(model.name, style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = model.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (model.isSelected) {
+                                Icon(Icons.Rounded.Check, contentDescription = "Current", tint = NovaGreen)
+                            }
+                        }
+                        Text(
+                            text = "${model.parametersLabel} - ${model.sizeLabel} - ${model.contextLabel}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "${model.formatBadge} • ${if (isFa) model.notesFa else model.notesEn}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (model.isMediaPipeDirect) NovaGreen else NovaBlue
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(model.downloadUrl))
+                                    runCatching { context.startActivity(intent) }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "${model.sizeMb} MB" + if (isLoaded) {
-                                        if (isFa) " • فعال در RAM" else " • Loaded in RAM"
-                                    } else "",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (isLoaded) NovaTeal else MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = if (isFa) "دریافت (${model.sizeLabel})" else "Download ${model.sizeLabel}",
+                                    maxLines = 1
                                 )
                             }
-                            Row {
-                                if (!isLoaded) {
-                                    IconButton(
-                                        onClick = { stateHolder.loadLocalModel(model.path) },
-                                        enabled = !status.isBusy
-                                    ) {
-                                        Icon(Icons.Rounded.PlayArrow, contentDescription = "Load model")
-                                    }
-                                }
-                                IconButton(
-                                    onClick = { stateHolder.deleteLocalModel(model.path) },
-                                    enabled = !status.isBusy
+                            if (model.isDownloaded && model.localPath != null) {
+                                OutlinedButton(
+                                    onClick = { stateHolder.loadLocalModel(model.localPath) },
+                                    shape = RoundedCornerShape(999.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete model")
+                                    Text(if (model.isSelected) (if (isFa) "فعلی" else "Current") else (if (isFa) "استفاده" else "Use"))
                                 }
                             }
                         }
@@ -197,109 +367,36 @@ fun LocalModelsScreen(
             }
 
             item {
-                Spacer(modifier = Modifier.height(4.dp))
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = if (isFa) "مدل‌های پیشنهادی آفلاین" else "Suggested Offline Models",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = "• Gemma 3 1B IT (int4 .task, ~529 MB) — مناسب گوشی‌های ۴GB+ RAM",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            text = "• Gemma 2 2B IT (int4 .bin, ~1.3 GB) — نیازمند ۶GB+ RAM",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            text = if (isFa) {
-                                "نکته: اجرای آفلاین نیازمند پردازنده arm64-v8a است. روی شبیه‌سازهای x86_64 می‌توانید از OpenRouter یا سرور محلی Ollama استفاده کنید."
-                            } else {
-                                "Note: On-device inference requires arm64-v8a hardware. On x86_64 emulators, use OpenRouter or a local Ollama server."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = if (isFa) {
+                        "دانلودها فقط روی همین دستگاه ذخیره می‌شوند و پس از دانلود می‌توانید با دکمه اسکن گوشی یا آیکون بارگذاری بالا آن‌ها را وارد کنید."
+                    } else {
+                        "Downloads are verified and stored only on this device."
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 28.dp)
+                )
             }
         }
     }
 }
 
 @Composable
-private fun EngineStatusCard(status: LocalEngineStatus, isFa: Boolean) {
-    val usedMb = (status.totalRamMb - status.availableRamMb).coerceAtLeast(0L)
-    val ramProgress = if (status.totalRamMb > 0L) (usedMb.toFloat() / status.totalRamMb.toFloat()).coerceIn(0f, 1f) else 0f
-
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(20.dp),
-        modifier = Modifier.fillMaxWidth()
+private fun StatusInfoRow(
+    label: String,
+    value: String,
+    valueColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Memory,
-                    contentDescription = null,
-                    tint = if (status.isArm64Supported) NovaTeal else NovaAmber
-                )
-                Text(
-                    text = if (status.isArm64Supported) {
-                        if (isFa) "معماری arm64-v8a پشتیبانی می‌شود" else "arm64-v8a supported"
-                    } else {
-                        if (isFa) "هشدار: دستگاه non-arm64 (حالت fallback)" else "Warning: non-arm64 device (fallback mode)"
-                    },
-                    style = MaterialTheme.typography.titleSmall
-                )
-            }
-            Text(
-                text = if (isFa) status.messageFa else status.messageEn,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (status.isBusy) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            } else {
-                LinearProgressIndicator(
-                    progress = { ramProgress },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            Text(
-                text = if (isFa) {
-                    "حافظه آزاد RAM: ${status.availableRamMb} MB از ${status.totalRamMb} MB"
-                } else {
-                    "Available RAM: ${status.availableRamMb} MB / ${status.totalRamMb} MB"
-                },
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
+        Text(text = label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
+        Text(text = value, style = MaterialTheme.typography.bodyMedium, color = valueColor)
     }
-}
-
-private fun resolveDisplayName(context: android.content.Context, uri: Uri): String? {
-    return runCatching {
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) cursor.getString(idx) else null
-            } else null
-        }
-    }.getOrNull()
 }

@@ -68,3 +68,33 @@ interface AgentDao {
     @Query("DELETE FROM agent_runs")
     suspend fun clearAllRuns()
 }
+
+@Dao
+interface LocalModelDao {
+    @Query("SELECT * FROM local_models ORDER BY isSelected DESC, isDownloaded DESC, isMediaPipeDirect DESC, name ASC")
+    fun observeAll(): Flow<List<LocalModelEntity>>
+
+    @Query("SELECT COUNT(*) FROM local_models")
+    suspend fun count(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(model: LocalModelEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(models: List<LocalModelEntity>)
+
+    @Query("UPDATE local_models SET isSelected = 0")
+    suspend fun clearSelected()
+
+    @Query("UPDATE local_models SET isSelected = 1 WHERE id = :id")
+    suspend fun setSelected(id: String)
+
+    @Query("UPDATE local_models SET isEnabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: String, enabled: Boolean)
+
+    @Query("UPDATE local_models SET isDownloaded = 0, localPath = NULL, isSelected = 0 WHERE id = :id")
+    suspend fun markDeleted(id: String)
+
+    @Query("DELETE FROM local_models WHERE id = :id")
+    suspend fun deleteById(id: String)
+}

@@ -78,3 +78,21 @@ data class AgentStepEntity(
     val status: String,
     val output: String? = null
 )
+
+@Entity(tableName = "local_models")
+data class LocalModelEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val parametersLabel: String,
+    val sizeLabel: String,
+    val contextLabel: String,
+    val formatBadge: String,
+    val isMediaPipeDirect: Boolean,
+    val downloadUrl: String,
+    val localPath: String? = null,
+    val isDownloaded: Boolean = false,
+    val isEnabled: Boolean = true,
+    val isSelected: Boolean = false,
+    val notesFa: String = "",
+    val notesEn: String = ""
+)

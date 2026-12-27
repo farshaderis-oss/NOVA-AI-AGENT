@@ -11,9 +11,10 @@ import androidx.room.RoomDatabase
         MessageEntity::class,
         MemoryEntity::class,
         AgentRunEntity::class,
-        AgentStepEntity::class
+        AgentStepEntity::class,
+        LocalModelEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class NovaDatabase : RoomDatabase() {
@@ -21,6 +22,7 @@ abstract class NovaDatabase : RoomDatabase() {
     abstract fun messageDao(): MessageDao
     abstract fun memoryDao(): MemoryDao
     abstract fun agentDao(): AgentDao
+    abstract fun localModelDao(): LocalModelDao
 
     companion object {
         @Volatile

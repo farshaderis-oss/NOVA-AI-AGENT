@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,7 +16,8 @@ import java.io.File
 data class LocalModelFile(
     val name: String,
     val path: String,
-    val sizeMb: Long
+    val sizeMb: Long,
+    val isMediaPipeCompatible: Boolean = name.endsWith(".task") || name.endsWith(".bin")
 )
 
 data class LocalEngineStatus(
@@ -44,22 +46,27 @@ class LocalInferenceEngine(context: Context) {
         return Build.SUPPORTED_ABIS.any { it.equals("arm64-v8a", ignoreCase = true) }
     }
 
-    private fun buildBaseStatus(): LocalEngineStatus {
+    fun getMemorySnapshotMb(): Pair<Long, Long> {
         val am = appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
+        return (info.availMem / (1024L * 1024L)) to (info.totalMem / (1024L * 1024L))
+    }
+
+    private fun buildBaseStatus(): LocalEngineStatus {
+        val (availMb, totalMb) = getMemorySnapshotMb()
         val arm64 = isArm64Device()
         return LocalEngineStatus(
             isArm64Supported = arm64,
-            availableRamMb = info.availMem / (1024L * 1024L),
-            totalRamMb = info.totalMem / (1024L * 1024L),
+            availableRamMb = availMb,
+            totalRamMb = totalMb,
             messageFa = if (arm64) {
-                "آماده وارد کردن و بارگذاری فایل‌های .task یا .bin"
+                "آماده اسکن و بارگذاری فایل‌های .task یا .bin"
             } else {
                 "این دستگاه/شبیه‌ساز arm64-v8a نیست؛ اجرای آفلاین MediaPipe در حالت ایمن غیرفعال است."
             },
             messageEn = if (arm64) {
-                "Ready to import and load .task or .bin models."
+                "Ready to scan and load .task or .bin models."
             } else {
                 "Non-arm64-v8a device/emulator; MediaPipe offline engine safely disabled."
             }
@@ -76,25 +83,77 @@ class LocalInferenceEngine(context: Context) {
         )
     }
 
+    fun scanDeviceForModels(): List<LocalModelFile> {
+        val found = scanModels().toMutableList()
+        val existingPaths = found.map { it.path }.toMutableSet()
+        val candidateDirs = listOfNotNull(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+        )
+        candidateDirs.forEach { dir ->
+            runCatching {
+                if (dir.exists() && dir.canRead()) {
+                    dir.listFiles()?.forEach { file ->
+                        if (file.isFile && isSupportedExtension(file.name) && existingPaths.add(file.absolutePath)) {
+                            found.add(
+                                LocalModelFile(
+                                    name = file.name,
+                                    path = file.absolutePath,
+                                    sizeMb = file.length() / (1024L * 1024L),
+                                    isMediaPipeCompatible = file.name.endsWith(".task") || file.name.endsWith(".bin")
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        val sorted = found.sortedBy { it.name.lowercase() }
+        _models.value = sorted
+        refreshStatusRam()
+        return sorted
+    }
+
+    private fun refreshStatusRam() {
+        val (availMb, totalMb) = getMemorySnapshotMb()
+        _status.value = _status.value.copy(availableRamMb = availMb, totalRamMb = totalMb)
+    }
+
+    private fun isSupportedExtension(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower.endsWith(".task") ||
+            lower.endsWith(".bin") ||
+            lower.endsWith(".gguf") ||
+            lower.endsWith(".litertlm")
+    }
+
     private fun scanModels(): List<LocalModelFile> {
         return modelsDir.listFiles()
-            ?.filter { it.isFile && (it.name.endsWith(".task") || it.name.endsWith(".bin")) }
-            ?.sortedBy { it.name }
-            ?.map { LocalModelFile(it.name, it.absolutePath, it.length() / (1024L * 1024L)) }
+            ?.filter { it.isFile && isSupportedExtension(it.name) }
+            ?.sortedBy { it.name.lowercase() }
+            ?.map {
+                LocalModelFile(
+                    name = it.name,
+                    path = it.absolutePath,
+                    sizeMb = it.length() / (1024L * 1024L),
+                    isMediaPipeCompatible = it.name.endsWith(".task") || it.name.endsWith(".bin")
+                )
+            }
             .orEmpty()
     }
 
-    suspend fun importModel(uri: Uri, displayName: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun importModel(uri: Uri, displayName: String): String? = withContext(Dispatchers.IO) {
         val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val targetName = if (safeName.endsWith(".task") || safeName.endsWith(".bin")) safeName else "$safeName.task"
+        val targetName = if (isSupportedExtension(safeName)) safeName else "$safeName.task"
         val dest = File(modelsDir, targetName)
-        runCatching {
+        val ok = runCatching {
             appContext.contentResolver.openInputStream(uri)?.use { input ->
                 dest.outputStream().use { output -> input.copyTo(output) }
-            } ?: return@withContext false
+            } ?: return@withContext null
             refresh()
             true
         }.getOrDefault(false)
+        if (ok) dest.absolutePath else null
     }
 
     suspend fun loadModel(modelPath: String): Boolean = withContext(Dispatchers.IO) {
@@ -103,6 +162,14 @@ class LocalInferenceEngine(context: Context) {
             _status.value = _status.value.copy(
                 messageFa = "فایل مدل یافت نشد.",
                 messageEn = "Model file not found."
+            )
+            return@withContext false
+        }
+        val lower = file.name.lowercase()
+        if (!lower.endsWith(".task") && !lower.endsWith(".bin")) {
+            _status.value = _status.value.copy(
+                messageFa = "این فایل (${file.extension}) برای موتور MediaPipe مستقیم نیست؛ برای Ollama/llama.cpp مناسب است.",
+                messageEn = "File (.${file.extension}) is not directly supported by MediaPipe; use .task or .bin."
             )
             return@withContext false
         }
@@ -144,7 +211,7 @@ class LocalInferenceEngine(context: Context) {
     fun unloadModel() {
         runCatching { llmInference?.close() }
         llmInference = null
-        refresh()
+        refreshStatusRam()
         _status.value = _status.value.copy(
             loadedModelPath = null,
             loadedModelName = null,
@@ -152,6 +219,34 @@ class LocalInferenceEngine(context: Context) {
             messageFa = "مدل از حافظه RAM تخلیه شد.",
             messageEn = "Model unloaded from RAM."
         )
+    }
+
+    fun killAndUnload(): Long {
+        val (beforeAvailMb, _) = getMemorySnapshotMb()
+        runCatching { llmInference?.close() }
+        llmInference = null
+        Runtime.getRuntime().gc()
+        System.runFinalization()
+        val (afterAvailMb, totalMb) = getMemorySnapshotMb()
+        val freedMb = (afterAvailMb - beforeAvailMb).coerceAtLeast(0L)
+        _status.value = _status.value.copy(
+            loadedModelPath = null,
+            loadedModelName = null,
+            isBusy = false,
+            availableRamMb = afterAvailMb,
+            totalRamMb = totalMb,
+            messageFa = if (freedMb > 0L) {
+                "مدل تخلیه و حدود ${freedMb}MB از RAM آزاد شد."
+            } else {
+                "مدل تخلیه شد و حافظه آزادسازی گردید."
+            },
+            messageEn = if (freedMb > 0L) {
+                "Model unloaded; freed ~${freedMb}MB RAM."
+            } else {
+                "Model unloaded and memory cleanup requested."
+            }
+        )
+        return freedMb
     }
 
     fun deleteModel(modelPath: String) {
