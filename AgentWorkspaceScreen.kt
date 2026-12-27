@@ -1,6 +1,7 @@
 package com.example.novaaiagent.feature.agent
 
 import androidx.activity.compose.BackHandler
+import com.example.novaaiagent.ui.components.AgentGraphStatusCard
 import com.example.novaaiagent.ui.components.AgentLiveMonitorCard
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -57,6 +58,9 @@ fun AgentWorkspaceScreen(
 ) {
     val state by stateHolder.agentState.collectAsStateWithLifecycle()
     val liveMonitor by stateHolder.liveMonitor.collectAsStateWithLifecycle()
+    val settings by stateHolder.settings.collectAsStateWithLifecycle()
+    val lastFailoverPath by stateHolder.lastFailoverPath.collectAsStateWithLifecycle()
+    val connSummary = stateHolder.activeConnectionSummary()
     val isFa = language == AppLanguage.FA
     val startTimeText = state.startedAtMillis?.let {
         SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(it))
@@ -86,6 +90,36 @@ fun AgentWorkspaceScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            item {
+                AgentGraphStatusCard(
+                    providerLabel = connSummary.first,
+                    maskedKey = connSummary.second,
+                    activeModel = connSummary.third,
+                    failoverPath = lastFailoverPath,
+                    lifecycle = state.lifecycle,
+                    userRequest = state.userRequest,
+                    steps = state.steps,
+                    finalSummary = if (isFa) state.statusNoteFa else state.statusNoteEn,
+                    language = language
+                )
+            }
+            item {
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isFa) {
+                            "نقش فعال Agent: ${settings.activeRole.labelFa} — ${settings.activeRole.suggestedHintFa}"
+                        } else {
+                            "Active Role: ${settings.activeRole.labelEn} — ${settings.activeRole.suggestedHintEn}"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
             if (liveMonitor.isVisible) {
                 item {
                     AgentLiveMonitorCard(

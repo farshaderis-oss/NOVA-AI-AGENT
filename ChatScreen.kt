@@ -65,6 +65,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.data.NovaStateHolder
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.TextButton
+import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.ChatMessage
 import com.example.novaaiagent.domain.model.NovaSettingsState
@@ -102,6 +108,7 @@ fun ChatScreen(
     val isFa = settings.language == AppLanguage.FA
     var inputText by remember { mutableStateOf("") }
     var pendingAttachment by remember { mutableStateOf<String?>(null) }
+    var showRoleDialog by remember { mutableStateOf(false) }
     var lastBackPressMillis by remember { mutableLongStateOf(0L) }
 
     BackHandler(enabled = true) {
@@ -349,6 +356,23 @@ fun ChatScreen(
                                             Text(if (isFa) "مکالمه زنده" else "Live Voice", style = MaterialTheme.typography.labelMedium)
                                         }
                                     }
+                                    Surface(
+                                        onClick = { showRoleDialog = true },
+                                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                                        shape = RoundedCornerShape(999.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Text(
+                                                text = if (isFa) settings.activeRole.labelFa else settings.activeRole.labelEn,
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -455,6 +479,60 @@ fun ChatScreen(
                 }
             }
         }
+    }
+
+    if (showRoleDialog) {
+        AlertDialog(
+            onDismissRequest = { showRoleDialog = false },
+            title = { Text(if (isFa) "انتخاب نقش و حالت Agent" else "Select Agent Role Preset") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AgentRolePreset.entries.forEach { role ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    stateHolder.setAgentRole(role)
+                                    showRoleDialog = false
+                                }
+                                .padding(vertical = 4.dp)
+                        ) {
+                            RadioButton(
+                                selected = settings.activeRole == role,
+                                onClick = {
+                                    stateHolder.setAgentRole(role)
+                                    showRoleDialog = false
+                                }
+                            )
+                            Column {
+                                Text(
+                                    text = if (isFa) role.labelFa else role.labelEn,
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                                Text(
+                                    text = if (isFa) role.descriptionFa else role.descriptionEn,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (role.requiresExternalMediaApi) {
+                                    Text(
+                                        text = if (isFa) role.suggestedHintFa else role.suggestedHintEn,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = NovaAmber
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showRoleDialog = false }) {
+                    Text(if (isFa) "بستن" else "Close")
+                }
+            }
+        )
     }
 }
 

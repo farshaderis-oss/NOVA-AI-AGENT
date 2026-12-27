@@ -383,17 +383,45 @@ private fun AnimatedToolCanvas(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            val latestSummary = if (isFa) {
+                monitor.thinkingSummaryFa.ifBlank { monitor.events.lastOrNull()?.detail.orEmpty() }
+            } else {
+                monitor.thinkingSummaryEn.ifBlank { monitor.events.lastOrNull()?.detail.orEmpty() }
+            }
             Text(
                 text = when {
                     monitor.isTyping -> if (isFa) "در حال پردازش و تایپ…" else "Typing / processing…"
-                    !isActive -> if (isFa) "آماده نمایش مرحله بعدی" else "Ready for next step"
+                    latestSummary.isNotBlank() -> latestSummary
                     else -> if (isFa) monitor.activeKind.labelFa else monitor.activeKind.labelEn
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
+            if (monitor.metrics.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    monitor.metrics.entries.take(3).forEach { (k, v) ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "$k: $v",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         if (isActive) {

@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.novaaiagent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.6.1-livemonitor"
+        versionCode = 8
+        versionName = "0.6.2-graph-voice"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

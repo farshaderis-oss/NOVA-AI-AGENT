@@ -201,6 +201,7 @@ class AgentOrchestrator(
                     pointerY = if (i % 2 == 0) 0.36f else 0.58f,
                     isTyping = true
                 )
+                val stepStartMs = System.currentTimeMillis()
                 val rawOutput = withTimeoutOrNull(tool.timeoutMs) {
                     tool.execute(toolInput)
                 } ?: ToolOutput(
@@ -211,6 +212,7 @@ class AgentOrchestrator(
                     errorCode = "TIMEOUT"
                 )
 
+                val stepDurationMs = (System.currentTimeMillis() - stepStartMs).coerceAtLeast(1L)
                 val validated = ResultValidator.validate(tool, rawOutput)
                 collectedOutputs.add(validated)
                 _events.tryEmit(AgentEvent.ToolCompleted(tool.id, validated))
@@ -220,7 +222,8 @@ class AgentOrchestrator(
                     currentSteps,
                     stepNum,
                     stepFinalState,
-                    if (language == AppLanguage.FA) validated.summaryFa else validated.summaryEn
+                    if (language == AppLanguage.FA) validated.summaryFa else validated.summaryEn,
+                    stepDurationMs
                 )
                 _state.update {
                     it.copy(
@@ -232,11 +235,12 @@ class AgentOrchestrator(
                     kind = if (validated.success) AgentActionKind.CLICKING else AgentActionKind.ERROR,
                     statusFa = if (validated.success) "نتیجه ابزار ثبت شد" else "خطا در اجرای ابزار",
                     statusEn = if (validated.success) "Tool result captured" else "Tool error",
-                    titleFa = if (validated.success) "تکمیل ${tool.id}" else "خطای ${tool.id}",
-                    titleEn = if (validated.success) "Completed ${tool.id}" else "Failed ${tool.id}",
-                    detail = if (language == AppLanguage.FA) validated.summaryFa.take(110) else validated.summaryEn.take(110),
+                    titleFa = if (validated.success) "تکمیل ${tool.id} (${stepDurationMs}ms)" else "خطای ${tool.id}",
+                    titleEn = if (validated.success) "Completed ${tool.id} (${stepDurationMs}ms)" else "Failed ${tool.id}",
+                    detail = if (language == AppLanguage.FA) validated.summaryFa.take(140) else validated.summaryEn.take(140),
                     toolName = tool.id,
-                    isTyping = false
+                    isTyping = false,
+                    newMetrics = validated.data + mapOf(tool.id to "${stepDurationMs}ms")
                 )
             }
 
@@ -359,6 +363,16 @@ class AgentOrchestrator(
         _liveMonitor.update { it.copy(isVisible = false, isExpanded = false) }
     }
 
+    fun updateConnectionMeta(providerLabel: String, activeModelLabel: String, failoverPath: String? = null) {
+        _liveMonitor.update {
+            it.copy(
+                providerLabel = providerLabel,
+                activeModelLabel = activeModelLabel,
+                failoverPath = failoverPath ?: it.failoverPath
+            )
+        }
+    }
+
     private fun pushMonitorEvent(
         kind: AgentActionKind,
         statusFa: String,
@@ -370,7 +384,8 @@ class AgentOrchestrator(
         toolName: String? = null,
         pointerX: Float? = null,
         pointerY: Float? = null,
-        isTyping: Boolean = false
+        isTyping: Boolean = false,
+        newMetrics: Map<String, String> = emptyMap()
     ) {
         val event = AgentActionEvent(
             id = "ev-${UUID.randomUUID()}",
@@ -394,7 +409,8 @@ class AgentOrchestrator(
                 pointerXFraction = pointerX ?: current.pointerXFraction,
                 pointerYFraction = pointerY ?: current.pointerYFraction,
                 isTyping = isTyping,
-                events = (current.events + event).takeLast(40)
+                events = (current.events + event).takeLast(40),
+                metrics = if (newMetrics.isEmpty()) current.metrics else current.metrics + newMetrics
             )
         }
     }
