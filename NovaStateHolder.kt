@@ -36,6 +36,7 @@ import com.example.novaaiagent.domain.model.ConversationSummary
 import com.example.novaaiagent.domain.model.HistoryLoadState
 import com.example.novaaiagent.domain.model.HistoryRecord
 import com.example.novaaiagent.domain.model.HistoryType
+import com.example.novaaiagent.domain.model.LiveMonitorState
 import com.example.novaaiagent.domain.model.MemoryEntry
 import com.example.novaaiagent.domain.model.MemoryScope
 import com.example.novaaiagent.domain.model.NovaSettingsState
@@ -123,6 +124,10 @@ class NovaStateHolder(
 
     private val _agentState = MutableStateFlow(AgentTaskState())
     val agentState: StateFlow<AgentTaskState> = _agentState.asStateFlow()
+
+    private val _fallbackMonitor = MutableStateFlow(LiveMonitorState())
+    val liveMonitor: StateFlow<LiveMonitorState>
+        get() = orchestrator?.liveMonitor ?: _fallbackMonitor
 
     private val _voiceState = MutableStateFlow(VoiceSessionState())
     val voiceState: StateFlow<VoiceSessionState> = _voiceState.asStateFlow()
@@ -920,6 +925,26 @@ class NovaStateHolder(
                 )
             }
         }
+    }
+
+    fun toggleLiveMonitorExpanded() {
+        orchestrator?.toggleMonitorExpanded()
+            ?: _fallbackMonitor.update { it.copy(isExpanded = !it.isExpanded) }
+    }
+
+    fun collapseLiveMonitor() {
+        orchestrator?.setMonitorExpanded(false)
+            ?: _fallbackMonitor.update { it.copy(isExpanded = false) }
+    }
+
+    fun openLiveMonitor() {
+        orchestrator?.openMonitor()
+            ?: _fallbackMonitor.update { it.copy(isVisible = true) }
+    }
+
+    fun dismissLiveMonitor() {
+        orchestrator?.dismissMonitor()
+            ?: _fallbackMonitor.update { it.copy(isVisible = false, isExpanded = false) }
     }
 
     fun cancelAgent() {

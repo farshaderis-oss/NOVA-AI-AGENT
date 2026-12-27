@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -17,6 +18,22 @@ import com.example.novaaiagent.feature.memory.MemoryScreen
 import com.example.novaaiagent.feature.settings.SettingsScreen
 import com.example.novaaiagent.feature.tools.ToolsScreen
 import com.example.novaaiagent.feature.voice.LiveVoiceScreen
+
+private fun NavHostController.navigateSingleTop(route: String) {
+    navigate(route) {
+        launchSingleTop = true
+    }
+}
+
+private fun NavHostController.safePopBack() {
+    if (previousBackStackEntry != null) {
+        popBackStack()
+    } else if (currentDestination?.route != NovaRoutes.CHAT) {
+        navigate(NovaRoutes.CHAT) {
+            launchSingleTop = true
+        }
+    }
+}
 
 @Composable
 fun NovaNavHost(stateHolder: NovaStateHolder) {
@@ -34,64 +51,64 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                 settings = settings,
                 onOpenAgent = { prompt ->
                     stateHolder.startAgentTask(prompt)
-                    navController.navigate(NovaRoutes.AGENT_WORKSPACE)
+                    navController.navigateSingleTop(NovaRoutes.AGENT_WORKSPACE)
                 },
-                onOpenVoice = { navController.navigate(NovaRoutes.LIVE_VOICE) },
-                onOpenLocalModels = { navController.navigate(NovaRoutes.LOCAL_MODELS) },
-                onOpenTools = { navController.navigate(NovaRoutes.TOOLS) },
-                onOpenMemory = { navController.navigate(NovaRoutes.MEMORY) },
-                onOpenHistory = { navController.navigate(NovaRoutes.HISTORY) },
-                onOpenSettings = { navController.navigate(NovaRoutes.SETTINGS) }
+                onOpenVoice = { navController.navigateSingleTop(NovaRoutes.LIVE_VOICE) },
+                onOpenLocalModels = { navController.navigateSingleTop(NovaRoutes.LOCAL_MODELS) },
+                onOpenTools = { navController.navigateSingleTop(NovaRoutes.TOOLS) },
+                onOpenMemory = { navController.navigateSingleTop(NovaRoutes.MEMORY) },
+                onOpenHistory = { navController.navigateSingleTop(NovaRoutes.HISTORY) },
+                onOpenSettings = { navController.navigateSingleTop(NovaRoutes.SETTINGS) }
             )
         }
         composable(NovaRoutes.AGENT_WORKSPACE) {
             AgentWorkspaceScreen(
                 stateHolder = stateHolder,
                 language = settings.language,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.safePopBack() }
             )
         }
         composable(NovaRoutes.LIVE_VOICE) {
             LiveVoiceScreen(
                 stateHolder = stateHolder,
                 language = settings.language,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.safePopBack() }
             )
         }
         composable(NovaRoutes.LOCAL_MODELS) {
             LocalModelsScreen(
                 stateHolder = stateHolder,
                 language = settings.language,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.safePopBack() }
             )
         }
         composable(NovaRoutes.TOOLS) {
             ToolsScreen(
                 stateHolder = stateHolder,
                 language = settings.language,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.safePopBack() }
             )
         }
         composable(NovaRoutes.MEMORY) {
             MemoryScreen(
                 stateHolder = stateHolder,
                 language = settings.language,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.safePopBack() }
             )
         }
         composable(NovaRoutes.HISTORY) {
             HistoryScreen(
                 stateHolder = stateHolder,
                 language = settings.language,
-                onBack = { navController.popBackStack() }
+                onBack = { navController.safePopBack() }
             )
         }
         composable(NovaRoutes.SETTINGS) {
             SettingsScreen(
                 stateHolder = stateHolder,
                 settings = settings,
-                onOpenLocalModels = { navController.navigate(NovaRoutes.LOCAL_MODELS) },
-                onBack = { navController.popBackStack() }
+                onOpenLocalModels = { navController.navigateSingleTop(NovaRoutes.LOCAL_MODELS) },
+                onBack = { navController.safePopBack() }
             )
         }
     }

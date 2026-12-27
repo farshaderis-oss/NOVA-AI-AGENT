@@ -184,3 +184,40 @@ enum class ConnectionStatus(val labelFa: String, val labelEn: String) {
     CONNECTED("متصل", "Connected"),
     ERROR("خطای اتصال", "Error")
 }
+
+enum class AgentActionKind(val labelFa: String, val labelEn: String) {
+    THINKING("در حال فکر کردن…", "Thinking…"),
+    BROWSING("در حال بررسی وب…", "Browsing the web"),
+    TOOL_CALL("در حال اجرای ابزار…", "Running tool…"),
+    CLICKING("در حال تعامل…", "Clicking…"),
+    TYPING("در حال تایپ…", "Typing…"),
+    WAITING_APPROVAL("در انتظار تأیید کاربر", "Waiting for approval"),
+    COMPLETED("کار تکمیل شد", "Completed"),
+    ERROR("خطا در اجرا", "Error")
+}
+
+data class AgentActionEvent(
+    val id: String,
+    val kind: AgentActionKind,
+    val titleFa: String,
+    val titleEn: String,
+    val detail: String = "",
+    val url: String? = null,
+    val timestampLabel: String = ""
+)
+
+data class LiveMonitorState(
+    val isVisible: Boolean = false,
+    val isExpanded: Boolean = false,
+    val activeKind: AgentActionKind = AgentActionKind.THINKING,
+    val statusFa: String = "آماده",
+    val statusEn: String = "Ready",
+    val thinkingSummaryFa: String = "",
+    val thinkingSummaryEn: String = "",
+    val activeUrl: String? = null,
+    val activeToolName: String? = null,
+    val pointerXFraction: Float = 0.5f,
+    val pointerYFraction: Float = 0.45f,
+    val isTyping: Boolean = false,
+    val events: List<AgentActionEvent> = emptyList()
+)
