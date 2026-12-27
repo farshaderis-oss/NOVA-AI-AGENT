@@ -163,7 +163,7 @@ fun SettingsScreen(
             stateHolder = stateHolder,
             settings = settings,
             isFa = isFa,
-            permissionsList = remember { NovaPermissions.checkAll(context) },
+            permissionsList = remember { NovaPermissions.getAllStatuses(context) },
             onOpenAppSettings = { NovaPermissions.openAppSettings(context) },
             onOpenLocalModels = {
                 activeSection = null
