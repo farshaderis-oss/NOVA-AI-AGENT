@@ -526,10 +526,17 @@ class AgentOrchestrator(
         steps: List<AgentStep>,
         index: Int,
         state: AgentLifecycleState,
-        output: String?
+        output: String?,
+        durationMs: Long? = null
     ): List<AgentStep> {
         return steps.map {
-            if (it.index == index) it.copy(status = state, output = output ?: it.output) else it
+            if (it.index == index) {
+                it.copy(
+                    status = state,
+                    output = output ?: it.output,
+                    durationMs = durationMs ?: it.durationMs
+                )
+            } else it
         }
     }
 
