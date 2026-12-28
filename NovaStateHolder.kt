@@ -548,6 +548,54 @@ class NovaStateHolder(
 
     fun getProviderKey(providerId: String): String? = credentialRepository?.read(providerId)
 
+    private val _providerModels = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    val providerModels: StateFlow<Map<String, List<String>>> = _providerModels.asStateFlow()
+
+    private val _modelFetchInProgress = MutableStateFlow<String?>(null)
+    val modelFetchInProgress: StateFlow<String?> = _modelFetchInProgress.asStateFlow()
+
+    fun fetchProviderModels(providerId: String, baseUrl: String, apiKey: String) {
+        val provider = providerRegistry?.get(providerId)
+        val isNative = providerId in setOf("openrouter", "gemini", "anthropic", "local_mediapipe")
+        if (provider == null) {
+            _connectionStatus.value = ConnectionStatus.ERROR
+            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "ارائه‌دهنده ثبت نشده است." else "Provider is not registered."
+            return
+        }
+        if (!isNative && !(baseUrl.trim().startsWith("https://", true) || baseUrl.trim().startsWith("http://", true))) {
+            _connectionStatus.value = ConnectionStatus.ERROR
+            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "ابتدا یک آدرس HTTP یا HTTPS معتبر وارد کنید." else "Enter a valid HTTP or HTTPS base URL first."
+            return
+        }
+        if (!isNative) onProviderBaseUrlChanged?.invoke(providerId, baseUrl.trim())
+        _modelFetchInProgress.value = providerId
+        _connectionStatus.value = ConnectionStatus.TESTING
+        _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "در حال دریافت مدل‌های موجود…" else "Fetching available models…"
+        viewModelScope.launch {
+            try {
+                when (val result = provider.fetchModels(apiKey.trim())) {
+                    is AiResult.Success -> {
+                        val models = result.data.distinct().filter { it.isNotBlank() }.sorted()
+                        if (models.isEmpty()) {
+                            _connectionStatus.value = ConnectionStatus.ERROR
+                            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "این سرویس مدل قابل انتخابی برنگرداند." else "The provider returned no selectable models."
+                        } else {
+                            _providerModels.update { it + (providerId to models) }
+                            _connectionStatus.value = ConnectionStatus.CONNECTED
+                            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "${models.size} مدل پیدا شد؛ برای انتخاب روی مدل بزنید." else "Found ${models.size} models. Tap one to select it."
+                        }
+                    }
+                    is AiResult.Failure -> {
+                        _connectionStatus.value = ConnectionStatus.ERROR
+                        _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) result.messageFa else result.messageEn
+                    }
+                }
+            } finally {
+                _modelFetchInProgress.value = null
+            }
+        }
+    }
+
     fun configureAndSelectProvider(
         providerId: String,
         baseUrl: String,
