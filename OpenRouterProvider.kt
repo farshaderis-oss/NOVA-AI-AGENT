@@ -20,7 +20,8 @@ class OpenRouterProvider(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    private val modelsEndpoint: String = "https://openrouter.ai/api/v1/models"
 ) : AiProvider {
 
     override val id: String = "openrouter"
@@ -32,7 +33,7 @@ class OpenRouterProvider(
         val key = apiKey.trim()
         if (key.isBlank()) return@withContext AiResult.Failure(401, "کلید API اوپن‌روتر وارد نشده است.", "OpenRouter API key is missing.")
         val request = Request.Builder()
-            .url("https://openrouter.ai/api/v1/models")
+            .url(modelsEndpoint)
             .get()
             .addHeader("Authorization", "Bearer " + key)
             .build()
