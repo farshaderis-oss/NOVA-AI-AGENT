@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -345,7 +346,19 @@ fun LocalModelsScreen(
                             color = if (model.isMediaPipeDirect) NovaGreen else NovaBlue
                         )
                         Spacer(Modifier.height(2.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val modelKey = model.id.substringBefore('-').lowercase()
+                        val localMatch = scannedFiles.firstOrNull { file ->
+                            file.name.lowercase().contains(modelKey) && file.isMediaPipeCompatible
+                        }
+                        val usablePath = model.localPath ?: localMatch?.path
+                        val isThisModelLoaded = status.loadedModelPath != null &&
+                            (status.loadedModelPath == usablePath ||
+                                status.loadedModelPath.substringAfterLast('/').lowercase().contains(modelKey))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Button(
                                 onClick = {
                                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(model.downloadUrl))
@@ -356,23 +369,45 @@ fun LocalModelsScreen(
                                     contentColor = MaterialTheme.colorScheme.onSurface
                                 ),
                                 shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1.35f)
                             ) {
                                 Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
+                                Spacer(Modifier.width(3.dp))
+                                Text(if (isFa) "دانلود" else "Download", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = { usablePath?.let(stateHolder::loadLocalModel) },
+                                enabled = usablePath != null && !isThisModelLoaded && model.isMediaPipeDirect,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
                                 Text(
-                                    text = if (isFa) "دریافت (${model.sizeLabel})" else "Download ${model.sizeLabel}",
+                                    if (isThisModelLoaded) (if (isFa) "فعال" else "Active")
+                                    else if (isFa) "استفاده" else "Use",
                                     maxLines = 1
                                 )
                             }
-                            if (model.isDownloaded && model.localPath != null) {
-                                OutlinedButton(
-                                    onClick = { stateHolder.loadLocalModel(model.localPath) },
-                                    shape = RoundedCornerShape(999.dp)
-                                ) {
-                                    Text(if (model.isSelected) (if (isFa) "فعلی" else "Current") else (if (isFa) "استفاده" else "Use"))
-                                }
+                            OutlinedButton(
+                                onClick = { stateHolder.unloadLocalModel() },
+                                enabled = isThisModelLoaded,
+                                shape = RoundedCornerShape(999.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = NovaRed),
+                                modifier = Modifier.weight(0.9f)
+                            ) {
+                                Icon(Icons.Rounded.StopCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(2.dp))
+                                Text(if (isFa) "توقف" else "Stop", maxLines = 1)
                             }
+                        }
+                        if (model.id == "gemma3-1b-it-mediapipe") {
+                            Text(
+                                text = if (isFa)
+                                    "برای دریافت فایل ۵۵۵ مگابایتی، ابتدا در Hugging Face وارد شو و مجوز Gemma را بپذیر؛ سپس فایل .task دانلود می‌شود."
+                                else
+                                    "The 555 MB .task file requires Hugging Face sign-in and acceptance of the Gemma terms.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
