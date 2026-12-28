@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -450,11 +451,8 @@ fun ChatScreen(
                             }
                         }
                     }
-                    items<ChatMessage>(
-                        items = messages,
-                        key = { message: ChatMessage -> message.id }
-                    ) { message: ChatMessage ->
-                        ChatBubble(message = message)
+                    items(count = messages.size, key = { index -> messages[index].id }) { index ->
+                        ChatBubble(message = messages[index])
                     }
                 }
 
@@ -467,7 +465,7 @@ fun ChatScreen(
                         onDismiss = { stateHolder.dismissLiveMonitor() },
                         onCancelAgent = { stateHolder.cancelAgent() },
                         modifier = Modifier
-                            .align(Alignment.TopCenter)
+                            .align(Alignment.CenterHorizontally)
                             .padding(top = 8.dp, start = 16.dp, end = 16.dp)
                     )
                 }
