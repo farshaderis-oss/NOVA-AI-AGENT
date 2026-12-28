@@ -4,6 +4,8 @@ import android.app.Application
 import com.example.novaaiagent.agent.ToolRegistry
 import com.example.novaaiagent.core.ai.GeminiApiProvider
 import com.example.novaaiagent.core.ai.AnthropicApiProvider
+import com.example.novaaiagent.core.ai.CatalogOpenAiCompatibleProvider
+import com.example.novaaiagent.core.ai.ProviderCatalog
 import com.example.novaaiagent.core.ai.LocalInferenceProvider
 import com.example.novaaiagent.core.ai.OpenAiCompatibleProvider
 import com.example.novaaiagent.core.ai.OpenRouterProvider
@@ -57,14 +59,37 @@ class NovaApp : Application() {
         )
         val localMediaPipeProvider = LocalInferenceProvider(localInferenceEngine)
 
+        val nativeProviderIds = setOf("openrouter", "gemini", "anthropic", "local_mediapipe")
+        val localProviderIds = setOf("ollama", "lm_studio", "freellmapi")
+        val catalogProviders = ProviderCatalog.entries
+            .filterNot { it.id in nativeProviderIds }
+            .map { entry ->
+                CatalogOpenAiCompatibleProvider(
+                    id = entry.id,
+                    displayName = entry.displayName,
+                    supportedModels = listOf(entry.defaultModel),
+                    baseUrlProvider = {
+                        if (entry.id in localProviderIds) currentLocalServerBaseUrl
+                        else entry.defaultBaseUrl
+                    }
+                )
+            }
+        val customProvider = CatalogOpenAiCompatibleProvider(
+            id = "custom",
+            displayName = "Custom OpenAI-compatible",
+            supportedModels = listOf("default"),
+            baseUrlProvider = { currentLocalServerBaseUrl }
+        )
+
         providerRegistry = ProviderRegistry(
             listOf(
                 openRouterProvider,
                 GeminiApiProvider(),
                 AnthropicApiProvider(baseUrlProvider = { "https://api.anthropic.com/v1" }),
                 localOpenAiProvider,
-                localMediaPipeProvider
-            )
+                localMediaPipeProvider,
+                customProvider
+            ) + catalogProviders
         )
 
         toolRegistry = ToolRegistry(
