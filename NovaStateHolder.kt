@@ -1201,7 +1201,7 @@ class NovaStateHolder(
             contextLabel = "2,048 token context",
             formatBadge = "MediaPipe .task",
             isMediaPipeDirect = true,
-            downloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT",
+            downloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.task?download=true",
             notesFa = "مستقیماً سازگار با موتور آفلاین MediaPipe در NOVA",
             notesEn = "Direct MediaPipe tasks-genai compatible"
         ),
