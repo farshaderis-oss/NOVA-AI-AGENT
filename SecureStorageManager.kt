@@ -6,11 +6,12 @@ import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
-import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+enum class SecretWriteResult { SAVED, SAVED_AFTER_KEY_RESET, REMOVED, FAILED }
 
 class SecureStorageManager(context: Context) {
 
@@ -18,7 +19,6 @@ class SecureStorageManager(context: Context) {
         PREFS_NAME,
         Context.MODE_PRIVATE
     )
-    private val secureRandom = SecureRandom()
 
     private fun getOrCreateKey(forceRecreate: Boolean = false): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -39,37 +39,57 @@ class SecureStorageManager(context: Context) {
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
-            .setRandomizedEncryptionRequired(false)
+            .setRandomizedEncryptionRequired(true)
             .build()
         generator.init(spec)
         return generator.generateKey()
     }
 
-    fun saveSecret(key: String, plainValue: String) {
+    @Volatile
+    var lastWriteResult: SecretWriteResult = SecretWriteResult.SAVED
+        private set
+
+    @Synchronized
+    fun saveSecret(key: String, plainValue: String): Boolean {
         if (plainValue.isBlank()) {
             removeSecret(key)
-            return
+            lastWriteResult = SecretWriteResult.REMOVED
+            return true
         }
-        try {
+        return try {
             encryptAndStore(key, plainValue, forceRecreate = false)
+            lastWriteResult = SecretWriteResult.SAVED
+            true
         } catch (_: KeyPermanentlyInvalidatedException) {
-            prefs.edit().clear().apply()
-            encryptAndStore(key, plainValue, forceRecreate = true)
+            // Keystore invalidation makes old ciphertext unreadable. Clear only this vault,
+            // recreate the key and persist the currently submitted secret; report the reset.
+            prefs.edit().clear().commit()
+            try {
+                encryptAndStore(key, plainValue, forceRecreate = true)
+                lastWriteResult = SecretWriteResult.SAVED_AFTER_KEY_RESET
+                true
+            } catch (_: Exception) {
+                lastWriteResult = SecretWriteResult.FAILED
+                false
+            }
         } catch (_: Exception) {
-            // Never log secret values.
+            lastWriteResult = SecretWriteResult.FAILED
+            false
         }
     }
 
     private fun encryptAndStore(key: String, plainValue: String, forceRecreate: Boolean) {
-        val ivBytes = ByteArray(GCM_IV_BYTES).also { secureRandom.nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(forceRecreate), GCMParameterSpec(GCM_TAG_BITS, ivBytes))
+        // Let Android Keystore generate a fresh nonce while randomized encryption is enforced.
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(forceRecreate))
+        val ivBytes = requireNotNull(cipher.iv)
+        require(ivBytes.size == GCM_IV_BYTES) { "Unexpected AES-GCM IV size" }
         val iv = Base64.encodeToString(ivBytes, Base64.NO_WRAP)
         val encrypted = cipher.doFinal(plainValue.toByteArray(Charsets.UTF_8))
         val encoded = Base64.encodeToString(encrypted, Base64.NO_WRAP)
-        prefs.edit()
+        check(prefs.edit()
             .putString(key, "$FORMAT_V2_PREFIX$iv:$encoded")
-            .apply()
+            .commit()) { "Secure preference commit failed" }
     }
 
     fun getSecret(key: String): String? {
@@ -101,45 +121,48 @@ class SecureStorageManager(context: Context) {
         prefs.edit().remove(key).apply()
     }
 
-    fun saveApiKey(apiKey: String) = saveSecret(KEY_GEMINI_API, apiKey.trim())
+    fun saveApiKey(apiKey: String): Boolean = saveSecret(KEY_GEMINI_API, apiKey.trim())
     fun getApiKey(): String? = getSecret(KEY_GEMINI_API)
     fun hasApiKey(): Boolean = hasSecret(KEY_GEMINI_API)
     fun clearApiKey() = removeSecret(KEY_GEMINI_API)
 
-    fun saveOpenRouterKey(apiKey: String) = saveSecret(KEY_OPENROUTER_API, apiKey.trim())
+    fun saveOpenRouterKey(apiKey: String): Boolean = saveSecret(KEY_OPENROUTER_API, apiKey.trim())
     fun getOpenRouterKey(): String? = getSecret(KEY_OPENROUTER_API)
     fun hasOpenRouterKey(): Boolean = hasSecret(KEY_OPENROUTER_API)
     fun clearOpenRouterKey() = removeSecret(KEY_OPENROUTER_API)
 
-    fun saveLocalServerKey(apiKey: String) = saveSecret(KEY_LOCAL_SERVER_API, apiKey.trim())
+    fun saveLocalServerKey(apiKey: String): Boolean = saveSecret(KEY_LOCAL_SERVER_API, apiKey.trim())
     fun getLocalServerKey(): String? = getSecret(KEY_LOCAL_SERVER_API)
     fun hasLocalServerKey(): Boolean = hasSecret(KEY_LOCAL_SERVER_API)
     fun clearLocalServerKey() = removeSecret(KEY_LOCAL_SERVER_API)
 
     // Isolated per-provider API key storage (fixes shared key leakage across local/custom providers)
-    fun saveProviderKey(providerId: String, apiKey: String) {
-        when (providerId) {
+    fun saveProviderKey(providerId: String, apiKey: String): Boolean {
+        val safeId = providerId.lowercase().replace(Regex("[^a-z0-9_.-]"), "_")
+        return when (safeId) {
             "gemini" -> saveApiKey(apiKey)
             "openrouter" -> saveOpenRouterKey(apiKey)
-            else -> saveSecret("provider_key_$providerId", apiKey.trim())
+            else -> saveSecret("provider_key_$safeId", apiKey.trim())
         }
     }
 
     fun getProviderKey(providerId: String): String? {
-        return when (providerId) {
+        val safeId = providerId.lowercase().replace(Regex("[^a-z0-9_.-]"), "_")
+        return when (safeId) {
             "gemini" -> getApiKey()
             "openrouter" -> getOpenRouterKey()
-            else -> getSecret("provider_key_$providerId")
+            else -> getSecret("provider_key_$safeId")
         }
     }
 
     fun hasProviderKey(providerId: String): Boolean = !getProviderKey(providerId).isNullOrBlank()
 
     fun deleteProviderKey(providerId: String) {
-        when (providerId) {
+        val safeId = providerId.lowercase().replace(Regex("[^a-z0-9_.-]"), "_")
+        when (safeId) {
             "gemini" -> clearApiKey()
             "openrouter" -> clearOpenRouterKey()
-            else -> removeSecret("provider_key_$providerId")
+            else -> removeSecret("provider_key_$safeId")
         }
     }
 

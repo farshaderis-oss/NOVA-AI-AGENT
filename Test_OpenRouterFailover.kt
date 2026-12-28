@@ -13,15 +13,40 @@ class Test_OpenRouterFailover {
     @Test
     fun rotatesOnRetryableHttpCodesOnly() {
         assertTrue(OpenRouterProvider.shouldRotateToNextModel(429))
+        assertTrue(OpenRouterProvider.shouldRotateToNextModel(402))
+        assertTrue(OpenRouterProvider.shouldRotateToNextModel(404))
         assertTrue(OpenRouterProvider.shouldRotateToNextModel(502))
         assertTrue(OpenRouterProvider.shouldRotateToNextModel(503))
         assertTrue(OpenRouterProvider.shouldRotateToNextModel(504))
         assertTrue(OpenRouterProvider.shouldRotateToNextModel(null))
 
         assertFalse(OpenRouterProvider.shouldRotateToNextModel(401))
-        assertFalse(OpenRouterProvider.shouldRotateToNextModel(402))
-        assertFalse(OpenRouterProvider.shouldRotateToNextModel(404))
         assertFalse(OpenRouterProvider.shouldRotateToNextModel(400))
+    }
+
+    @Test
+    fun disabledPreferredModelIsNotReintroducedIntoFailoverChain() {
+        val manager = FallbackChainManager(
+            listOf(
+                FallbackModelEntry("m1", "Model 1", enabled = false),
+                FallbackModelEntry("m2", "Model 2", enabled = true)
+            )
+        )
+        assertEquals(
+            listOf("m2"),
+            manager.getAvailableCandidates(preferredModel = "m1")
+        )
+    }
+
+    @Test
+    fun allDisabledModelsDoNotSilentlyReenableDefaultModel() {
+        val manager = FallbackChainManager(
+            listOf(
+                FallbackModelEntry("m1", "Model 1", enabled = false),
+                FallbackModelEntry("m2", "Model 2", enabled = false)
+            )
+        )
+        assertTrue(manager.getAvailableCandidates().isEmpty())
     }
 
     @Test

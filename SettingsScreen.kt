@@ -1,6 +1,8 @@
 package com.example.novaaiagent.feature.settings
 
 import androidx.activity.compose.BackHandler
+import android.content.Intent
+import android.provider.Settings as AndroidSettings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -36,6 +38,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +49,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.DisposableEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.BuildConfig
 import com.example.novaaiagent.core.ai.LocalServerPreset
@@ -54,6 +61,7 @@ import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.NovaSettingsState
 import com.example.novaaiagent.domain.model.SettingsSection
 import com.example.novaaiagent.platform.NovaPermissions
+import com.example.novaaiagent.platform.notifications.NotificationCapturePolicy
 import com.example.novaaiagent.platform.media.ScreenCapturePolicy
 import com.example.novaaiagent.ui.theme.NovaAmber
 import com.example.novaaiagent.ui.theme.NovaTeal
@@ -81,8 +89,13 @@ fun SettingsScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.background
+                ),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -99,6 +112,12 @@ fun SettingsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            item {
+                com.example.novaaiagent.ui.components.NovaPageIntro(
+                    title = if (isFa) "تنظیم NOVA مطابق نیازت" else "Make NOVA yours",
+                    description = if (isFa) "ظاهر، زبان، حریم خصوصی و رفتار دستیار را تنظیم کن." else "Configure appearance, language, privacy, and assistant behavior."
+                )
+            }
             items(SettingsSection.entries, key = { it.id }) { section ->
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
@@ -516,9 +535,17 @@ private fun SettingsSectionDialog(
                         Text("Layout: Root-flat Unified v0.6.0")
                     }
                     SettingsSection.DIAGNOSTICS -> {
+                        val ctx = LocalContext.current
+                        val resources = remember { com.example.novaaiagent.platform.localai.ResourceGovernor(ctx).snapshot() }
                         NovaPermissions.getDeviceDiagnostics().forEach { (k, v) ->
                             Text("$k: $v", style = MaterialTheme.typography.bodyMedium)
                         }
+                        HorizontalDivider()
+                        Text(if (isFa) "وضعیت منابع دستگاه" else "Device resource status", style = MaterialTheme.typography.titleSmall)
+                        Text(if (isFa) "RAM آزاد: ${resources.availableRamMb} MB از ${resources.totalRamMb} MB" else "Free RAM: ${resources.availableRamMb} MB of ${resources.totalRamMb} MB")
+                        Text(if (isFa) "باتری: ${resources.batteryPercent}% | شارژ: ${if (resources.isCharging) "بله" else "خیر"}" else "Battery: ${resources.batteryPercent}% | Charging: ${resources.isCharging}")
+                        Text(if (isFa) "وضعیت حرارتی: ${resources.thermalStatusLabel}" else "Thermal status: ${resources.thermalStatusLabel}")
+                        Text(if (isFa) "بارگذاری مدل سنگین: ${if (resources.canLoadHeavyOfflineModel) "مجاز" else "فعلاً محدود"}" else "Heavy offline model loading: ${if (resources.canLoadHeavyOfflineModel) "Allowed" else "Deferred"}")
                     }
                     SettingsSection.BACKGROUND_TASKS -> {
                         val ctx = LocalContext.current
@@ -539,6 +566,54 @@ private fun SettingsSectionDialog(
                                 Text(if (isFa) "لغو وظیفه" else "Cancel Work")
                             }
                         }
+                    }
+                    SettingsSection.NOTIFICATIONS -> {
+                        val ctx = LocalContext.current
+                        var captureEnabled by remember { mutableStateOf(NotificationCapturePolicy.isEnabled(ctx)) }
+                        var allowlistText by remember { mutableStateOf(NotificationCapturePolicy.allowedPackages(ctx).joinToString(", ")) }
+                        var hasAccess by remember { mutableStateOf(NotificationCapturePolicy.hasListenerAccess(ctx)) }
+                        val lifecycleOwner = LocalLifecycleOwner.current
+                        DisposableEffect(lifecycleOwner, ctx) {
+                            val observer = LifecycleEventObserver { _, event ->
+                                if (event == Lifecycle.Event.ON_RESUME) {
+                                    hasAccess = NotificationCapturePolicy.hasListenerAccess(ctx)
+                                    if (!hasAccess) {
+                                        captureEnabled = false
+                                        NotificationCapturePolicy.update(ctx, false, NotificationCapturePolicy.allowedPackages(ctx))
+                                    }
+                                }
+                            }
+                            lifecycleOwner.lifecycle.addObserver(observer)
+                            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                        }
+                        Text(if (isFa) "خواندن اعلان‌ها کاملاً اختیاری است. محتوای اعلان فقط در حافظه موقت همین دستگاه نگهداری می‌شود و به‌صورت خودکار برای هیچ سرویس ابری ارسال نمی‌شود." else "Notification reading is optional. Captured content stays in a short-lived on-device memory buffer and is never automatically sent to a cloud service.")
+                        Text(if (isFa) "دسترسی سیستم: ${if (hasAccess) "فعال" else "نیازمند اجازه"}" else "System access: ${if (hasAccess) "Granted" else "Permission required"}", color = if (hasAccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
+                        Button(onClick = { ctx.startActivity(Intent(AndroidSettings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) {
+                            Text(if (isFa) "بازکردن دسترسی خواندن اعلان‌ها" else "Open Notification Access Settings")
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (isFa) "فعال‌سازی خواندن اعلان‌ها" else "Enable notification capture", modifier = Modifier.weight(1f))
+                            Switch(checked = captureEnabled, onCheckedChange = { enabled ->
+                                captureEnabled = enabled
+                                NotificationCapturePolicy.update(ctx, enabled, allowlistText.split(',').map { it.trim() }.filter { it.isNotBlank() }.toSet())
+                            }, enabled = hasAccess)
+                        }
+                        OutlinedTextField(
+                            value = allowlistText,
+                            onValueChange = { allowlistText = it },
+                            label = { Text(if (isFa) "فهرست مجاز شناسه بسته‌ها" else "Allowed package names") },
+                            supportingText = { Text(if (isFa) "شناسه‌ها را با ویرگول جدا کن؛ فهرست خالی به معنی مسدود بودن همه اعلان‌هاست." else "Comma-separated package IDs. Empty list blocks all notifications.") },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 2
+                        )
+                        Button(onClick = {
+                            NotificationCapturePolicy.update(ctx, captureEnabled && hasAccess, allowlistText.split(',').map { it.trim() }.filter { it.isNotBlank() }.toSet())
+                        }) { Text(if (isFa) "ذخیره سیاست اعلان‌ها" else "Save notification policy") }
+                        TextButton(onClick = {
+                            NotificationCapturePolicy.update(ctx, false, emptySet())
+                            captureEnabled = false
+                            allowlistText = ""
+                        }) { Text(if (isFa) "خاموش‌کردن و پاک‌کردن فهرست مجاز" else "Disable and clear allowlist") }
                     }
                     SettingsSection.PRIVACY -> {
                         Text(if (isFa) ScreenCapturePolicy.explanationFa() else ScreenCapturePolicy.explanationEn())

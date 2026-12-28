@@ -27,6 +27,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,8 +65,13 @@ fun ToolsScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.background
+                ),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -82,6 +88,12 @@ fun ToolsScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            item {
+                com.example.novaaiagent.ui.components.NovaPageIntro(
+                    title = if (isFa) "ابزارهای NOVA" else "NOVA capabilities",
+                    description = if (isFa) "دسترسی‌ها و سطح ریسک هر ابزار را جداگانه مدیریت کن." else "Manage tool permissions and risk settings individually."
+                )
+            }
             items(tools, key = { it.id }) { tool ->
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
