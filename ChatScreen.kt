@@ -639,7 +639,7 @@ fun ChatScreen(
                                     text = if (isFa) "یادآورهای زمان‌بندی‌شده" else "Scheduled reminders",
                                     style = MaterialTheme.typography.titleMedium
                                 )
-                                items(scheduledTasks, key = { "scheduled-" + it.id }) { task ->
+                                scheduledTasks.forEach { task ->
                                     Surface(
                                         color = MaterialTheme.colorScheme.surface,
                                         shape = RoundedCornerShape(18.dp),
