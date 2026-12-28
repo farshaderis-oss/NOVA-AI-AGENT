@@ -1,0 +1,77 @@
+package com.example.novaaiagent
+
+import com.example.novaaiagent.core.ai.ProviderConnectionStatus
+import com.example.novaaiagent.core.ai.ProviderErrorClassifier
+import com.example.novaaiagent.core.ai.ProviderRetryExecutor
+import com.example.novaaiagent.core.ai.ProviderRetryPolicy
+import com.example.novaaiagent.core.ai.ProviderSensitiveDataRedactor
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Test
+
+class Test_ProviderReliability {
+    @Test fun classifiesAuthenticationRateLimitAndServerErrors() {
+        assertEquals(ProviderConnectionStatus.AUTHENTICATION_FAILED, ProviderErrorClassifier.classify(401).status)
+        assertFalse(ProviderErrorClassifier.classify(403).retryable)
+        assertEquals(ProviderConnectionStatus.RATE_LIMITED, ProviderErrorClassifier.classify(429).status)
+        assertEquals(ProviderConnectionStatus.SERVER_UNAVAILABLE, ProviderErrorClassifier.classify(503).status)
+        assertTrue(ProviderErrorClassifier.classify(503).retryable)
+    }
+
+    @Test fun doesNotRetryClientConfigurationErrors() {
+        assertFalse(ProviderErrorClassifier.classify(400).retryable)
+        assertFalse(ProviderRetryPolicy.isRetryableHttpCode(401))
+        assertFalse(ProviderRetryPolicy.isRetryableHttpCode(404))
+        assertTrue(ProviderRetryPolicy.isRetryableHttpCode(408))
+        assertTrue(ProviderRetryPolicy.isRetryableHttpCode(429))
+    }
+
+    @Test fun parsesRetryAfterAndBoundsBackoff() {
+        assertEquals(2_000L, ProviderRetryPolicy.parseRetryAfterMillis("2"))
+        assertEquals(60_000L, ProviderRetryPolicy.parseRetryAfterMillis("999"))
+        assertNull(ProviderRetryPolicy.parseRetryAfterMillis("invalid"))
+        assertEquals(1_000L, ProviderRetryPolicy.delayMillis(1))
+        assertTrue(ProviderRetryPolicy.delayMillis(20) <= 60_500L)
+    }
+
+    @Test fun retriesOnlyUpToConfiguredAttemptCount() = runBlocking {
+        var calls = 0
+        val result = ProviderRetryExecutor.execute(
+            maxAttempts = 3,
+            shouldRetry = { it is IllegalStateException },
+            delayForRetry = { 0L }
+        ) {
+            calls++
+            if (calls < 3) throw IllegalStateException("temporary")
+            "ok"
+        }
+        assertEquals("ok", result)
+        assertEquals(3, calls)
+    }
+
+    @Test fun doesNotRetryNonRetryableException() = runBlocking {
+        var calls = 0
+        try {
+            ProviderRetryExecutor.execute<String>(
+                maxAttempts = 4,
+                shouldRetry = { false },
+                delayForRetry = { 0L }
+            ) {
+                calls++
+                throw IllegalArgumentException("bad configuration")
+            }
+            fail("Expected exception")
+        } catch (_: IllegalArgumentException) {
+            assertEquals(1, calls)
+        }
+    }
+
+    @Test fun redactsCredentialsFromUrlsAndHeaders() {
+        val input = "https://example.test/models?key=secret123 Authorization: Bearer abc.def x-api-key: hidden"
+        val output = ProviderSensitiveDataRedactor.redact(input)
+        assertFalse(output.contains("secret123"))
+        assertFalse(output.contains("abc.def"))
+        assertFalse(output.contains("hidden"))
+        assertTrue(output.contains("[REDACTED]"))
+    }
+}
