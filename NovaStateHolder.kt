@@ -15,6 +15,7 @@ import com.example.novaaiagent.core.ai.FallbackModelEntry
 import com.example.novaaiagent.core.ai.LocalServerPreset
 import com.example.novaaiagent.core.ai.OpenRouterProvider
 import com.example.novaaiagent.core.ai.ProviderCatalog
+import com.example.novaaiagent.core.ai.ProviderConnectionStatus
 import com.example.novaaiagent.core.ai.ProviderRegistry
 import com.example.novaaiagent.data.local.LocalModelEntity
 import com.example.novaaiagent.platform.localai.LocalEngineStatus
@@ -113,6 +114,12 @@ class NovaStateHolder(
     private val _connectionMessage = MutableStateFlow("")
     val connectionMessage: StateFlow<String> = _connectionMessage.asStateFlow()
 
+    private val _providerConnectionStatus = MutableStateFlow(ProviderConnectionStatus.NOT_CONFIGURED)
+    val providerConnectionStatus: StateFlow<ProviderConnectionStatus> = _providerConnectionStatus.asStateFlow()
+
+    private val _lastErrorRetryable = MutableStateFlow(false)
+    val lastErrorRetryable: StateFlow<Boolean> = _lastErrorRetryable.asStateFlow()
+
     private val _totalTokensUsed = MutableStateFlow(0)
     val totalTokensUsed: StateFlow<Int> = _totalTokensUsed.asStateFlow()
 
@@ -166,7 +173,8 @@ class NovaStateHolder(
     init {
         if (hasAnyConfiguredProvider()) {
             _settings.update { it.copy(apiConfigured = true) }
-            _connectionStatus.value = ConnectionStatus.CONNECTED
+            _connectionStatus.value = ConnectionStatus.OFFLINE
+            _providerConnectionStatus.value = ProviderConnectionStatus.KEY_SAVED_UNTESTED
         }
         observePersistentData()
         observeVoiceEngine()
@@ -187,6 +195,23 @@ class NovaStateHolder(
                     onLocalServerBaseUrlChanged?.invoke(saved.localServerBaseUrl)
                     val configured = isProviderConfigured(saved.aiProvider)
                     _settings.value = saved.copy(apiConfigured = configured)
+                    val restored = ProviderConnectionStatus.resolveRestoredStatus(
+                        selectedProviderId = saved.aiProvider,
+                        hasCredentialOrLocal = configured,
+                        persistedStatusName = saved.lastConnectionStatus,
+                        verifiedProviderId = saved.verifiedProviderId,
+                        verifiedModel = saved.verifiedModel,
+                        selectedModel = saved.selectedModel
+                    )
+                    _providerConnectionStatus.value = restored
+                    _connectionStatus.value = when (restored) {
+                        ProviderConnectionStatus.CONNECTED -> ConnectionStatus.CONNECTED
+                        ProviderConnectionStatus.CONNECTING -> ConnectionStatus.TESTING
+                        ProviderConnectionStatus.NOT_CONFIGURED,
+                        ProviderConnectionStatus.KEY_SAVED_UNTESTED -> ConnectionStatus.OFFLINE
+                        else -> ConnectionStatus.ERROR
+                    }
+                    _lastErrorRetryable.value = restored.isError && restored.isRetryable
                     _voiceState.update { it.copy(selectedLanguage = saved.language) }
                 }
             }
@@ -397,6 +422,17 @@ class NovaStateHolder(
         val saved = credentialRepository?.saveGemini(clean) ?: clean.isBlank()
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
         _connectionStatus.value = ConnectionStatus.OFFLINE
+        val nextStatus = if (saved && clean.isNotEmpty()) ProviderConnectionStatus.KEY_SAVED_UNTESTED else ProviderConnectionStatus.NOT_CONFIGURED
+        _providerConnectionStatus.value = nextStatus
+        _lastErrorRetryable.value = false
+        _settings.update {
+            it.copy(
+                lastConnectionStatus = nextStatus.name,
+                verifiedProviderId = "",
+                verifiedModel = "",
+                lastVerifiedAtMillis = 0L
+            )
+        }
         _connectionMessage.value = if (!saved) {
             if (_settings.value.language == AppLanguage.FA) "ذخیره کلید Gemini ناموفق بود؛ فضای امن را بررسی کنید." else "Gemini key could not be saved to secure storage."
         } else if (clean.isNotEmpty()) {
@@ -414,6 +450,16 @@ class NovaStateHolder(
         secureStorage?.clearApiKey()
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
         _connectionStatus.value = ConnectionStatus.OFFLINE
+        _providerConnectionStatus.value = ProviderConnectionStatus.NOT_CONFIGURED
+        _lastErrorRetryable.value = false
+        _settings.update {
+            it.copy(
+                lastConnectionStatus = ProviderConnectionStatus.NOT_CONFIGURED.name,
+                verifiedProviderId = "",
+                verifiedModel = "",
+                lastVerifiedAtMillis = 0L
+            )
+        }
         _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "کلید Gemini پاک شد." else "Gemini key removed."
         persistSettings()
     }
@@ -423,6 +469,17 @@ class NovaStateHolder(
         val saved = credentialRepository?.saveOpenRouter(clean) ?: clean.isBlank()
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
         _connectionStatus.value = ConnectionStatus.OFFLINE
+        val nextStatus = if (saved && clean.isNotEmpty()) ProviderConnectionStatus.KEY_SAVED_UNTESTED else ProviderConnectionStatus.NOT_CONFIGURED
+        _providerConnectionStatus.value = nextStatus
+        _lastErrorRetryable.value = false
+        _settings.update {
+            it.copy(
+                lastConnectionStatus = nextStatus.name,
+                verifiedProviderId = "",
+                verifiedModel = "",
+                lastVerifiedAtMillis = 0L
+            )
+        }
         _connectionMessage.value = if (!saved) {
             if (_settings.value.language == AppLanguage.FA) "ذخیره کلید OpenRouter ناموفق بود؛ فضای امن را بررسی کنید." else "OpenRouter key could not be saved to secure storage."
         } else if (clean.isNotEmpty()) {
@@ -440,6 +497,16 @@ class NovaStateHolder(
         secureStorage?.clearOpenRouterKey()
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
         _connectionStatus.value = ConnectionStatus.OFFLINE
+        _providerConnectionStatus.value = ProviderConnectionStatus.NOT_CONFIGURED
+        _lastErrorRetryable.value = false
+        _settings.update {
+            it.copy(
+                lastConnectionStatus = ProviderConnectionStatus.NOT_CONFIGURED.name,
+                verifiedProviderId = "",
+                verifiedModel = "",
+                lastVerifiedAtMillis = 0L
+            )
+        }
         _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "کلید OpenRouter پاک شد." else "OpenRouter key removed."
         persistSettings()
     }
@@ -489,6 +556,8 @@ class NovaStateHolder(
         val key = secureStorage?.getOpenRouterKey().orEmpty()
         val isFa = _settings.value.language == AppLanguage.FA
         _connectionStatus.value = ConnectionStatus.TESTING
+        _providerConnectionStatus.value = ProviderConnectionStatus.CONNECTING
+        _lastErrorRetryable.value = false
         _connectionMessage.value = if (isFa) "در حال دریافت لیست مدل‌های رایگان OpenRouter…" else "Fetching free models from OpenRouter…"
         viewModelScope.launch {
             when (val res = provider.fetchFreeModels(key)) {
@@ -502,7 +571,19 @@ class NovaStateHolder(
                     }
                 }
                 is AiResult.Failure -> {
+                    val mappedStatus = res.error?.toConnectionStatus() ?: ProviderConnectionStatus.UNKNOWN_ERROR
                     _connectionStatus.value = ConnectionStatus.ERROR
+                    _providerConnectionStatus.value = mappedStatus
+                    _lastErrorRetryable.value = res.retryable && mappedStatus.isRetryable
+                    _settings.update {
+                        it.copy(
+                            lastConnectionStatus = mappedStatus.name,
+                            verifiedProviderId = providerId,
+                            verifiedModel = "",
+                            lastVerifiedAtMillis = 0L
+                        )
+                    }
+                    persistSettings()
                     _connectionMessage.value = if (isFa) res.messageFa else res.messageEn
                 }
             }
@@ -547,6 +628,8 @@ class NovaStateHolder(
         }
         if (!credentialSaved) {
             _connectionStatus.value = ConnectionStatus.ERROR
+            _providerConnectionStatus.value = ProviderConnectionStatus.NOT_CONFIGURED
+            _lastErrorRetryable.value = false
             _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) {
                 "کلید ${ProviderCatalog.findById(providerId)?.displayName ?: providerId} در فضای امن ذخیره نشد؛ ارائه‌دهنده فعال نشد."
             } else {
@@ -562,21 +645,29 @@ class NovaStateHolder(
             "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName != null
             else -> credentialRepository?.has(providerId) == true
         }
+        val nextStatus = if (effectiveConfigured) ProviderConnectionStatus.KEY_SAVED_UNTESTED else ProviderConnectionStatus.NOT_CONFIGURED
+        _connectionStatus.value = ConnectionStatus.OFFLINE
+        _providerConnectionStatus.value = nextStatus
+        _lastErrorRetryable.value = false
         _settings.update {
             it.copy(
                 aiProvider = providerId,
                 selectedModel = modelId.ifBlank { it.selectedModel },
                 localServerBaseUrl = if (baseUrl.isNotBlank() && providerId != "openrouter" && providerId != "gemini") baseUrl else it.localServerBaseUrl,
                 localServerModel = if (providerId != "openrouter" && providerId != "gemini") modelId else it.localServerModel,
-                apiConfigured = effectiveConfigured
+                apiConfigured = effectiveConfigured,
+                lastConnectionStatus = nextStatus.name,
+                verifiedProviderId = "",
+                verifiedModel = "",
+                lastVerifiedAtMillis = 0L
             )
         }
         persistSettings()
         val isFa = _settings.value.language == AppLanguage.FA
         _connectionMessage.value = if (isFa) {
-            "تنظیمات ${ProviderCatalog.findById(providerId)?.displayName ?: providerId} ذخیره و فعال شد."
+            "تنظیمات ${ProviderCatalog.findById(providerId)?.displayName ?: providerId} ذخیره شد (تست نشده). برای تأیید اتصال، تست اتصال را بزنید."
         } else {
-            "Saved and activated ${ProviderCatalog.findById(providerId)?.displayName ?: providerId}."
+            "Saved ${ProviderCatalog.findById(providerId)?.displayName ?: providerId} (untested). Run Test Connection to verify."
         }
     }
 
@@ -658,21 +749,39 @@ class NovaStateHolder(
         val isFa = _settings.value.language == AppLanguage.FA
         if (provider == null) {
             _connectionStatus.value = ConnectionStatus.ERROR
+            _providerConnectionStatus.value = ProviderConnectionStatus.NOT_CONFIGURED
+            _lastErrorRetryable.value = false
             _connectionMessage.value = if (isFa) "هیچ Provider فعالی ثبت نشده است." else "No AI provider registered."
             return
         }
         val needsKey = providerId !in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
         if (needsKey && key.isBlank()) {
             _connectionStatus.value = ConnectionStatus.ERROR
+            _providerConnectionStatus.value = ProviderConnectionStatus.NOT_CONFIGURED
+            _lastErrorRetryable.value = false
             _connectionMessage.value = if (isFa) "ابتدا کلید API مربوط به این سرویس را ذخیره کنید." else "Save an API key for this provider first."
             return
         }
         _connectionStatus.value = ConnectionStatus.TESTING
+        _providerConnectionStatus.value = ProviderConnectionStatus.CONNECTING
+        _lastErrorRetryable.value = false
         _connectionMessage.value = if (isFa) "در حال ارسال درخواست تست…" else "Testing connection…"
         viewModelScope.launch {
             when (val res = provider.testConnection(key, _settings.value.selectedModel)) {
                 is AiResult.Success -> {
+                    val testedModel = _settings.value.selectedModel
                     _connectionStatus.value = ConnectionStatus.CONNECTED
+                    _providerConnectionStatus.value = ProviderConnectionStatus.CONNECTED
+                    _lastErrorRetryable.value = false
+                    _settings.update {
+                        it.copy(
+                            lastConnectionStatus = ProviderConnectionStatus.CONNECTED.name,
+                            verifiedProviderId = providerId,
+                            verifiedModel = testedModel,
+                            lastVerifiedAtMillis = System.currentTimeMillis()
+                        )
+                    }
+                    persistSettings()
                     _connectionMessage.value = if (isFa) {
                         "اتصال موفق! مصرف تست: ${res.data.totalTokens} توکن."
                     } else {
@@ -680,11 +789,28 @@ class NovaStateHolder(
                     }
                 }
                 is AiResult.Failure -> {
+                    val mappedStatus = res.error?.toConnectionStatus() ?: ProviderConnectionStatus.UNKNOWN_ERROR
                     _connectionStatus.value = ConnectionStatus.ERROR
+                    _providerConnectionStatus.value = mappedStatus
+                    _lastErrorRetryable.value = res.retryable && mappedStatus.isRetryable
+                    _settings.update {
+                        it.copy(
+                            lastConnectionStatus = mappedStatus.name,
+                            verifiedProviderId = providerId,
+                            verifiedModel = "",
+                            lastVerifiedAtMillis = 0L
+                        )
+                    }
+                    persistSettings()
                     _connectionMessage.value = if (isFa) res.messageFa else res.messageEn
                 }
             }
         }
+    }
+
+    fun retryConnectionTest() {
+        if (!_lastErrorRetryable.value) return
+        testApiConnection()
     }
 
     fun toggleVoiceAutoSpeak() {
@@ -786,6 +912,17 @@ class NovaStateHolder(
                         answeredModel = result.data.model
                         failoverCount = result.data.failoverAttempts
                         _connectionStatus.value = ConnectionStatus.CONNECTED
+                        _providerConnectionStatus.value = ProviderConnectionStatus.CONNECTED
+                        _lastErrorRetryable.value = false
+                        _settings.update {
+                            it.copy(
+                                lastConnectionStatus = ProviderConnectionStatus.CONNECTED.name,
+                                verifiedProviderId = activeProviderId,
+                                verifiedModel = _settings.value.selectedModel,
+                                lastVerifiedAtMillis = System.currentTimeMillis()
+                            )
+                        }
+                        persistSettings()
                         _connectionMessage.value = ""
                         if (failoverCount > 0) {
                             _lastFailoverPath.value = "${_settings.value.selectedModel} -> $answeredModel"
@@ -801,6 +938,8 @@ class NovaStateHolder(
                         replyText = if (isFa) result.messageFa else result.messageEn
                         usedTokens = 0
                         _connectionStatus.value = ConnectionStatus.ERROR
+                        _providerConnectionStatus.value = result.error?.toConnectionStatus() ?: ProviderConnectionStatus.UNKNOWN_ERROR
+                        _lastErrorRetryable.value = result.retryable && (result.error?.toConnectionStatus()?.isRetryable == true)
                         _connectionMessage.value = replyText
                     }
                 }
