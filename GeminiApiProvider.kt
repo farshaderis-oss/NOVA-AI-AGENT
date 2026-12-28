@@ -14,6 +14,7 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
 class GeminiApiProvider(
+    private val modelsEndpoint: String = "https://generativelanguage.googleapis.com/v1beta/models",
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
@@ -37,7 +38,7 @@ class GeminiApiProvider(
             var pageToken: String? = null
             var pages = 0
             do {
-                val urlBuilder = BASE_URL.toHttpUrl().newBuilder()
+                val urlBuilder = modelsEndpoint.toHttpUrl().newBuilder()
                     .addQueryParameter("key", key)
                     .addQueryParameter("pageSize", "100")
                 pageToken?.let { urlBuilder.addQueryParameter("pageToken", it) }
