@@ -42,6 +42,32 @@ class Test_OpenAiCompatibleProtocol {
         assertNull(registry.get("not-registered"))
     }
 
+    @Test fun fetchesLiveModelsFromOpenAiCompatibleEndpoint() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                """{"object":"list","data":[{"id":"model-z"},{"id":"model-a"},{"id":"model-a"}]}"""
+            )
+        )
+        server.start()
+        try {
+            val provider = CatalogOpenAiCompatibleProvider(
+                id = "test-provider",
+                displayName = "Test Provider",
+                supportedModels = listOf("fallback-model"),
+                baseUrlProvider = { server.url("/v1").toString().trimEnd('/') }
+            )
+            val result = provider.fetchModels("test-secret")
+            assertTrue(result is AiResult.Success)
+            assertEquals(listOf("model-a", "model-z"), (result as AiResult.Success).data)
+            val request = server.takeRequest()
+            assertEquals("/v1/models", request.path)
+            assertEquals("Bearer test-secret", request.getHeader("Authorization"))
+        } finally {
+            server.shutdown()
+        }
+    }
+
     @Test fun sendsChatCompletionsPayloadAndBearerCredential() = runBlocking {
         val server = MockWebServer()
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"choices":[{"message":{"content":"local response"}}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}}"""))
