@@ -64,7 +64,8 @@ fun ProvidersScreen(
     val isFa = language == AppLanguage.FA
     val settings by stateHolder.settings.collectAsStateWithLifecycle()
     val connectionMessage by stateHolder.connectionMessage.collectAsStateWithLifecycle()
-
+    val connectionStatus by stateHolder.connectionStatus.collectAsStateWithLifecycle()
+    
     var selectedEntry by remember { mutableStateOf<ProviderCatalogEntry?>(null) }
     var showAddCustom by remember { mutableStateOf(false) }
     var providerQuery by remember { mutableStateOf("") }
@@ -181,7 +182,7 @@ fun ProvidersScreen(
                                     Text(
                                         text = when {
                                             isCurrent -> if (isFa) "فعلی" else "Current"
-                                            hasKey -> if (isFa) "آماده" else "Ready"
+                                            hasKey -> if (language == AppLanguage.FA) "کلید ذخیره شده (تست نشده)" else "Key saved (untested)"
                                             else -> if (isFa) "تنظیم" else "Set up"
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
@@ -282,7 +283,7 @@ fun ProvidersScreen(
                     Text(
                         text = connectionMessage,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
+                        color = if (connectionStatus == com.example.novaaiagent.domain.model.ConnectionStatus.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                     )
                 }
 
