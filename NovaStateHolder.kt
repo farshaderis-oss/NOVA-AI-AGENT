@@ -578,7 +578,7 @@ class NovaStateHolder(
                     _settings.update {
                         it.copy(
                             lastConnectionStatus = mappedStatus.name,
-                            verifiedProviderId = providerId,
+                            verifiedProviderId = provider.id,
                             verifiedModel = "",
                             lastVerifiedAtMillis = 0L
                         )
