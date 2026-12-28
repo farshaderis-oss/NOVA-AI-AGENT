@@ -569,12 +569,6 @@ class NovaStateHolder(
             return
         }
         val isEndpointProvider = providerId != "openrouter" && providerId != "gemini" && providerId != "anthropic" && providerId != "local_mediapipe"
-        if (isEndpointProvider && baseUrl.isNotBlank()) {
-            onProviderBaseUrlChanged?.invoke(providerId, baseUrl)
-            if (providerId in setOf("ollama", "lm_studio", "freellmapi", "local_openai", "custom")) {
-                onLocalServerBaseUrlChanged?.invoke(baseUrl)
-            }
-        }
         if (isEndpointProvider && !(baseUrl.trim().startsWith("https://", ignoreCase = true) || baseUrl.trim().startsWith("http://", ignoreCase = true))) {
             _connectionStatus.value = ConnectionStatus.ERROR
             _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) {
@@ -583,6 +577,12 @@ class NovaStateHolder(
                 "Provider URL must start with http:// or https://."
             }
             return
+        }
+        if (isEndpointProvider && baseUrl.isNotBlank()) {
+            onProviderBaseUrlChanged?.invoke(providerId, baseUrl)
+            if (providerId in setOf("ollama", "lm_studio", "freellmapi", "local_openai", "custom")) {
+                onLocalServerBaseUrlChanged?.invoke(baseUrl)
+            }
         }
         val normalizedModel = modelId.ifBlank { ProviderCatalog.findById(providerId)?.defaultModel ?: "default" }
         if (isEndpointProvider && baseUrl.isNotBlank()) {
