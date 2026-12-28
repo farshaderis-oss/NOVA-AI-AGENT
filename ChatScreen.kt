@@ -763,6 +763,7 @@ fun ChatScreen(
                                 }
                             }
                         }
+                    }
                     items(items = messages, key = { message: ChatMessage -> message.id }) { message: ChatMessage ->
                         ChatBubble(message = message)
                     }
@@ -777,7 +778,7 @@ fun ChatScreen(
                         onDismiss = { stateHolder.dismissLiveMonitor() },
                         onCancelAgent = { stateHolder.cancelAgent() },
                         modifier = Modifier
-                            .align(Alignment.CenterHorizontally)
+                            .fillMaxWidth()
                             .padding(top = 8.dp, start = 16.dp, end = 16.dp)
                     )
                 }
