@@ -1,3 +1,5 @@
+data class ProviderConnectionConfig(val baseUrl: String, val modelId: String)
+
 package com.example.novaaiagent.data.preferences
 
 import android.content.Context
@@ -9,6 +11,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.NovaSettingsState
+import org.json.JSONObject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -17,6 +20,31 @@ private val Context.novaDataStore by preferencesDataStore(name = "nova_preferenc
 class PreferencesStore(context: Context) {
 
     private val dataStore = context.applicationContext.novaDataStore
+
+    val providerConfigsFlow: Flow<Map<String, ProviderConnectionConfig>> = dataStore.data.map { prefs ->
+        val json = runCatching { JSONObject(prefs[KEY_PROVIDER_CONFIGS] ?: "{}") }.getOrDefault(JSONObject())
+        buildMap {
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                val item = json.optJSONObject(id) ?: continue
+                put(id, ProviderConnectionConfig(
+                    baseUrl = item.optString("baseUrl"),
+                    modelId = item.optString("modelId")
+                ))
+            }
+        }
+    }
+
+    suspend fun saveProviderConfig(providerId: String, config: ProviderConnectionConfig) {
+        dataStore.edit { prefs ->
+            val json = runCatching { JSONObject(prefs[KEY_PROVIDER_CONFIGS] ?: "{}") }.getOrDefault(JSONObject())
+            json.put(providerId, JSONObject()
+                .put("baseUrl", config.baseUrl)
+                .put("modelId", config.modelId))
+            prefs[KEY_PROVIDER_CONFIGS] = json.toString()
+        }
+    }
 
     val settingsFlow: Flow<NovaSettingsState> = dataStore.data.map { prefs ->
         NovaSettingsState(
@@ -71,6 +99,7 @@ class PreferencesStore(context: Context) {
     }
 
     companion object {
+        private val KEY_PROVIDER_CONFIGS = stringPreferencesKey("provider_configs_json")
         private val KEY_DARK_THEME = booleanPreferencesKey("is_dark_theme")
         private val KEY_LANGUAGE = stringPreferencesKey("language_code")
         private val KEY_PROVIDER = stringPreferencesKey("ai_provider")
