@@ -351,9 +351,10 @@ fun LocalModelsScreen(
                             file.name.lowercase().contains(modelKey) && file.isMediaPipeCompatible
                         }
                         val usablePath = model.localPath ?: localMatch?.path
-                        val isThisModelLoaded = status.loadedModelPath != null &&
-                            (status.loadedModelPath == usablePath ||
-                                status.loadedModelPath.substringAfterLast('/').lowercase().contains(modelKey))
+                        val loadedPath = status.loadedModelPath
+                        val isThisModelLoaded = loadedPath != null &&
+                            (loadedPath == usablePath ||
+                                loadedPath.substringAfterLast('/').lowercase().contains(modelKey))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
