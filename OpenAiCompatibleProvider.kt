@@ -36,6 +36,55 @@ class OpenAiCompatibleProvider(
     override val displayName: String = "Local / LAN Server (OpenAI-Compatible)"
     override val supportedModels: List<String> = listOf("llama3.2", "qwen2.5:3b", "gemma3:4b", "local-model")
 
+    override suspend fun fetchModels(apiKey: String): AiResult<List<String>> = withContext(Dispatchers.IO) {
+        val base = baseUrlProvider().trim().trimEnd('/')
+        if (base.isBlank()) {
+            return@withContext AiResult.Failure(
+                code = 400,
+                messageFa = "آدرس سرور تنظیم نشده است.",
+                messageEn = "Provider base URL is empty."
+            )
+        }
+        val builder = Request.Builder().url("$base/models").get()
+        if (apiKey.isNotBlank()) builder.addHeader("Authorization", "Bearer ${apiKey.trim()}")
+        try {
+            client.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext AiResult.Failure(
+                        code = response.code,
+                        messageFa = "دریافت مدل‌ها ناموفق بود (HTTP ${response.code}).",
+                        messageEn = "Model discovery failed (HTTP ${response.code})."
+                    )
+                }
+                val json = JSONObject(response.body?.string().orEmpty())
+                val data = json.optJSONArray("data")
+                val models = buildList {
+                    if (data != null) {
+                        for (index in 0 until data.length()) {
+                            val id = data.optJSONObject(index)?.optString("id").orEmpty().trim()
+                            if (id.isNotBlank()) add(id)
+                        }
+                    }
+                }.distinct().sorted()
+                if (models.isEmpty()) {
+                    AiResult.Failure(
+                        code = 502,
+                        messageFa = "سرور پاسخ داد، اما فهرست مدل معتبری برنگرداند.",
+                        messageEn = "The server returned no valid model IDs."
+                    )
+                } else {
+                    AiResult.Success(models)
+                }
+            }
+        } catch (_: SocketTimeoutException) {
+            AiResult.Failure(504, "مهلت دریافت فهرست مدل‌ها به پایان رسید.", "Model discovery timed out.")
+        } catch (_: IOException) {
+            AiResult.Failure(503, "اتصال به سرویس برای دریافت مدل‌ها برقرار نشد.", "Could not reach provider to fetch models.")
+        } catch (_: Exception) {
+            AiResult.Failure(502, "پاسخ فهرست مدل‌ها قابل پردازش نیست.", "Could not parse the provider model list.")
+        }
+    }
+
     override suspend fun sendMessage(
         apiKey: String,
         request: AiRequest
