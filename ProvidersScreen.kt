@@ -230,6 +230,7 @@ fun ProvidersScreen(
                 ?: if (settings.aiProvider == entry.id) settings.selectedModel else entry.defaultModel
             mutableStateOf(saved)
         }
+        var modelSearch by remember(entry.id) { mutableStateOf("") }
 
         ModalBottomSheet(
             onDismissRequest = { selectedEntry = null },
@@ -278,12 +279,20 @@ fun ProvidersScreen(
                     }
                     Text(when { entry.id == "local_mediapipe" -> if (isFa) "نمایش مدل‌های شناخته‌شده" else "Show known models"; isFa -> "کشف زنده مدل‌های سرویس" ; else -> "Discover live provider models" })
                 }
-                providerModels[entry.id]?.take(12)?.let { models ->
+                providerModels[entry.id]?.let { models ->
+                    OutlinedTextField(
+                        value = modelSearch,
+                        onValueChange = { modelSearch = it },
+                        label = { Text(if (isFa) "جست‌وجو در مدل‌ها (${models.size})" else "Search models (${models.size})") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val matchingModels = models.filter { it.contains(modelSearch.trim(), ignoreCase = true) }.take(50)
                     Column(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 150.dp).verticalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        models.forEach { model ->
+                        matchingModels.forEach { model ->
                             TextButton(
                                 onClick = { modelInput = model },
                                 modifier = Modifier.fillMaxWidth()
@@ -293,6 +302,13 @@ fun ProvidersScreen(
                                     color = if (model == modelInput) NovaGreen else MaterialTheme.colorScheme.onSurface
                                 )
                             }
+                        }
+                        if (matchingModels.isEmpty()) {
+                            Text(
+                                text = if (isFa) "مدلی با این عبارت پیدا نشد." else "No models match this search.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -363,6 +379,7 @@ fun ProvidersScreen(
         var customUrl by remember { mutableStateOf("http://127.0.0.1:8080/v1") }
         var customModel by remember { mutableStateOf("gpt-4o-mini") }
         var customKey by remember { mutableStateOf("") }
+        var customModelSearch by remember { mutableStateOf("") }
 
         ModalBottomSheet(
             onDismissRequest = { showAddCustom = false },
@@ -405,9 +422,31 @@ fun ProvidersScreen(
                     }
                     Text(if (isFa) "دریافت مدل‌های سرور سفارشی" else "Fetch custom server models")
                 }
-                providerModels["custom"]?.take(12)?.forEach { model ->
-                    TextButton(onClick = { customModel = model }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (model == customModel) "✓  $model" else model)
+                providerModels["custom"]?.let { models ->
+                    OutlinedTextField(
+                        value = customModelSearch,
+                        onValueChange = { customModelSearch = it },
+                        label = { Text(if (isFa) "جست‌وجو در مدل‌ها (${models.size})" else "Search models (${models.size})") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val matchingModels = models.filter { it.contains(customModelSearch.trim(), ignoreCase = true) }.take(50)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        matchingModels.forEach { model ->
+                            TextButton(onClick = { customModel = model }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (model == customModel) "✓  $model" else model)
+                            }
+                        }
+                        if (matchingModels.isEmpty()) {
+                            Text(
+                                text = if (isFa) "مدلی با این عبارت پیدا نشد." else "No models match this search.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 OutlinedTextField(
