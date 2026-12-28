@@ -1,7 +1,17 @@
 package com.example.novaaiagent.feature.chat
 
 import android.app.Activity
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.os.Build
 import android.widget.Toast
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.Delete
+import com.example.novaaiagent.worker.BackgroundTaskScheduler
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +30,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -38,6 +49,14 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import com.example.novaaiagent.domain.model.AgentLifecycleState
+import com.example.novaaiagent.ui.theme.NovaRed
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -111,13 +130,45 @@ fun ChatScreen(
 ) {
     val messages by stateHolder.messages.collectAsStateWithLifecycle()
     val conversations by stateHolder.conversations.collectAsStateWithLifecycle()
+    val history by stateHolder.history.collectAsStateWithLifecycle()
+    val agentState by stateHolder.agentState.collectAsStateWithLifecycle()
     val connectionStatus by stateHolder.connectionStatus.collectAsStateWithLifecycle()
     val totalTokensUsed by stateHolder.totalTokensUsed.collectAsStateWithLifecycle()
     val liveMonitor by stateHolder.liveMonitor.collectAsStateWithLifecycle()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val scheduler = remember(context) { BackgroundTaskScheduler(context) }
+    val scheduledTasks by scheduler.observeScheduledTasks().collectAsStateWithLifecycle(initialValue = emptyList())
     val isFa = settings.language == AppLanguage.FA
+    var showScheduleDialog by remember { mutableStateOf(false) }
+    var scheduledTitle by remember { mutableStateOf("") }
+    var scheduledAtMillis by remember { mutableLongStateOf(System.currentTimeMillis() + 60L * 60L * 1000L) }
+
+    fun saveScheduledReminder() {
+        runCatching { scheduler.scheduleReminder(scheduledTitle, scheduledAtMillis) }
+            .onSuccess {
+                showScheduleDialog = false
+                Toast.makeText(context, if (isFa) "یادآور زمان‌بندی شد" else "Reminder scheduled", Toast.LENGTH_SHORT).show()
+            }
+            .onFailure {
+                Toast.makeText(context, it.message ?: "Scheduling failed", Toast.LENGTH_LONG).show()
+            }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            saveScheduledReminder()
+        } else {
+            Toast.makeText(
+                context,
+                if (isFa) "برای دریافت یادآور، مجوز اعلان را از تنظیمات برنامه فعال کنید." else "Enable notifications in app settings to receive reminders.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
     var inputText by remember { mutableStateOf("") }
     var pendingAttachment by remember { mutableStateOf<String?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -181,6 +232,85 @@ fun ChatScreen(
         if (uri != null) {
             pendingAttachment = if (isFa) "فایل پیوست شد" else "File attached"
         }
+    }
+
+    if (showScheduleDialog) {
+        AlertDialog(
+            onDismissRequest = { showScheduleDialog = false },
+            title = { Text(if (isFa) "زمان‌بندی یادآور" else "Schedule reminder") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = scheduledTitle,
+                        onValueChange = { scheduledTitle = it },
+                        label = { Text(if (isFa) "عنوان یادآور" else "Reminder title") },
+                        singleLine = false,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val initial = Calendar.getInstance().apply { timeInMillis = scheduledAtMillis }
+                            DatePickerDialog(
+                                context,
+                                { _, year, month, day ->
+                                    val chosen = Calendar.getInstance().apply {
+                                        timeInMillis = scheduledAtMillis
+                                        set(Calendar.YEAR, year)
+                                        set(Calendar.MONTH, month)
+                                        set(Calendar.DAY_OF_MONTH, day)
+                                    }
+                                    scheduledAtMillis = chosen.timeInMillis
+                                    TimePickerDialog(
+                                        context,
+                                        { _, hour, minute ->
+                                            chosen.set(Calendar.HOUR_OF_DAY, hour)
+                                            chosen.set(Calendar.MINUTE, minute)
+                                            chosen.set(Calendar.SECOND, 0)
+                                            chosen.set(Calendar.MILLISECOND, 0)
+                                            scheduledAtMillis = chosen.timeInMillis
+                                        },
+                                        chosen.get(Calendar.HOUR_OF_DAY),
+                                        chosen.get(Calendar.MINUTE),
+                                        true
+                                    ).show()
+                                },
+                                initial.get(Calendar.YEAR),
+                                initial.get(Calendar.MONTH),
+                                initial.get(Calendar.DAY_OF_MONTH)
+                            ).show()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Alarm, contentDescription = null)
+                        Text(SimpleDateFormat("yyyy/MM/dd  HH:mm", Locale.getDefault()).format(Date(scheduledAtMillis)))
+                    }
+                    Text(
+                        text = if (isFa) "این قابلیت یک یادآور سیستمی در زمان انتخاب‌شده ایجاد می‌کند؛ اجرای خودکار مأموریت هوش مصنوعی نیست." else "This creates a system reminder at the selected time; it does not automatically execute an AI task.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = scheduledTitle.isNotBlank() && scheduledAtMillis > System.currentTimeMillis(),
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            saveScheduledReminder()
+                        }
+                    }
+                ) { Text(if (isFa) "ثبت یادآور" else "Schedule") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showScheduleDialog = false }) {
+                    Text(if (isFa) "انصراف" else "Cancel")
+                }
+            }
+        )
     }
 
     ModalNavigationDrawer(
@@ -368,83 +498,266 @@ fun ChatScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (messages.isEmpty()) item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 42.dp, bottom = 22.dp),
-                            horizontalAlignment = Alignment.Start,
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.primaryContainer,
-                                shape = RoundedCornerShape(20.dp)
+                    if (messages.none { it.isUser }) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 24.dp, bottom = 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(
-                                    Icons.Rounded.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(12.dp).size(28.dp)
+                                Surface(
+                                    color = MaterialTheme.colorScheme.primaryContainer,
+                                    shape = RoundedCornerShape(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(22.dp).size(48.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "NOVA AI",
+                                    style = MaterialTheme.typography.headlineLarge,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Text(
+                                    text = if (isFa) "دستیار هوشمند شما آماده‌به‌کار است" else "Your personal AI agent is standing by",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                StatusPill(
+                                    text = if (isFa) "آماده‌به‌کار" else "Standing by",
+                                    containerColor = NovaTeal.copy(alpha = 0.14f),
+                                    contentColor = NovaTeal
                                 )
                             }
-                            Text(
-                                text = if (isFa) "سلام! چه کاری از دستم برمی‌آید؟" else "Hello! How can I help?",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = if (isFa) "می‌توانی سؤال بپرسی، ایده‌پردازی کنی یا کاری را به NOVA بسپاری." else "Ask a question, explore an idea, or hand a task over to NOVA.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        }
+                        item {
+                            val active = agentState.lifecycle == AgentLifecycleState.PLANNING ||
+                                agentState.lifecycle == AgentLifecycleState.RUNNING ||
+                                agentState.lifecycle == AgentLifecycleState.RETRYING ||
+                                agentState.lifecycle == AgentLifecycleState.WAITING_APPROVAL ||
+                                agentState.lifecycle == AgentLifecycleState.WAITING_USER ||
+                                agentState.lifecycle == AgentLifecycleState.PAUSED
                             Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                    Surface(
-                                        onClick = { onOpenAgent(inputText) },
-                                        color = MaterialTheme.colorScheme.primaryContainer,
-                                        shape = RoundedCornerShape(999.dp)
+                                Text(
+                                    text = if (isFa) "فعالیت‌های پیش‌رو" else "Upcoming",
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                                Text(
+                                    text = if (active) (if (isFa) "مأموریت فعال" else "Active task")
+                                        else (if (isFa) "وضعیت ایجنت" else "Agent status"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(24.dp),
+                                tonalElevation = 1.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.Psychology, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Text(if (isFa) "شروع Agent" else "Start Agent", style = MaterialTheme.typography.labelMedium)
-                                        }
-                                    }
-                                    Surface(
-                                        onClick = onOpenVoice,
-                                        color = MaterialTheme.colorScheme.secondaryContainer,
-                                        shape = RoundedCornerShape(999.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Text(if (isFa) "مکالمه زنده" else "Live Voice", style = MaterialTheme.typography.labelMedium)
-                                        }
-                                    }
-                                    Surface(
-                                        onClick = { showRoleDialog = true },
-                                        color = MaterialTheme.colorScheme.tertiaryContainer,
-                                        shape = RoundedCornerShape(999.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(
+                                            Icons.Rounded.Psychology,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(28.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                             Text(
-                                                text = if (isFa) settings.activeRole.labelFa else settings.activeRole.labelEn,
-                                                style = MaterialTheme.typography.labelMedium
+                                                text = if (active) agentState.userRequest.ifBlank {
+                                                    if (isFa) "مأموریت فعال NOVA" else "Active NOVA task"
+                                                } else if (isFa) "شروع مأموریت جدید با NOVA" else "Start a new NOVA task",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                maxLines = 2
+                                            )
+                                            Text(
+                                                text = if (active) {
+                                                    if (isFa) "وضعیت: ${agentState.lifecycle.name}" else "Status: ${agentState.lifecycle.name}"
+                                                } else if (isFa) "برای تحقیق، بررسی و انجام کارها" else "Research, review, and get tasks done",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
+                                        if (!active) {
+                                            IconButton(onClick = { onOpenAgent("") }) {
+                                                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = if (isFa) "شروع مأموریت" else "Start task")
+                                            }
+                                        }
+                                    }
+                                    if (active) {
+                                        Text(
+                                            text = if (isFa) agentState.statusNoteFa else agentState.statusNoteEn,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (agentState.lifecycle == AgentLifecycleState.PAUSED) {
+                                                Button(
+                                                    onClick = { stateHolder.resumeAgent() },
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                                    Text(if (isFa) "ادامه" else "Resume")
+                                                }
+                                            } else {
+                                                OutlinedButton(
+                                                    onClick = { stateHolder.pauseAgent() },
+                                                    enabled = agentState.lifecycle == AgentLifecycleState.RUNNING ||
+                                                        agentState.lifecycle == AgentLifecycleState.PLANNING ||
+                                                        agentState.lifecycle == AgentLifecycleState.RETRYING,
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(Icons.Rounded.Pause, contentDescription = null)
+                                                    Text(if (isFa) "مکث" else "Pause")
+                                                }
+                                            }
+                                            Button(
+                                                onClick = { stateHolder.cancelAgent() },
+                                                colors = ButtonDefaults.buttonColors(containerColor = NovaRed),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(Icons.Rounded.Stop, contentDescription = null)
+                                                Text(if (isFa) "توقف" else "Stop")
+                                            }
+                                        }
+                                        TextButton(onClick = { onOpenAgent("") }) {
+                                            Text(if (isFa) "مشاهده جزئیات مأموریت" else "View task details")
+                                        }
+                                    } else {
+                                        Text(
+                                            text = if (isFa) "برای ساخت و اجرای یک مأموریت جدید انتخاب کن." else "Open the agent workspace to create and run a task.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    scheduledTitle = ""
+                                    scheduledAtMillis = System.currentTimeMillis() + 60L * 60L * 1000L
+                                    showScheduleDialog = true
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Rounded.Alarm, contentDescription = null)
+                                Text(if (isFa) "زمان‌بندی یادآور جدید" else "Schedule a reminder")
+                            }
+                            if (scheduledTasks.isNotEmpty()) {
+                                Text(
+                                    text = if (isFa) "یادآورهای زمان‌بندی‌شده" else "Scheduled reminders",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                scheduledTasks.forEach { task ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(18.dp),
+                                        tonalElevation = 1.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Alarm, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Text(task.title, style = MaterialTheme.typography.titleSmall, maxLines = 2)
+                                                Text(
+                                                    SimpleDateFormat("yyyy/MM/dd  HH:mm", Locale.getDefault()).format(Date(task.runAtMillis)),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(onClick = {
+                                                scheduler.cancelScheduledTask(task.id)
+                                                Toast.makeText(context, if (isFa) "یادآور لغو شد" else "Reminder cancelled", Toast.LENGTH_SHORT).show()
+                                            }) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = if (isFa) "لغو یادآور" else "Cancel reminder")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = if (isFa) "فعالیت‌های قبلی" else "Earlier",
+                                    style = MaterialTheme.typography.titleLarge
+                                )
+                                TextButton(onClick = onOpenHistory) {
+                                    Text(if (isFa) "همه" else "View all")
+                                }
+                            }
+                        }
+                        if (history.isEmpty()) {
+                            item {
+                                Text(
+                                    text = if (isFa) "هنوز فعالیتی ثبت نشده است. اولین دستور را از کادر پایین وارد کن." else "No activity yet. Start with a prompt below.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 12.dp)
+                                )
+                            }
+                        } else {
+                            items(history.take(8), key = { "activity-" + it.id }) { record ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surface,
+                                    shape = RoundedCornerShape(22.dp),
+                                    tonalElevation = 1.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onOpenHistory() }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 17.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        Icon(
+                                            if (record.type.name == "AGENT") Icons.Rounded.Psychology else Icons.Rounded.History,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.size(25.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(
+                                                text = record.title,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                maxLines = 2
+                                            )
+                                            Text(
+                                                text = record.timestamp + " • " + record.status.name,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Icon(
+                                            Icons.AutoMirrored.Rounded.Send,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
                             }
@@ -629,6 +942,7 @@ fun ChatScreen(
         onClose = { stateHolder.collapseLiveMonitor() },
         onCancelAgent = { stateHolder.cancelAgent() }
     )
+}
 }
 
 @Composable
