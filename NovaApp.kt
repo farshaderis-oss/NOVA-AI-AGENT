@@ -1,6 +1,7 @@
 package com.example.novaaiagent
 
 import android.app.Application
+import java.util.concurrent.ConcurrentHashMap
 import com.example.novaaiagent.agent.ToolRegistry
 import com.example.novaaiagent.core.ai.GeminiApiProvider
 import com.example.novaaiagent.core.ai.AnthropicApiProvider
@@ -42,6 +43,8 @@ class NovaApp : Application() {
     lateinit var toolRegistry: ToolRegistry
         private set
 
+    val providerBaseUrls: MutableMap<String, String> = ConcurrentHashMap()
+
     @Volatile
     var currentLocalServerBaseUrl: String = "http://127.0.0.1:11434/v1"
 
@@ -55,7 +58,7 @@ class NovaApp : Application() {
         openRouterProvider = OpenRouterProvider()
 
         val localOpenAiProvider = OpenAiCompatibleProvider(
-            baseUrlProvider = { currentLocalServerBaseUrl }
+            baseUrlProvider = { providerBaseUrls["custom"] ?: currentLocalServerBaseUrl }
         )
         val localMediaPipeProvider = LocalInferenceProvider(localInferenceEngine)
 
@@ -70,7 +73,7 @@ class NovaApp : Application() {
                     supportedModels = listOf(entry.defaultModel),
                     baseUrlProvider = {
                         if (entry.id in localProviderIds) currentLocalServerBaseUrl
-                        else entry.defaultBaseUrl
+                        else (providerBaseUrls[entry.id] ?: entry.defaultBaseUrl)
                     }
                 )
             }
