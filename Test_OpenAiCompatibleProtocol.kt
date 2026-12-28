@@ -3,6 +3,7 @@ package com.example.novaaiagent
 import com.example.novaaiagent.core.ai.AiRequest
 import com.example.novaaiagent.core.ai.AiResult
 import com.example.novaaiagent.core.ai.OpenAiCompatibleProvider
+import com.example.novaaiagent.core.ai.ProviderRegistry
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -10,6 +11,15 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class Test_OpenAiCompatibleProtocol {
+    @Test fun unknownProviderDoesNotSilentlyFallbackToLocalServer() {
+        val local = OpenAiCompatibleProvider(baseUrlProvider = { "http://127.0.0.1:11434/v1" })
+        val registry = ProviderRegistry(listOf(local))
+
+        assertSame(local, registry.get("local_openai"))
+        assertNull(registry.get("deepseek"))
+        assertNull(registry.get("provider-that-does-not-exist"))
+    }
+
     @Test fun sendsChatCompletionsPayloadAndBearerCredential() = runBlocking {
         val server = MockWebServer()
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"choices":[{"message":{"content":"local response"}}],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5}}"""))
