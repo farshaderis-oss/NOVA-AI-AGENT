@@ -135,3 +135,37 @@ object ProviderSensitiveDataRedactor {
         .replace(bearerSecret) { it.groupValues[1] + "[REDACTED]" }
         .replace(apiKeyHeader) { it.groupValues[1] + "[REDACTED]" }
 }
+
+/**
+ * Adds bounded retries to provider model discovery only. Chat generation is a POST
+ * and is deliberately not retried here to avoid duplicate inference charges.
+ */
+class ReliableAiProvider(private val delegate: AiProvider) : AiProvider {
+    override val id: String get() = delegate.id
+    override val displayName: String get() = delegate.displayName
+    override val supportedModels: List<String> get() = delegate.supportedModels
+
+    override suspend fun fetchModels(apiKey: String): AiResult<List<String>> {
+        var attempt = 0
+        while (true) {
+            when (val result = delegate.fetchModels(apiKey)) {
+                is AiResult.Success -> return result
+                is AiResult.Failure -> {
+                    val code = result.code
+                    if (code == null || !ProviderRetryPolicy.isRetryableHttpCode(code) ||
+                        attempt >= ProviderRetryPolicy.DEFAULT_MAX_ATTEMPTS - 1
+                    ) return result
+                    val jitter = kotlin.random.Random.nextLong(0L, 251L)
+                    delay(ProviderRetryPolicy.delayMillis(attempt, jitterMillis = jitter))
+                    attempt++
+                }
+            }
+        }
+    }
+
+    override suspend fun sendMessage(apiKey: String, request: AiRequest): AiResult<AiResponse> =
+        delegate.sendMessage(apiKey, request)
+
+    override suspend fun testConnection(apiKey: String, model: String): AiResult<AiUsage> =
+        delegate.testConnection(apiKey, model)
+}
