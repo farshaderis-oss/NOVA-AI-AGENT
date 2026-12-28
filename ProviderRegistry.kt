@@ -3,7 +3,7 @@ package com.example.novaaiagent.core.ai
 class ProviderRegistry(
     providers: List<AiProvider>
 ) {
-    private val map = providers.associateBy { it.id }.toMutableMap()
+    private val map = providers.associate { it.id to ReliableAiProvider(it) }.toMutableMap()
 
     fun register(provider: AiProvider) {
         map[provider.id] = provider
