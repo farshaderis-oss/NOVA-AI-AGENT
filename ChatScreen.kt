@@ -476,7 +476,7 @@ fun ChatScreen(
                             } else {
                                 NovaAmber.copy(alpha = 0.18f)
                             },
-                            contentColor = if (settings.apiConfigured) NovaTeal else NovaAmber
+                            contentColor = if (connectionStatus.name == "ERROR") MaterialTheme.colorScheme.error else if (connectionStatus.name == "CONNECTED") NovaTeal else NovaAmber
                         )
                         IconButton(onClick = onOpenSettings) {
                             Icon(Icons.Rounded.Settings, contentDescription = "Settings")
