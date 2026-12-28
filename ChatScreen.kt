@@ -1,7 +1,16 @@
 package com.example.novaaiagent.feature.chat
 
 import android.app.Activity
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.widget.Toast
+import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.Delete
+import com.example.novaaiagent.worker.BackgroundTaskScheduler
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -128,7 +137,12 @@ fun ChatScreen(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val scheduler = remember(context) { BackgroundTaskScheduler(context) }
+    val scheduledTasks by scheduler.observeScheduledTasks().collectAsStateWithLifecycle(initialValue = emptyList())
     val isFa = settings.language == AppLanguage.FA
+    var showScheduleDialog by remember { mutableStateOf(false) }
+    var scheduledTitle by remember { mutableStateOf("") }
+    var scheduledAtMillis by remember { mutableLongStateOf(System.currentTimeMillis() + 60L * 60L * 1000L) }
     var inputText by remember { mutableStateOf("") }
     var pendingAttachment by remember { mutableStateOf<String?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -192,6 +206,86 @@ fun ChatScreen(
         if (uri != null) {
             pendingAttachment = if (isFa) "فایل پیوست شد" else "File attached"
         }
+    }
+
+    if (showScheduleDialog) {
+        AlertDialog(
+            onDismissRequest = { showScheduleDialog = false },
+            title = { Text(if (isFa) "زمان‌بندی یادآور" else "Schedule reminder") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = scheduledTitle,
+                        onValueChange = { scheduledTitle = it },
+                        label = { Text(if (isFa) "عنوان یادآور" else "Reminder title") },
+                        singleLine = false,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val initial = Calendar.getInstance().apply { timeInMillis = scheduledAtMillis }
+                            DatePickerDialog(
+                                context,
+                                { _, year, month, day ->
+                                    val chosen = Calendar.getInstance().apply {
+                                        timeInMillis = scheduledAtMillis
+                                        set(Calendar.YEAR, year)
+                                        set(Calendar.MONTH, month)
+                                        set(Calendar.DAY_OF_MONTH, day)
+                                    }
+                                    scheduledAtMillis = chosen.timeInMillis
+                                    TimePickerDialog(
+                                        context,
+                                        { _, hour, minute ->
+                                            chosen.set(Calendar.HOUR_OF_DAY, hour)
+                                            chosen.set(Calendar.MINUTE, minute)
+                                            chosen.set(Calendar.SECOND, 0)
+                                            chosen.set(Calendar.MILLISECOND, 0)
+                                            scheduledAtMillis = chosen.timeInMillis
+                                        },
+                                        chosen.get(Calendar.HOUR_OF_DAY),
+                                        chosen.get(Calendar.MINUTE),
+                                        true
+                                    ).show()
+                                },
+                                initial.get(Calendar.YEAR),
+                                initial.get(Calendar.MONTH),
+                                initial.get(Calendar.DAY_OF_MONTH)
+                            ).show()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Alarm, contentDescription = null)
+                        Text(SimpleDateFormat("yyyy/MM/dd  HH:mm", Locale.getDefault()).format(Date(scheduledAtMillis)))
+                    }
+                    Text(
+                        text = if (isFa) "این قابلیت یک یادآور سیستمی در زمان انتخاب‌شده ایجاد می‌کند؛ اجرای خودکار مأموریت هوش مصنوعی نیست." else "This creates a system reminder at the selected time; it does not automatically execute an AI task.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = scheduledTitle.isNotBlank() && scheduledAtMillis > System.currentTimeMillis(),
+                    onClick = {
+                        runCatching { scheduler.scheduleReminder(scheduledTitle, scheduledAtMillis) }
+                            .onSuccess {
+                                showScheduleDialog = false
+                                Toast.makeText(context, if (isFa) "یادآور زمان‌بندی شد" else "Reminder scheduled", Toast.LENGTH_SHORT).show()
+                            }
+                            .onFailure {
+                                Toast.makeText(context, it.message ?: "Scheduling failed", Toast.LENGTH_LONG).show()
+                            }
+                    }
+                ) { Text(if (isFa) "ثبت یادآور" else "Schedule") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showScheduleDialog = false }) {
+                    Text(if (isFa) "انصراف" else "Cancel")
+                }
+            }
+        )
     }
 
     ModalNavigationDrawer(
@@ -526,6 +620,53 @@ fun ChatScreen(
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                    }
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    scheduledTitle = ""
+                                    scheduledAtMillis = System.currentTimeMillis() + 60L * 60L * 1000L
+                                    showScheduleDialog = true
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Rounded.Alarm, contentDescription = null)
+                                Text(if (isFa) "زمان‌بندی یادآور جدید" else "Schedule a reminder")
+                            }
+                            if (scheduledTasks.isNotEmpty()) {
+                                Text(
+                                    text = if (isFa) "یادآورهای زمان‌بندی‌شده" else "Scheduled reminders",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                items(scheduledTasks, key = { "scheduled-" + it.id }) { task ->
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surface,
+                                        shape = RoundedCornerShape(18.dp),
+                                        tonalElevation = 1.dp,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Alarm, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                Text(task.title, style = MaterialTheme.typography.titleSmall, maxLines = 2)
+                                                Text(
+                                                    SimpleDateFormat("yyyy/MM/dd  HH:mm", Locale.getDefault()).format(Date(task.runAtMillis)),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(onClick = {
+                                                scheduler.cancelScheduledTask(task.id)
+                                                Toast.makeText(context, if (isFa) "یادآور لغو شد" else "Reminder cancelled", Toast.LENGTH_SHORT).show()
+                                            }) {
+                                                Icon(Icons.Rounded.Delete, contentDescription = if (isFa) "لغو یادآور" else "Cancel reminder")
+                                            }
+                                        }
                                     }
                                 }
                             }
