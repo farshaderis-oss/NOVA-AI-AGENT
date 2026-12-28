@@ -39,6 +39,14 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import com.example.novaaiagent.domain.model.AgentLifecycleState
+import com.example.novaaiagent.ui.theme.NovaRed
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -112,6 +120,8 @@ fun ChatScreen(
 ) {
     val messages by stateHolder.messages.collectAsStateWithLifecycle()
     val conversations by stateHolder.conversations.collectAsStateWithLifecycle()
+    val history by stateHolder.history.collectAsStateWithLifecycle()
+    val agentState by stateHolder.agentState.collectAsStateWithLifecycle()
     val connectionStatus by stateHolder.connectionStatus.collectAsStateWithLifecycle()
     val totalTokensUsed by stateHolder.totalTokensUsed.collectAsStateWithLifecycle()
     val liveMonitor by stateHolder.liveMonitor.collectAsStateWithLifecycle()
@@ -407,6 +417,12 @@ fun ChatScreen(
                             }
                         }
                         item {
+                            val active = agentState.lifecycle == AgentLifecycleState.PLANNING ||
+                                agentState.lifecycle == AgentLifecycleState.RUNNING ||
+                                agentState.lifecycle == AgentLifecycleState.RETRYING ||
+                                agentState.lifecycle == AgentLifecycleState.WAITING_APPROVAL ||
+                                agentState.lifecycle == AgentLifecycleState.WAITING_USER ||
+                                agentState.lifecycle == AgentLifecycleState.PAUSED
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -417,7 +433,8 @@ fun ChatScreen(
                                     style = MaterialTheme.typography.titleLarge
                                 )
                                 Text(
-                                    text = if (isFa) "وضعیت ایجنت" else "Agent status",
+                                    text = if (active) (if (isFa) "مأموریت فعال" else "Active task")
+                                        else (if (isFa) "وضعیت ایجنت" else "Agent status"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -426,37 +443,90 @@ fun ChatScreen(
                                 color = MaterialTheme.colorScheme.surface,
                                 shape = RoundedCornerShape(24.dp),
                                 tonalElevation = 1.dp,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { onOpenAgent("") }
+                                modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(18.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.Psychology,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(26.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Text(
-                                            text = if (isFa) "شروع مأموریت جدید با NOVA" else "Start a new NOVA task",
-                                            style = MaterialTheme.typography.titleMedium
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Psychology,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(28.dp)
                                         )
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                            Text(
+                                                text = if (active) agentState.userRequest.ifBlank {
+                                                    if (isFa) "مأموریت فعال NOVA" else "Active NOVA task"
+                                                } else if (isFa) "شروع مأموریت جدید با NOVA" else "Start a new NOVA task",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                maxLines = 2
+                                            )
+                                            Text(
+                                                text = if (active) {
+                                                    if (isFa) "وضعیت: ${agentState.lifecycle.name}" else "Status: ${agentState.lifecycle.name}"
+                                                } else if (isFa) "برای تحقیق، بررسی و انجام کارها" else "Research, review, and get tasks done",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (!active) {
+                                            IconButton(onClick = { onOpenAgent("") }) {
+                                                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = if (isFa) "شروع مأموریت" else "Start task")
+                                            }
+                                        }
+                                    }
+                                    if (active) {
                                         Text(
-                                            text = if (isFa) "برای تحقیق، بررسی و انجام کارها" else "Research, review, and get tasks done",
+                                            text = if (isFa) agentState.statusNoteFa else agentState.statusNoteEn,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            if (agentState.lifecycle == AgentLifecycleState.PAUSED) {
+                                                Button(
+                                                    onClick = { stateHolder.resumeAgent() },
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                                                    Text(if (isFa) "ادامه" else "Resume")
+                                                }
+                                            } else {
+                                                OutlinedButton(
+                                                    onClick = { stateHolder.pauseAgent() },
+                                                    enabled = agentState.lifecycle == AgentLifecycleState.RUNNING ||
+                                                        agentState.lifecycle == AgentLifecycleState.PLANNING ||
+                                                        agentState.lifecycle == AgentLifecycleState.RETRYING,
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Icon(Icons.Rounded.Pause, contentDescription = null)
+                                                    Text(if (isFa) "مکث" else "Pause")
+                                                }
+                                            }
+                                            Button(
+                                                onClick = { stateHolder.cancelAgent() },
+                                                colors = ButtonDefaults.buttonColors(containerColor = NovaRed),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Icon(Icons.Rounded.Stop, contentDescription = null)
+                                                Text(if (isFa) "توقف" else "Stop")
+                                            }
+                                        }
+                                        TextButton(onClick = { onOpenAgent("") }) {
+                                            Text(if (isFa) "مشاهده جزئیات مأموریت" else "View task details")
+                                        }
+                                    } else {
+                                        Text(
+                                            text = if (isFa) "برای ساخت و اجرای یک مأموریت جدید انتخاب کن." else "Open the agent workspace to create and run a task.",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                    Icon(
-                                        Icons.AutoMirrored.Rounded.Send,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                 }
                             }
                         }
@@ -475,7 +545,7 @@ fun ChatScreen(
                                 }
                             }
                         }
-                        if (conversations.isEmpty()) {
+                        if (history.isEmpty()) {
                             item {
                                 Text(
                                     text = if (isFa) "هنوز فعالیتی ثبت نشده است. اولین دستور را از کادر پایین وارد کن." else "No activity yet. Start with a prompt below.",
@@ -485,14 +555,14 @@ fun ChatScreen(
                                 )
                             }
                         } else {
-                            items(conversations.take(8), key = { "home-" + it.id }) { conversation ->
+                            items(history.take(8), key = { "activity-" + it.id }) { record ->
                                 Surface(
                                     color = MaterialTheme.colorScheme.surface,
                                     shape = RoundedCornerShape(22.dp),
                                     tonalElevation = 1.dp,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { stateHolder.selectConversation(conversation.id) }
+                                        .clickable { onOpenHistory() }
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 18.dp, vertical = 17.dp),
@@ -500,19 +570,19 @@ fun ChatScreen(
                                         horizontalArrangement = Arrangement.spacedBy(14.dp)
                                     ) {
                                         Icon(
-                                            Icons.Rounded.History,
+                                            if (record.type.name == "AGENT") Icons.Rounded.Psychology else Icons.Rounded.History,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onSurface,
                                             modifier = Modifier.size(25.dp)
                                         )
                                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                             Text(
-                                                text = conversation.title,
+                                                text = record.title,
                                                 style = MaterialTheme.typography.titleMedium,
                                                 maxLines = 2
                                             )
                                             Text(
-                                                text = conversation.updatedAt,
+                                                text = record.timestamp + " • " + record.status.name,
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
