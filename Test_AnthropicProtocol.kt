@@ -4,6 +4,7 @@ import com.example.novaaiagent.core.ai.AiMessage
 import com.example.novaaiagent.core.ai.AiRequest
 import com.example.novaaiagent.core.ai.AiResult
 import com.example.novaaiagent.core.ai.AnthropicApiProvider
+import com.example.novaaiagent.core.ai.GeminiApiProvider
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -44,6 +45,23 @@ class Test_AnthropicProtocol {
             assertEquals("/v1/models?limit=100", request.path)
             assertEquals("anthropic-test-key", request.getHeader("x-api-key"))
             assertEquals("2023-06-01", request.getHeader("anthropic-version"))
+        } finally { server.shutdown() }
+    }
+
+    @Test fun discoversGeminiModelsAndFiltersUnsupportedMethods() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(
+            """{"models":[{"name":"models/gemini-2.5-flash","supportedGenerationMethods":["generateContent"]},{"name":"models/embedding-001","supportedGenerationMethods":["embedContent"]}]}"""
+        ))
+        server.start()
+        try {
+            val provider = GeminiApiProvider(modelsEndpoint = server.url("/v1beta/models").toString())
+            val result = provider.fetchModels("gemini-test-key")
+            assertTrue(result is AiResult.Success)
+            assertEquals(listOf("gemini-2.5-flash"), (result as AiResult.Success).data)
+            val request = server.takeRequest()
+            assertTrue(request.path!!.contains("key=gemini-test-key"))
+            assertTrue(request.path!!.contains("pageSize=100"))
         } finally { server.shutdown() }
     }
 
