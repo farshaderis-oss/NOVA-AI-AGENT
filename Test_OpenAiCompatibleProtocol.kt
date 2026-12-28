@@ -1,6 +1,7 @@
 package com.example.novaaiagent
 
 import com.example.novaaiagent.core.ai.AiRequest
+import com.example.novaaiagent.core.ai.CatalogOpenAiCompatibleProvider
 import com.example.novaaiagent.core.ai.AiResult
 import com.example.novaaiagent.core.ai.OpenAiCompatibleProvider
 import com.example.novaaiagent.core.ai.ProviderRegistry
@@ -18,6 +19,27 @@ class Test_OpenAiCompatibleProtocol {
         assertSame(local, registry.get("local_openai"))
         assertNull(registry.get("deepseek"))
         assertNull(registry.get("provider-that-does-not-exist"))
+    }
+
+    @Test fun catalogProvidersAreExplicitlyRegisteredWithTheirOwnIds() {
+        val deepSeek = CatalogOpenAiCompatibleProvider(
+            id = "deepseek",
+            displayName = "DeepSeek",
+            supportedModels = listOf("deepseek-chat"),
+            baseUrlProvider = { "https://api.deepseek.com/v1" }
+        )
+        val groq = CatalogOpenAiCompatibleProvider(
+            id = "groq",
+            displayName = "Groq",
+            supportedModels = listOf("llama-3.3-70b-versatile"),
+            baseUrlProvider = { "https://api.groq.com/openai/v1" }
+        )
+        val registry = ProviderRegistry(listOf(deepSeek, groq))
+
+        assertSame(deepSeek, registry.get("deepseek"))
+        assertSame(groq, registry.get("groq"))
+        assertEquals("deepseek-chat", registry.get("deepseek")?.supportedModels?.single())
+        assertNull(registry.get("not-registered"))
     }
 
     @Test fun sendsChatCompletionsPayloadAndBearerCredential() = runBlocking {
