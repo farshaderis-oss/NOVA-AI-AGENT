@@ -1,7 +1,5 @@
 package com.example.novaaiagent.data.preferences
 
-data class ProviderConnectionConfig(val baseUrl: String, val modelId: String)
-
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -14,6 +12,8 @@ import com.example.novaaiagent.domain.model.NovaSettingsState
 import org.json.JSONObject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+
+data class ProviderConnectionConfig(val baseUrl: String, val modelId: String)
 
 private val Context.novaDataStore by preferencesDataStore(name = "nova_preferences")
 
