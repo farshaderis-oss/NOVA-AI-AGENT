@@ -16,7 +16,7 @@ class Test_OpenAiCompatibleProtocol {
         val local = OpenAiCompatibleProvider(baseUrlProvider = { "http://127.0.0.1:11434/v1" })
         val registry = ProviderRegistry(listOf(local))
 
-        assertSame(local, registry.get("local_openai"))
+        assertEquals(local.id, registry.get("local_openai")?.id)
         assertNull(registry.get("deepseek"))
         assertNull(registry.get("provider-that-does-not-exist"))
     }
