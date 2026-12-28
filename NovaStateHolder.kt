@@ -653,7 +653,7 @@ class NovaStateHolder(
 
     fun testApiConnection() {
         val providerId = _settings.value.aiProvider
-        val provider = providerRegistry?.get(providerId) ?: providerRegistry?.defaultProvider()
+        val provider = providerRegistry?.get(providerId)
         val key = activeKeyForProvider(providerId)
         val isFa = _settings.value.language == AppLanguage.FA
         if (provider == null) {
@@ -661,7 +661,8 @@ class NovaStateHolder(
             _connectionMessage.value = if (isFa) "هیچ Provider فعالی ثبت نشده است." else "No AI provider registered."
             return
         }
-        if ((providerId == "openrouter" || providerId == "gemini") && key.isBlank()) {
+        val needsKey = providerId !in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
+        if (needsKey && key.isBlank()) {
             _connectionStatus.value = ConnectionStatus.ERROR
             _connectionMessage.value = if (isFa) "ابتدا کلید API مربوط به این سرویس را ذخیره کنید." else "Save an API key for this provider first."
             return
@@ -760,7 +761,7 @@ class NovaStateHolder(
 
             val activeProviderId = _settings.value.aiProvider
             val apiKey = activeKeyForProvider(activeProviderId)
-            val provider = providerRegistry?.get(activeProviderId) ?: providerRegistry?.defaultProvider()
+            val provider = providerRegistry?.get(activeProviderId)
             val canCallWithoutKey = activeProviderId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
             val replyText: String
             val usedTokens: Int
