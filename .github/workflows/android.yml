@@ -90,11 +90,13 @@ jobs:
           cp ProviderCatalog.kt app/src/main/java/com/example/novaaiagent/core/ai/ProviderCatalog.kt
           cp ProviderRegistry.kt app/src/main/java/com/example/novaaiagent/core/ai/ProviderRegistry.kt
           cp GeminiApiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/GeminiApiProvider.kt
+          cp AnthropicApiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/AnthropicApiProvider.kt
           cp FallbackChainManager.kt app/src/main/java/com/example/novaaiagent/core/ai/FallbackChainManager.kt
           cp OpenRouterProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/OpenRouterProvider.kt
           cp OpenAiCompatibleProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/OpenAiCompatibleProvider.kt
           cp LocalInferenceProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/LocalInferenceProvider.kt
           cp SecureStorageManager.kt app/src/main/java/com/example/novaaiagent/core/security/SecureStorageManager.kt
+          cp ProviderCredentialRepository.kt app/src/main/java/com/example/novaaiagent/data/ProviderCredentialRepository.kt
           cp NovaEntities.kt app/src/main/java/com/example/novaaiagent/data/local/NovaEntities.kt
           cp NovaDaos.kt app/src/main/java/com/example/novaaiagent/data/local/NovaDaos.kt
           cp NovaDatabase.kt app/src/main/java/com/example/novaaiagent/data/local/NovaDatabase.kt
