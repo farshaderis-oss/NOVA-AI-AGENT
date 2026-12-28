@@ -1,0 +1,137 @@
+package com.example.novaaiagent.core.ai
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+enum class ProviderConnectionStatus {
+    NOT_CONFIGURED,
+    CONNECTING,
+    CONNECTED,
+    AUTHENTICATION_FAILED,
+    RATE_LIMITED,
+    NETWORK_UNAVAILABLE,
+    SERVER_UNAVAILABLE,
+    CONFIGURATION_ERROR,
+    UNKNOWN_ERROR
+}
+
+data class ProviderErrorClassification(
+    val status: ProviderConnectionStatus,
+    val retryable: Boolean,
+    val messageFa: String,
+    val messageEn: String
+)
+
+/**
+ * Shared provider error mapping. Retryability describes the failure only;
+ * callers must still ensure the operation is idempotent before retrying it.
+ */
+object ProviderErrorClassifier {
+    fun classify(httpCode: Int? = null, networkUnavailable: Boolean = false): ProviderErrorClassification =
+        when {
+            httpCode == 401 || httpCode == 403 -> ProviderErrorClassification(
+                ProviderConnectionStatus.AUTHENTICATION_FAILED, false,
+                "کلید API یا مجوز دسترسی معتبر نیست؛ تنظیمات ارائه‌دهنده را بررسی کنید.",
+                "Provider credentials or permissions are invalid."
+            )
+            httpCode == 429 -> ProviderErrorClassification(
+                ProviderConnectionStatus.RATE_LIMITED, true,
+                "محدودیت درخواست فعال شده است؛ کمی بعد دوباره تلاش کنید.",
+                "The provider rate limit was reached. Try again later."
+            )
+            httpCode == 408 || httpCode == 504 -> ProviderErrorClassification(
+                ProviderConnectionStatus.NETWORK_UNAVAILABLE, true,
+                "مهلت اتصال به پایان رسید؛ اتصال اینترنت یا سرور را بررسی کنید.",
+                "The provider request timed out."
+            )
+            httpCode != null && httpCode in 500..599 -> ProviderErrorClassification(
+                ProviderConnectionStatus.SERVER_UNAVAILABLE, true,
+                "سرویس‌دهنده موقتاً در دسترس نیست.",
+                "The provider server is temporarily unavailable."
+            )
+            networkUnavailable -> ProviderErrorClassification(
+                ProviderConnectionStatus.NETWORK_UNAVAILABLE, true,
+                "اتصال شبکه برقرار نیست؛ اینترنت یا شبکه محلی را بررسی کنید.",
+                "Network is unavailable. Check your internet or local network."
+            )
+            httpCode != null && httpCode in 400..499 -> ProviderErrorClassification(
+                ProviderConnectionStatus.CONFIGURATION_ERROR, false,
+                "درخواست یا تنظیمات ارائه‌دهنده معتبر نیست (HTTP $httpCode).",
+                "The provider rejected the request (HTTP $httpCode)."
+            )
+            else -> ProviderErrorClassification(
+                ProviderConnectionStatus.UNKNOWN_ERROR, false,
+                "خطای پیش‌بینی‌نشده‌ای در ارتباط با ارائه‌دهنده رخ داد.",
+                "An unexpected provider error occurred."
+            )
+        }
+}
+
+/**
+ * Bounded exponential backoff for idempotent operations (for example GET /models).
+ * Do not automatically wrap chat-generation POST requests unless the server supports
+ * an idempotency key; repeating them may create duplicate usage charges.
+ */
+object ProviderRetryPolicy {
+    const val DEFAULT_MAX_ATTEMPTS = 3
+    private const val INITIAL_DELAY_MS = 500L
+    private const val MAX_DELAY_MS = 8_000L
+
+    fun isRetryableHttpCode(code: Int): Boolean =
+        code == 408 || code == 429 || code in 500..599
+
+    fun parseRetryAfterMillis(value: String?): Long? {
+        val seconds = value?.trim()?.toLongOrNull() ?: return null
+        if (seconds < 0) return null
+        return (seconds * 1_000L).coerceIn(0L, 60_000L)
+    }
+
+    fun delayMillis(
+        retryIndex: Int,
+        retryAfterMillis: Long? = null,
+        jitterMillis: Long = 0L
+    ): Long {
+        require(retryIndex >= 0) { "retryIndex must not be negative" }
+        val exponent = retryIndex.coerceAtMost(10)
+        val exponential = (INITIAL_DELAY_MS * (1L shl exponent)).coerceAtMost(MAX_DELAY_MS)
+        val serverDelay = retryAfterMillis?.coerceIn(0L, 60_000L)
+        return ((serverDelay ?: exponential) + jitterMillis.coerceIn(0L, 500L))
+            .coerceAtMost(60_500L)
+    }
+}
+
+/** Executes a bounded retry loop. The supplied block should be idempotent. */
+object ProviderRetryExecutor {
+    suspend fun <T> execute(
+        maxAttempts: Int = ProviderRetryPolicy.DEFAULT_MAX_ATTEMPTS,
+        shouldRetry: (Exception) -> Boolean,
+        delayForRetry: (retryIndex: Int) -> Long = { ProviderRetryPolicy.delayMillis(it) },
+        block: suspend (attempt: Int) -> T
+    ): T {
+        require(maxAttempts >= 1) { "maxAttempts must be at least one" }
+        var attempt = 1
+        while (true) {
+            try {
+                return block(attempt)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (attempt >= maxAttempts || !shouldRetry(error)) throw error
+                delay(delayForRetry(attempt - 1).coerceAtLeast(0L))
+                attempt++
+            }
+        }
+    }
+}
+
+/** Redacts common credential formats before diagnostic text is shown or persisted. */
+object ProviderSensitiveDataRedactor {
+    private val querySecret = Regex("(?i)([?&](?:key|api_key|access_token|token)=)[^&\\s]+")
+    private val bearerSecret = Regex("(?i)(Bearer\\s+)[A-Za-z0-9._~+/=-]+")
+    private val apiKeyHeader = Regex("(?i)(x-api-key\\s*[:=]\\s*)[^,;\\s]+")
+
+    fun redact(value: String): String = value
+        .replace(querySecret, "$1[REDACTED]")
+        .replace(bearerSecret, "$1[REDACTED]")
+        .replace(apiKeyHeader, "$1[REDACTED]")
+}
