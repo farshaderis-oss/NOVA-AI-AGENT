@@ -22,7 +22,9 @@ data class ScheduledNovaTask(
 )
 
 class BackgroundTaskScheduler(context: Context) {
-    private val workManager = WorkManager.getInstance(context.applicationContext)
+    private val appContext = context.applicationContext
+    private val workManager = WorkManager.getInstance(appContext)
+    private val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
     fun enqueueSyncTask(label: String = "NOVA Sync") {
         val constraints = Constraints.Builder()
@@ -40,10 +42,10 @@ class BackgroundTaskScheduler(context: Context) {
         require(title.isNotBlank()) { "Task title cannot be blank." }
         require(runAtMillis > System.currentTimeMillis()) { "Scheduled time must be in the future." }
         val id = UUID.randomUUID().toString()
-        val delayMillis = runAtMillis - System.currentTimeMillis()
         val request = OneTimeWorkRequestBuilder<NovaBackgroundWorker>()
-            .setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
+            .setInitialDelay(runAtMillis - System.currentTimeMillis(), TimeUnit.MILLISECONDS)
             .addTag(SCHEDULED_TASK_TAG)
+            .addTag(taskIdTag(id))
             .setInputData(
                 workDataOf(
                     NovaBackgroundWorker.KEY_TASK_LABEL to title.trim(),
@@ -53,16 +55,18 @@ class BackgroundTaskScheduler(context: Context) {
                 )
             )
             .build()
-        workManager.enqueueUniqueWork(
-            scheduledWorkName(id),
-            ExistingWorkPolicy.REPLACE,
-            request
-        )
+        preferences.edit()
+            .putString(titleKey(id), title.trim())
+            .putLong(timeKey(id), runAtMillis)
+            .apply()
+        workManager.enqueueUniqueWork(scheduledWorkName(id), ExistingWorkPolicy.REPLACE, request)
         return id
     }
 
     fun cancelScheduledTask(id: String) {
-        if (id.isNotBlank()) workManager.cancelUniqueWork(scheduledWorkName(id))
+        if (id.isBlank()) return
+        workManager.cancelUniqueWork(scheduledWorkName(id))
+        preferences.edit().remove(titleKey(id)).remove(timeKey(id)).apply()
     }
 
     fun observeScheduledTasks(): Flow<List<ScheduledNovaTask>> =
@@ -70,11 +74,10 @@ class BackgroundTaskScheduler(context: Context) {
             infos.asSequence()
                 .filter { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING }
                 .mapNotNull { info ->
-                    val id = info.inputData.getString(NovaBackgroundWorker.KEY_SCHEDULED_TASK_ID)
-                        ?: return@mapNotNull null
-                    val title = info.inputData.getString(NovaBackgroundWorker.KEY_TASK_LABEL)
-                        ?: "NOVA reminder"
-                    val runAt = info.inputData.getLong(NovaBackgroundWorker.KEY_RUN_AT_MILLIS, 0L)
+                    val id = info.tags.firstOrNull { it.startsWith(TASK_ID_TAG_PREFIX) }
+                        ?.removePrefix(TASK_ID_TAG_PREFIX) ?: return@mapNotNull null
+                    val title = preferences.getString(titleKey(id), null) ?: "NOVA reminder"
+                    val runAt = preferences.getLong(timeKey(id), 0L)
                     ScheduledNovaTask(id, title, runAt, info.state)
                 }
                 .sortedBy { it.runAtMillis }
@@ -103,9 +106,14 @@ class BackgroundTaskScheduler(context: Context) {
     }
 
     private fun scheduledWorkName(id: String) = "nova_scheduled_$id"
+    private fun taskIdTag(id: String) = TASK_ID_TAG_PREFIX + id
+    private fun titleKey(id: String) = "title_$id"
+    private fun timeKey(id: String) = "time_$id"
 
     companion object {
         const val UNIQUE_WORK_NAME = "nova_unique_bg_sync"
         const val SCHEDULED_TASK_TAG = "nova_scheduled_reminders"
+        private const val PREFERENCES_NAME = "nova_scheduled_tasks"
+        private const val TASK_ID_TAG_PREFIX = "nova_scheduled_id:"
     }
 }
