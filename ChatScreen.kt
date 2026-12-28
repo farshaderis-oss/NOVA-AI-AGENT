@@ -3,6 +3,7 @@ package com.example.novaaiagent.feature.chat
 import android.app.Activity
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.material.icons.rounded.Alarm
 import androidx.compose.material.icons.rounded.Delete
@@ -143,6 +144,31 @@ fun ChatScreen(
     var showScheduleDialog by remember { mutableStateOf(false) }
     var scheduledTitle by remember { mutableStateOf("") }
     var scheduledAtMillis by remember { mutableLongStateOf(System.currentTimeMillis() + 60L * 60L * 1000L) }
+
+    fun saveScheduledReminder() {
+        runCatching { scheduler.scheduleReminder(scheduledTitle, scheduledAtMillis) }
+            .onSuccess {
+                showScheduleDialog = false
+                Toast.makeText(context, if (isFa) "یادآور زمان‌بندی شد" else "Reminder scheduled", Toast.LENGTH_SHORT).show()
+            }
+            .onFailure {
+                Toast.makeText(context, it.message ?: "Scheduling failed", Toast.LENGTH_LONG).show()
+            }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            saveScheduledReminder()
+        } else {
+            Toast.makeText(
+                context,
+                if (isFa) "برای دریافت یادآور، مجوز اعلان را از تنظیمات برنامه فعال کنید." else "Enable notifications in app settings to receive reminders.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
     var inputText by remember { mutableStateOf("") }
     var pendingAttachment by remember { mutableStateOf<String?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
@@ -269,14 +295,13 @@ fun ChatScreen(
                 TextButton(
                     enabled = scheduledTitle.isNotBlank() && scheduledAtMillis > System.currentTimeMillis(),
                     onClick = {
-                        runCatching { scheduler.scheduleReminder(scheduledTitle, scheduledAtMillis) }
-                            .onSuccess {
-                                showScheduleDialog = false
-                                Toast.makeText(context, if (isFa) "یادآور زمان‌بندی شد" else "Reminder scheduled", Toast.LENGTH_SHORT).show()
-                            }
-                            .onFailure {
-                                Toast.makeText(context, it.message ?: "Scheduling failed", Toast.LENGTH_LONG).show()
-                            }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                        ) {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            saveScheduledReminder()
+                        }
                     }
                 ) { Text(if (isFa) "ثبت یادآور" else "Schedule") }
             },
