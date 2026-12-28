@@ -90,6 +90,14 @@ import com.example.novaaiagent.ui.components.NovaLogoMark
 import com.example.novaaiagent.ui.components.StatusPill
 import com.example.novaaiagent.ui.theme.NovaAmber
 import com.example.novaaiagent.ui.theme.NovaTeal
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import com.example.novaaiagent.ui.theme.NovaRadii
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -137,6 +145,8 @@ fun ChatScreen(
         }
     }
     var showRoleDialog by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showComposerTools by remember { mutableStateOf(false) }
     var lastBackPressMillis by remember { mutableLongStateOf(0L) }
 
     BackHandler(enabled = true) {
@@ -320,11 +330,47 @@ fun ChatScreen(
                             },
                             contentColor = if (settings.apiConfigured) NovaTeal else NovaAmber
                         )
-                        IconButton(onClick = { stateHolder.performGlobalRamKill() }) {
-                            Icon(Icons.Rounded.Memory, contentDescription = if (isFa) "آزادسازی حافظه مدل" else "Release Model")
-                        }
-                        IconButton(onClick = onOpenSettings) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+                        Box {
+                            IconButton(onClick = { showOverflowMenu = true }) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = "More")
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(if (isFa) "نقش Agent (${settings.activeRole.labelFa})" else "Role (${settings.activeRole.labelEn})") },
+                                    leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showRoleDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isFa) "آزادسازی حافظه مدل" else "Release Model Memory") },
+                                    leadingIcon = { Icon(Icons.Rounded.Memory, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        stateHolder.performGlobalRamKill()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isFa) "ارائه‌دهندگان (۳۲ سرویس)" else "Providers (32+)") },
+                                    leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onOpenProviders()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (isFa) "تنظیمات" else "Settings") },
+                                    leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onOpenSettings()
+                                    }
+                                )
+                            }
                         }
                     }
                 )
@@ -440,58 +486,41 @@ fun ChatScreen(
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
                     tonalElevation = 2.dp,
-                    shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    shadowElevation = 6.dp,
+                    shape = RoundedCornerShape(NovaRadii.composer),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
                 ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
+                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                         pendingAttachment?.let { label ->
                             StatusPill(
                                 text = label,
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(bottom = 8.dp)
+                                modifier = Modifier.padding(start = 6.dp, bottom = 6.dp)
                             )
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        AnimatedVisibility(
+                            visible = showComposerTools,
+                            enter = expandVertically(),
+                            exit = shrinkVertically()
                         ) {
-                            OutlinedTextField(
-                                value = inputText,
-                                onValueChange = { inputText = it },
-                                placeholder = {
-                                    Text(if (isFa) "پیام خود را بنویسید…" else "Ask NOVA anything…")
-                                },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(24.dp),
-                                maxLines = 4
-                            )
-                            IconButton(
-                                onClick = {
-                                    stateHolder.sendUserMessage(inputText, pendingAttachment)
-                                    inputText = ""
-                                    pendingAttachment = null
-                                }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Send",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row {
-                                IconButton(onClick = { imagePicker.launch("image/*") }) {
+                                IconButton(onClick = {
+                                    showComposerTools = false
+                                    imagePicker.launch("image/*")
+                                }) {
                                     Icon(Icons.Rounded.Image, contentDescription = "Pick image")
                                 }
                                 IconButton(onClick = {
+                                    showComposerTools = false
                                     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                                     if (granted) {
                                         val uri = MediaHelper.createCameraCaptureUri(context)
@@ -503,21 +532,60 @@ fun ChatScreen(
                                 }) {
                                     Icon(Icons.Rounded.PhotoCamera, contentDescription = "Camera")
                                 }
-                                IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
+                                IconButton(onClick = {
+                                    showComposerTools = false
+                                    filePicker.launch(arrayOf("*/*"))
+                                }) {
                                     Icon(Icons.Rounded.AttachFile, contentDescription = "Attach file")
                                 }
-                            }
-                            Row {
-                                IconButton(onClick = onOpenVoice) {
-                                    Icon(Icons.Rounded.Mic, contentDescription = "Voice")
-                                }
-                                IconButton(onClick = { onOpenAgent(inputText) }) {
+                                IconButton(onClick = {
+                                    showComposerTools = false
+                                    onOpenAgent(inputText)
+                                }) {
                                     Icon(
                                         Icons.Rounded.Psychology,
                                         contentDescription = "Launch Agent",
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                 }
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            IconButton(onClick = { showComposerTools = !showComposerTools }) {
+                                Icon(
+                                    imageVector = if (showComposerTools) Icons.Rounded.Close else Icons.Rounded.Add,
+                                    contentDescription = if (isFa) "ابزارها" else "Attachments"
+                                )
+                            }
+                            OutlinedTextField(
+                                value = inputText,
+                                onValueChange = { inputText = it },
+                                placeholder = {
+                                    Text(if (isFa) "از NOVA بپرسید…" else "Ask NOVA anything…")
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(NovaRadii.chip),
+                                maxLines = 4
+                            )
+                            IconButton(onClick = onOpenVoice) {
+                                Icon(Icons.Rounded.Mic, contentDescription = "Voice")
+                            }
+                            IconButton(
+                                onClick = {
+                                    stateHolder.sendUserMessage(inputText, pendingAttachment)
+                                    inputText = ""
+                                    pendingAttachment = null
+                                    showComposerTools = false
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = "Send",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
                             }
                         }
                     }
