@@ -8,6 +8,38 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 
+/** On-device, opt-in notification capture policy. Empty allowlist denies all apps. */
+object NotificationCapturePolicy {
+    private const val PREFS_NAME = "nova_notification_capture"
+    private const val KEY_ENABLED = "enabled"
+    private const val KEY_ALLOWED_PACKAGES = "allowed_packages"
+
+    private fun preferences(context: android.content.Context) =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
+
+    fun isEnabled(context: android.content.Context): Boolean =
+        preferences(context).getBoolean(KEY_ENABLED, false)
+
+    fun allowedPackages(context: android.content.Context): Set<String> =
+        preferences(context).getStringSet(KEY_ALLOWED_PACKAGES, emptySet())?.toSet().orEmpty()
+
+    fun hasListenerAccess(context: android.content.Context): Boolean {
+        val expected = android.content.ComponentName(context, NovaNotificationListenerService::class.java)
+        val enabled = android.provider.Settings.Secure.getString(
+            context.contentResolver,
+            "enabled_notification_listeners"
+        ).orEmpty()
+        return enabled.split(':').any { android.content.ComponentName.unflattenFromString(it) == expected }
+    }
+
+    fun update(context: android.content.Context, enabled: Boolean, allowedPackages: Set<String>) {
+        preferences(context).edit()
+            .putBoolean(KEY_ENABLED, enabled)
+            .putStringSet(KEY_ALLOWED_PACKAGES, allowedPackages.toSet())
+            .apply()
+    }
+}
+
 data class LocalNotificationSummary(
     val packageName: String,
     val title: String,
