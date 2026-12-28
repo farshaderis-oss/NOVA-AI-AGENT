@@ -450,6 +450,8 @@ fun ChatScreen(
                                 }
                             }
                         }
+                    }
+                    }
                     items(items = messages, key = { message: ChatMessage -> message.id }) { message: ChatMessage ->
                         ChatBubble(message = message)
                     }
