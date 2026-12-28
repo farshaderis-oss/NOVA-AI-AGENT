@@ -32,7 +32,10 @@ sealed class AiResult<out T> {
     data class Failure(
         val code: Int? = null,
         val messageFa: String,
-        val messageEn: String
+        val messageEn: String,
+        val error: ProviderError? = null,
+        val retryable: Boolean = error?.retryable ?: false,
+        val retryAfterMillis: Long? = error?.retryAfterMillis
     ) : AiResult<Nothing>()
 }
 
