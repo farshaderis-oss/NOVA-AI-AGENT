@@ -3,6 +3,7 @@ package com.example.novaaiagent.data.preferences
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -35,7 +36,11 @@ class PreferencesStore(context: Context) {
             backgroundTasksEnabled = prefs[KEY_BACKGROUND] ?: true,
             automationRequireApproval = prefs[KEY_AUTOMATION_APPROVAL] ?: true,
             privacyRedactionEnabled = prefs[KEY_PRIVACY_REDACTION] ?: true,
-            activeRole = AgentRolePreset.fromId(prefs[KEY_AGENT_ROLE])
+            activeRole = AgentRolePreset.fromId(prefs[KEY_AGENT_ROLE]),
+            lastConnectionStatus = prefs[KEY_LAST_CONNECTION_STATUS] ?: "NOT_CONFIGURED",
+            verifiedProviderId = prefs[KEY_VERIFIED_PROVIDER_ID] ?: "",
+            verifiedModel = prefs[KEY_VERIFIED_MODEL] ?: "",
+            lastVerifiedAtMillis = prefs[KEY_LAST_VERIFIED_AT] ?: 0L
         )
     }
 
@@ -61,6 +66,10 @@ class PreferencesStore(context: Context) {
             prefs[KEY_AUTOMATION_APPROVAL] = state.automationRequireApproval
             prefs[KEY_PRIVACY_REDACTION] = state.privacyRedactionEnabled
             prefs[KEY_AGENT_ROLE] = state.activeRole.id
+            prefs[KEY_LAST_CONNECTION_STATUS] = state.lastConnectionStatus
+            prefs[KEY_VERIFIED_PROVIDER_ID] = state.verifiedProviderId
+            prefs[KEY_VERIFIED_MODEL] = state.verifiedModel
+            prefs[KEY_LAST_VERIFIED_AT] = state.lastVerifiedAtMillis
         }
     }
 
@@ -88,5 +97,9 @@ class PreferencesStore(context: Context) {
         private val KEY_PRIVACY_REDACTION = booleanPreferencesKey("privacy_redaction")
         private val KEY_ENABLED_TOOLS = stringSetPreferencesKey("enabled_tools")
         private val KEY_AGENT_ROLE = stringPreferencesKey("active_agent_role")
+        private val KEY_LAST_CONNECTION_STATUS = stringPreferencesKey("last_connection_status")
+        private val KEY_VERIFIED_PROVIDER_ID = stringPreferencesKey("verified_provider_id")
+        private val KEY_VERIFIED_MODEL = stringPreferencesKey("verified_model")
+        private val KEY_LAST_VERIFIED_AT = longPreferencesKey("last_verified_at_millis")
     }
 }
