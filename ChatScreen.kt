@@ -451,8 +451,8 @@ fun ChatScreen(
                             }
                         }
                     }
-                    items(count = messages.size, key = { index -> messages[index].id }) { index ->
-                        ChatBubble(message = messages[index])
+                    items(items = messages, key = { it.id }) { message ->
+                        ChatBubble(message = message)
                     }
                 }
 
