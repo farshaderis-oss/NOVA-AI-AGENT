@@ -215,10 +215,7 @@ fun ProvidersScreen(
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var apiKeyInput by remember(entry.id) { mutableStateOf(stateHolder.getProviderKey(entry.id).orEmpty()) }
         var baseUrlInput by remember(entry.id) {
-            val saved = stateHolder.getProviderConfig(entry.id)?.baseUrl
-                ?: if (entry.id == "ollama" || entry.id == "lm_studio" || entry.id == "freellmapi") {
-                    settings.localServerBaseUrl
-                } else entry.defaultBaseUrl
+            val saved = stateHolder.getProviderConfig(entry.id)?.baseUrl ?: entry.defaultBaseUrl
             mutableStateOf(saved)
         }
         var modelInput by remember(entry.id) {
