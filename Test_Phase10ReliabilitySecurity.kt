@@ -281,4 +281,109 @@ class Test_Phase10ReliabilitySecurity {
         assertEquals(3000L, SmartRetryEngine.parseRetryAfterMillis("3"))
         assertEquals(60_000L, SmartRetryEngine.parseRetryAfterMillis("999"))
     }
+
+    @Test
+    fun keySavedUntestedIsDistinctFromConnected() {
+        assertEquals("کلید ذخیره شده (تست نشده)", ProviderConnectionStatus.KEY_SAVED_UNTESTED.labelFa)
+        assertEquals("اتصال موفق", ProviderConnectionStatus.CONNECTED.labelFa)
+        assertFalse(ProviderConnectionStatus.KEY_SAVED_UNTESTED == ProviderConnectionStatus.CONNECTED)
+        assertFalse(ProviderConnectionStatus.KEY_SAVED_UNTESTED.isError)
+        assertFalse(ProviderConnectionStatus.KEY_SAVED_UNTESTED.isRetryable)
+    }
+
+    @Test
+    fun persistedStatusNeverFalselyRestoresConnectedOnMismatch() {
+        val mismatchedProvider = ProviderConnectionStatus.resolveRestoredStatus(
+            selectedProviderId = "anthropic",
+            hasCredentialOrLocal = true,
+            persistedStatusName = ProviderConnectionStatus.CONNECTED.name,
+            verifiedProviderId = "gemini",
+            verifiedModel = "gemini-2.5-flash",
+            selectedModel = "claude-3-5-sonnet-20241022"
+        )
+        assertEquals(ProviderConnectionStatus.KEY_SAVED_UNTESTED, mismatchedProvider)
+
+        val mismatchedModel = ProviderConnectionStatus.resolveRestoredStatus(
+            selectedProviderId = "gemini",
+            hasCredentialOrLocal = true,
+            persistedStatusName = ProviderConnectionStatus.CONNECTED.name,
+            verifiedProviderId = "gemini",
+            verifiedModel = "gemini-2.0-flash",
+            selectedModel = "gemini-2.5-flash"
+        )
+        assertEquals(ProviderConnectionStatus.KEY_SAVED_UNTESTED, mismatchedModel)
+
+        val missingKey = ProviderConnectionStatus.resolveRestoredStatus(
+            selectedProviderId = "gemini",
+            hasCredentialOrLocal = false,
+            persistedStatusName = ProviderConnectionStatus.CONNECTED.name,
+            verifiedProviderId = "gemini",
+            verifiedModel = "gemini-2.5-flash",
+            selectedModel = "gemini-2.5-flash"
+        )
+        assertEquals(ProviderConnectionStatus.NOT_CONFIGURED, missingKey)
+    }
+
+    @Test
+    fun persistedStatusRestoresConnectedOnlyWhenProviderAndModelMatch() {
+        val matched = ProviderConnectionStatus.resolveRestoredStatus(
+            selectedProviderId = "gemini",
+            hasCredentialOrLocal = true,
+            persistedStatusName = ProviderConnectionStatus.CONNECTED.name,
+            verifiedProviderId = "gemini",
+            verifiedModel = "gemini-2.5-flash",
+            selectedModel = "gemini-2.5-flash"
+        )
+        assertEquals(ProviderConnectionStatus.CONNECTED, matched)
+    }
+
+    @Test
+    fun exactPersianMessagesFor401And403And429AndTimeoutAnd5xx() {
+        val secret = "sk-or-v1-LEAKTESTSECRET999999"
+        val err401 = ProviderErrorClassifier.fromHttpStatus(401, "openrouter", rawDetail = "bad $secret", submittedKey = secret)
+        assertTrue(err401.messageFa.contains("401"))
+        assertTrue(err401.messageFa.contains("نامعتبر"))
+        assertFalse(err401.messageFa.contains(secret))
+
+        val err403 = ProviderErrorClassifier.fromHttpStatus(403, "anthropic", submittedKey = secret)
+        assertTrue(err403.messageFa.contains("403"))
+        assertTrue(err403.messageFa.contains("مجاز نیست"))
+
+        val err429 = ProviderErrorClassifier.fromHttpStatus(429, "openrouter", retryAfterHeader = "5")
+        assertTrue(err429.messageFa.contains("429"))
+        assertTrue(err429.messageFa.contains("5"))
+
+        val errTimeout = ProviderErrorClassifier.fromException(SocketTimeoutException("Read timed out"), "gemini")
+        assertTrue(errTimeout.messageFa.contains("Timeout"))
+        assertEquals(ProviderConnectionStatus.TIMEOUT, errTimeout.toConnectionStatus())
+
+        val err503 = ProviderErrorClassifier.fromHttpStatus(503, "gemini")
+        assertTrue(err503.messageFa.contains("503"))
+        assertEquals(ProviderConnectionStatus.SERVER_UNAVAILABLE, err503.toConnectionStatus())
+    }
+
+    @Test
+    fun retryableFlagGatesRetryButtonStrictly() {
+        assertFalse(ProviderErrorClassifier.fromHttpStatus(401, "gemini").retryable)
+        assertFalse(ProviderErrorClassifier.fromHttpStatus(403, "gemini").retryable)
+        assertFalse(ProviderErrorClassifier.fromHttpStatus(400, "gemini").retryable)
+        assertFalse(ProviderErrorClassifier.emptyResponse("gemini", 200).retryable)
+        assertFalse(ProviderError.InvalidResponse("gemini", 200, "bad", "bad").retryable)
+
+        assertTrue(ProviderErrorClassifier.fromHttpStatus(429, "gemini").retryable)
+        assertTrue(ProviderErrorClassifier.fromHttpStatus(500, "gemini").retryable)
+        assertTrue(ProviderErrorClassifier.fromHttpStatus(503, "gemini").retryable)
+        assertTrue(ProviderErrorClassifier.fromException(SocketTimeoutException("connect"), "gemini").retryable)
+        assertTrue(ProviderErrorClassifier.fromException(IOException("offline"), "gemini").retryable)
+    }
+
+    @Test
+    fun connectionTimeoutMapsToTimeoutStatusWithRetryEnabled() {
+        val status = ProviderErrorClassifier
+            .fromException(SocketTimeoutException("failed to connect"), "openrouter")
+            .toConnectionStatus()
+        assertEquals(ProviderConnectionStatus.TIMEOUT, status)
+        assertTrue(status.isError)
+        assertTrue(status.isRetryable)
+    }
 }
