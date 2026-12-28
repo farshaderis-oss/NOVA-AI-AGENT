@@ -1,6 +1,6 @@
-data class ProviderConnectionConfig(val baseUrl: String, val modelId: String)
-
 package com.example.novaaiagent.data.preferences
+
+data class ProviderConnectionConfig(val baseUrl: String, val modelId: String)
 
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
