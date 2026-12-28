@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -27,6 +28,46 @@ class GeminiApiProvider(
         "gemini-2.5-pro",
         "gemini-2.0-flash"
     )
+
+    override suspend fun fetchModels(apiKey: String): AiResult<List<String>> = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isBlank()) return@withContext AiResult.Failure(401, "کلید API جمینای وارد نشده است.", "Gemini API key is missing.")
+        try {
+            val models = linkedSetOf<String>()
+            var pageToken: String? = null
+            var pages = 0
+            do {
+                val urlBuilder = BASE_URL.toHttpUrl().newBuilder()
+                    .addQueryParameter("key", key)
+                    .addQueryParameter("pageSize", "100")
+                pageToken?.let { urlBuilder.addQueryParameter("pageToken", it) }
+                val request = Request.Builder().url(urlBuilder.build()).get().build()
+                client.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) return@withContext mapHttpError(response.code)
+                    val json = JSONObject(body)
+                    val data = json.optJSONArray("models") ?: JSONArray()
+                    for (index in 0 until data.length()) {
+                        val item = data.optJSONObject(index) ?: continue
+                        val methods = item.optJSONArray("supportedGenerationMethods") ?: JSONArray()
+                        val canGenerate = (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                        val id = item.optString("name").removePrefix("models/").trim()
+                        if (canGenerate && id.isNotBlank()) models.add(id)
+                    }
+                    pageToken = json.optString("nextPageToken").takeIf { it.isNotBlank() }
+                }
+                pages++
+            } while (pageToken != null && pages < 10)
+            if (models.isEmpty()) AiResult.Failure(502, "جمینای مدل قابل استفاده‌ای برنگرداند.", "Gemini returned no generateContent models.")
+            else AiResult.Success(models.sorted())
+        } catch (_: SocketTimeoutException) {
+            AiResult.Failure(504, "مهلت دریافت مدل‌های جمینای تمام شد.", "Gemini model discovery timed out.")
+        } catch (_: IOException) {
+            AiResult.Failure(503, "اتصال به سرویس جمینای برقرار نشد.", "Could not reach Gemini.")
+        } catch (_: Exception) {
+            AiResult.Failure(502, "پاسخ فهرست مدل‌های جمینای قابل پردازش نیست.", "Could not parse Gemini model list.")
+        }
+    }
 
     override suspend fun sendMessage(
         apiKey: String,
