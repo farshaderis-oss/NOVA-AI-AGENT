@@ -93,6 +93,10 @@ jobs:
           cp FallbackChainManager.kt app/src/main/java/com/example/novaaiagent/core/ai/FallbackChainManager.kt
           cp OpenRouterProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/OpenRouterProvider.kt
           cp OpenAiCompatibleProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/OpenAiCompatibleProvider.kt
+          cp AnthropicApiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/AnthropicApiProvider.kt
+          cp ProviderCredentialRepository.kt app/src/main/java/com/example/novaaiagent/data/ProviderCredentialRepository.kt
+          cp NotificationCapturePolicy.kt app/src/main/java/com/example/novaaiagent/platform/notifications/NotificationCapturePolicy.kt
+          cp NovaPageIntro.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaPageIntro.kt
           cp LocalInferenceProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/LocalInferenceProvider.kt
           cp SecureStorageManager.kt app/src/main/java/com/example/novaaiagent/core/security/SecureStorageManager.kt
           cp NovaEntities.kt app/src/main/java/com/example/novaaiagent/data/local/NovaEntities.kt
@@ -135,6 +139,9 @@ jobs:
           cp NovaStage3UnitTest.kt app/src/test/java/com/example/novaaiagent/NovaStage3UnitTest.kt
           cp NovaStage4UnitTest.kt app/src/test/java/com/example/novaaiagent/NovaStage4UnitTest.kt
           cp NovaStage5UnitTest.kt app/src/test/java/com/example/novaaiagent/NovaStage5UnitTest.kt
+          cp NovaStage6UnitTest.kt app/src/test/java/com/example/novaaiagent/NovaStage6UnitTest.kt
+          cp Test_AnthropicProtocol.kt app/src/test/java/com/example/novaaiagent/Test_AnthropicProtocol.kt
+          cp Test_OpenAiCompatibleProtocol.kt app/src/test/java/com/example/novaaiagent/Test_OpenAiCompatibleProtocol.kt
           cp Test_AgentOrchestrator.kt app/src/test/java/com/example/novaaiagent/Test_AgentOrchestrator.kt
           cp Test_OpenRouterFailover.kt app/src/test/java/com/example/novaaiagent/Test_OpenRouterFailover.kt
           cp Test_LiveMonitorBackNav.kt app/src/test/java/com/example/novaaiagent/Test_LiveMonitorBackNav.kt
