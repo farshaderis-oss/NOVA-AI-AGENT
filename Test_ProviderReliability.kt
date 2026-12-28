@@ -1,5 +1,11 @@
 package com.example.novaaiagent
 
+import com.example.novaaiagent.core.ai.AiProvider
+import com.example.novaaiagent.core.ai.AiRequest
+import com.example.novaaiagent.core.ai.AiResponse
+import com.example.novaaiagent.core.ai.AiResult
+import com.example.novaaiagent.core.ai.AiUsage
+import com.example.novaaiagent.core.ai.ReliableAiProvider
 import com.example.novaaiagent.core.ai.ProviderConnectionStatus
 import com.example.novaaiagent.core.ai.ProviderErrorClassifier
 import com.example.novaaiagent.core.ai.ProviderRetryExecutor
