@@ -87,6 +87,9 @@ jobs:
           cp RiskPolicyEngine.kt app/src/main/java/com/example/novaaiagent/agent/RiskPolicyEngine.kt
           cp AgentOrchestrator.kt app/src/main/java/com/example/novaaiagent/agent/AgentOrchestrator.kt
           cp AiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/AiProvider.kt
+          cp ProviderError.kt app/src/main/java/com/example/novaaiagent/core/ai/ProviderError.kt
+          cp CredentialRedactor.kt app/src/main/java/com/example/novaaiagent/core/ai/CredentialRedactor.kt
+          cp SmartRetryEngine.kt app/src/main/java/com/example/novaaiagent/core/ai/SmartRetryEngine.kt
           cp ProviderCatalog.kt app/src/main/java/com/example/novaaiagent/core/ai/ProviderCatalog.kt
           cp ProviderRegistry.kt app/src/main/java/com/example/novaaiagent/core/ai/ProviderRegistry.kt
           cp GeminiApiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/GeminiApiProvider.kt
@@ -146,6 +149,7 @@ jobs:
           cp Test_AgentOrchestrator.kt app/src/test/java/com/example/novaaiagent/Test_AgentOrchestrator.kt
           cp Test_OpenRouterFailover.kt app/src/test/java/com/example/novaaiagent/Test_OpenRouterFailover.kt
           cp Test_LiveMonitorBackNav.kt app/src/test/java/com/example/novaaiagent/Test_LiveMonitorBackNav.kt
+          cp Test_Phase10ReliabilitySecurity.kt app/src/test/java/com/example/novaaiagent/Test_Phase10ReliabilitySecurity.kt
 
           echo "NOVA AI Agent v0.8.0-Pro structure assembled successfully."
 

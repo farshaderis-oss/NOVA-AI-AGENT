@@ -48,6 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.core.ai.ProviderAuthKind
 import com.example.novaaiagent.core.ai.ProviderCatalog
 import com.example.novaaiagent.core.ai.ProviderCatalogEntry
+import com.example.novaaiagent.core.ai.ProviderConnectionStatus
 import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.ui.theme.NovaGreen
@@ -64,7 +65,10 @@ fun ProvidersScreen(
     val isFa = language == AppLanguage.FA
     val settings by stateHolder.settings.collectAsStateWithLifecycle()
     val connectionMessage by stateHolder.connectionMessage.collectAsStateWithLifecycle()
-
+    val connectionStatus by stateHolder.connectionStatus.collectAsStateWithLifecycle()
+val providerConnectionStatus by stateHolder.providerConnectionStatus.collectAsStateWithLifecycle()
+val lastErrorRetryable by stateHolder.lastErrorRetryable.collectAsStateWithLifecycle()
+    
     var selectedEntry by remember { mutableStateOf<ProviderCatalogEntry?>(null) }
     var showAddCustom by remember { mutableStateOf(false) }
     var providerQuery by remember { mutableStateOf("") }
@@ -180,9 +184,10 @@ fun ProvidersScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = when {
-                                            isCurrent -> if (isFa) "فعلی" else "Current"
-                                            hasKey -> if (isFa) "آماده" else "Ready"
-                                            else -> if (isFa) "تنظیم" else "Set up"
+                                            entry.authKind == ProviderAuthKind.ON_DEVICE -> if (language == AppLanguage.FA) "آفلاین (روی دستگاه)" else "Offline (on-device)"
+                                            isCurrent -> if (language == AppLanguage.FA) providerConnectionStatus.labelFa else providerConnectionStatus.labelEn
+                                            hasKey -> if (language == AppLanguage.FA) "کلید ذخیره شده (تست نشده)" else "Key saved (untested)"
+                                            else -> if (language == AppLanguage.FA) "تنظیم‌نشده" else "Not configured"
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = if (isCurrent) NovaGreen else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -277,13 +282,30 @@ fun ProvidersScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (entry.id == settings.aiProvider) {
+                    Text(
+                        text = if (language == AppLanguage.FA) providerConnectionStatus.labelFa else providerConnectionStatus.labelEn,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = when {
+                            providerConnectionStatus == ProviderConnectionStatus.CONNECTED -> NovaGreen
+                            providerConnectionStatus.isError -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.primary
+                        }
+                    )
+                }
 
                 if (connectionMessage.isNotBlank()) {
                     Text(
                         text = connectionMessage,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
+                        color = if (providerConnectionStatus.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                     )
+                }
+                if (entry.id == settings.aiProvider && providerConnectionStatus.isError && providerConnectionStatus.isRetryable && lastErrorRetryable) {
+                    OutlinedButton(onClick = { stateHolder.retryConnectionTest() }) {
+                        Text(if (language == AppLanguage.FA) "تلاش مجدد" else "Retry")
+                    }
                 }
 
                 Row(

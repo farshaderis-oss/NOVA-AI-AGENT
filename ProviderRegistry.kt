@@ -9,15 +9,11 @@ class ProviderRegistry(
         map[provider.id] = provider
     }
 
-    fun get(id: String): AiProvider? {
-        map[id]?.let { return it }
-        return when (id) {
-            "local_mediapipe" -> map["local_mediapipe"]
-            "gemini" -> map["gemini"]
-            "openrouter" -> map["openrouter"]
-            else -> map["local_openai"]
-        }
-    }
+    /**
+     * Returns only an explicitly registered provider.
+     * Never silently falls back to another provider.
+     */
+    fun get(id: String): AiProvider? = map[id]
 
     fun listAll(): List<AiProvider> = map.values.toList()
 

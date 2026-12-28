@@ -1,5 +1,6 @@
 package com.example.novaaiagent.core.ai
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -8,8 +9,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
-import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -24,7 +23,8 @@ class AnthropicApiProvider(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    private val retryEngine: SmartRetryEngine = SmartRetryEngine()
 ) : AiProvider {
 
     override val id: String = "anthropic"
@@ -40,20 +40,17 @@ class AnthropicApiProvider(
     ): AiResult<AiResponse> = withContext(Dispatchers.IO) {
         val key = apiKey.trim()
         if (key.isEmpty()) {
-            return@withContext AiResult.Failure(
-                code = 401,
-                messageFa = "کلید API آنتروپیک وارد نشده است.",
-                messageEn = "Anthropic API key is missing."
-            )
+            return@withContext ProviderErrorClassifier.missingApiKey(id).toAiFailure()
         }
 
         val base = baseUrlProvider().trim().trimEnd('/')
         if (base.isBlank()) {
-            return@withContext AiResult.Failure(
-                code = 400,
+            return@withContext ProviderErrorClassifier.invalidConfiguration(
+                providerId = id,
+                httpCode = 400,
                 messageFa = "آدرس پایه API آنتروپیک تنظیم نشده است.",
                 messageEn = "Anthropic API base URL is empty."
-            )
+            ).toAiFailure()
         }
 
         val messages = JSONArray()
@@ -100,77 +97,62 @@ class AnthropicApiProvider(
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        try {
-            client.newCall(httpRequest).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val detail = runCatching {
-                        JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
-                    }.getOrDefault("")
-                    val safeDetail = detail.take(180)
-                    return@withContext AiResult.Failure(
-                        code = response.code,
-                        messageFa = "خطای API آنتروپیک (${response.code})${if (safeDetail.isNotBlank()) ": $safeDetail" else ""}",
-                        messageEn = "Anthropic API error (${response.code})${if (safeDetail.isNotBlank()) ": $safeDetail" else ""}"
-                    )
-                }
+        retryEngine.execute(providerId = id) {
+            try {
+                client.newCall(httpRequest).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val detail = runCatching {
+                            JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
+                        }.getOrDefault("")
+                        return@execute ProviderErrorClassifier.fromHttpStatus(
+                            code = response.code,
+                            providerId = id,
+                            retryAfterHeader = response.header("Retry-After"),
+                            rawDetail = detail,
+                            submittedKey = key
+                        ).toAiFailure()
+                    }
 
-                val json = JSONObject(body)
-                val content = json.optJSONArray("content") ?: JSONArray()
-                val text = buildString {
-                    for (i in 0 until content.length()) {
-                        val item = content.optJSONObject(i) ?: continue
-                        if (item.optString("type") == "text") {
-                            val part = item.optString("text")
-                            if (part.isNotBlank()) {
-                                if (isNotEmpty()) append('\n')
-                                append(part)
+                    val json = JSONObject(body)
+                    val content = json.optJSONArray("content") ?: JSONArray()
+                    val text = buildString {
+                        for (i in 0 until content.length()) {
+                            val item = content.optJSONObject(i) ?: continue
+                            if (item.optString("type") == "text") {
+                                val part = item.optString("text")
+                                if (part.isNotBlank()) {
+                                    if (isNotEmpty()) append('\n')
+                                    append(part)
+                                }
                             }
                         }
+                    }.trim()
+
+                    if (text.isEmpty()) {
+                        return@execute ProviderErrorClassifier.emptyResponse(id, response.code).toAiFailure()
                     }
-                }.trim()
 
-                if (text.isEmpty()) {
-                    return@withContext AiResult.Failure(
-                        code = 502,
-                        messageFa = "آنتروپیک پاسخ متنی معتبری برنگرداند.",
-                        messageEn = "Anthropic returned no usable text content."
-                    )
-                }
-
-                val usageJson = json.optJSONObject("usage")
-                val inputTokens = usageJson?.optInt("input_tokens") ?: 0
-                val outputTokens = usageJson?.optInt("output_tokens") ?: 0
-                AiResult.Success(
-                    AiResponse(
-                        text = text,
-                        model = json.optString("model").ifBlank { request.model },
-                        usage = AiUsage(
-                            promptTokens = inputTokens,
-                            candidateTokens = outputTokens,
-                            totalTokens = inputTokens + outputTokens
+                    val usageJson = json.optJSONObject("usage")
+                    val inputTokens = usageJson?.optInt("input_tokens") ?: 0
+                    val outputTokens = usageJson?.optInt("output_tokens") ?: 0
+                    AiResult.Success(
+                        AiResponse(
+                            text = text,
+                            model = json.optString("model").ifBlank { request.model },
+                            usage = AiUsage(
+                                promptTokens = inputTokens,
+                                candidateTokens = outputTokens,
+                                totalTokens = inputTokens + outputTokens
+                            )
                         )
                     )
-                )
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                ProviderErrorClassifier.fromException(t, id, key).toAiFailure()
             }
-        } catch (_: SocketTimeoutException) {
-            AiResult.Failure(
-                code = 504,
-                messageFa = "اتصال به API آنتروپیک با تایم‌اوت مواجه شد.",
-                messageEn = "Anthropic API request timed out."
-            )
-        } catch (_: IOException) {
-            AiResult.Failure(
-                code = 503,
-                messageFa = "خطای شبکه هنگام اتصال به آنتروپیک.",
-                messageEn = "Network error while contacting Anthropic."
-            )
-        } catch (_: Exception) {
-            AiResult.Failure(
-                code = 502,
-                messageFa = "پردازش پاسخ آنتروپیک ناموفق بود.",
-                messageEn = "Failed to process the Anthropic response."
-            )
         }
     }
 

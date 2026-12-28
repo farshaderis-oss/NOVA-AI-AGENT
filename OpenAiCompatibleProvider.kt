@@ -1,5 +1,6 @@
 package com.example.novaaiagent.core.ai
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -8,8 +9,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
-import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
 enum class LocalServerPreset(
@@ -29,11 +28,12 @@ class OpenAiCompatibleProvider(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    override val id: String = "local_openai",
+    override val displayName: String = "Local / LAN Server (OpenAI-Compatible)",
+    private val retryEngine: SmartRetryEngine = SmartRetryEngine()
 ) : AiProvider {
 
-    override val id: String = "local_openai"
-    override val displayName: String = "Local / LAN Server (OpenAI-Compatible)"
     override val supportedModels: List<String> = listOf("llama3.2", "qwen2.5:3b", "gemma3:4b", "local-model")
 
     override suspend fun sendMessage(
@@ -42,12 +42,14 @@ class OpenAiCompatibleProvider(
     ): AiResult<AiResponse> = withContext(Dispatchers.IO) {
         val base = baseUrlProvider().trim().trimEnd('/')
         if (base.isEmpty()) {
-            return@withContext AiResult.Failure(
-                code = 400,
+            return@withContext ProviderErrorClassifier.invalidConfiguration(
+                providerId = id,
+                httpCode = 400,
                 messageFa = "آدرس سرور محلی تنظیم نشده است.",
                 messageEn = "Local server base URL is empty."
-            )
+            ).toAiFailure()
         }
+        val cleanKey = apiKey.trim()
         val messages = JSONArray()
         if (request.systemInstruction.isNotBlank()) {
             messages.put(JSONObject().put("role", "system").put("content", request.systemInstruction))
@@ -68,60 +70,51 @@ class OpenAiCompatibleProvider(
         val builder = Request.Builder()
             .url("$base/chat/completions")
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-        if (apiKey.isNotBlank()) {
-            builder.addHeader("Authorization", "Bearer ${apiKey.trim()}")
+        if (cleanKey.isNotEmpty()) {
+            builder.addHeader("Authorization", "Bearer $cleanKey")
         }
+        val httpRequest = builder.build()
 
-        try {
-            client.newCall(builder.build()).execute().use { resp ->
-                if (!resp.isSuccessful) {
-                    return@withContext AiResult.Failure(
-                        code = resp.code,
-                        messageFa = "خطای سرور محلی HTTP ${resp.code} در $base",
-                        messageEn = "Local server HTTP ${resp.code} at $base"
+        retryEngine.execute(providerId = id) {
+            try {
+                client.newCall(httpRequest).execute().use { resp ->
+                    val rawBody = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) {
+                        val detail = runCatching {
+                            JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
+                        }.getOrDefault("")
+                        return@execute ProviderErrorClassifier.fromHttpStatus(
+                            code = resp.code,
+                            providerId = id,
+                            retryAfterHeader = resp.header("Retry-After"),
+                            rawDetail = detail,
+                            submittedKey = cleanKey
+                        ).toAiFailure()
+                    }
+                    val json = JSONObject(rawBody)
+                    val text = json
+                        .optJSONArray("choices")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("message")
+                        ?.optString("content")
+                        ?.trim()
+                        .orEmpty()
+                    if (text.isEmpty()) {
+                        return@execute ProviderErrorClassifier.emptyResponse(id, resp.code).toAiFailure()
+                    }
+                    val usageJson = json.optJSONObject("usage")
+                    val usage = AiUsage(
+                        promptTokens = usageJson?.optInt("prompt_tokens") ?: GeminiApiProvider.estimateTokens(request.userPrompt),
+                        candidateTokens = usageJson?.optInt("completion_tokens") ?: GeminiApiProvider.estimateTokens(text),
+                        totalTokens = usageJson?.optInt("total_tokens") ?: 0
                     )
+                    AiResult.Success(AiResponse(text = text, model = request.model, usage = usage))
                 }
-                val json = JSONObject(resp.body?.string().orEmpty())
-                val text = json
-                    .optJSONArray("choices")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("message")
-                    ?.optString("content")
-                    ?.trim()
-                    .orEmpty()
-                if (text.isEmpty()) {
-                    return@withContext AiResult.Failure(
-                        code = 502,
-                        messageFa = "سرور محلی پاسخ خالی برگرداند.",
-                        messageEn = "Local server returned an empty response."
-                    )
-                }
-                val usageJson = json.optJSONObject("usage")
-                val usage = AiUsage(
-                    promptTokens = usageJson?.optInt("prompt_tokens") ?: GeminiApiProvider.estimateTokens(request.userPrompt),
-                    candidateTokens = usageJson?.optInt("completion_tokens") ?: GeminiApiProvider.estimateTokens(text),
-                    totalTokens = usageJson?.optInt("total_tokens") ?: 0
-                )
-                AiResult.Success(AiResponse(text = text, model = request.model, usage = usage))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                ProviderErrorClassifier.fromException(t, id, cleanKey).toAiFailure()
             }
-        } catch (_: SocketTimeoutException) {
-            AiResult.Failure(
-                code = 504,
-                messageFa = "تایم‌اوت هنگام اتصال به سرور محلی ($base).",
-                messageEn = "Timeout connecting to local server ($base)."
-            )
-        } catch (_: IOException) {
-            AiResult.Failure(
-                code = 503,
-                messageFa = "عدم دسترسی به سرور محلی ($base). شبکه LAN و پورت را بررسی کنید.",
-                messageEn = "Cannot reach local server ($base). Check LAN/port."
-            )
-        } catch (_: Exception) {
-            AiResult.Failure(
-                code = 502,
-                messageFa = "خطا در پردازش پاسخ سرور محلی.",
-                messageEn = "Failed to parse local server response."
-            )
         }
     }
 

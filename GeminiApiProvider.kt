@@ -1,5 +1,6 @@
 package com.example.novaaiagent.core.ai
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -8,8 +9,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
-import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
 class GeminiApiProvider(
@@ -17,7 +16,9 @@ class GeminiApiProvider(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    private val baseUrl: String = BASE_URL,
+    private val retryEngine: SmartRetryEngine = SmartRetryEngine()
 ) : AiProvider {
 
     override val id: String = "gemini"
@@ -34,11 +35,7 @@ class GeminiApiProvider(
     ): AiResult<AiResponse> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
-            return@withContext AiResult.Failure(
-                code = 401,
-                messageFa = "کلید API وارد نشده است. لطفاً در تنظیمات > پیکربندی API آن را ذخیره کنید.",
-                messageEn = "API key is missing. Please save it in Settings > API Configuration."
-            )
+            return@withContext ProviderErrorClassifier.missingApiKey(id).toAiFailure()
         }
 
         val payload = JSONObject().apply {
@@ -78,60 +75,60 @@ class GeminiApiProvider(
             put("contents", contents)
         }
 
-        val endpoint = "$BASE_URL/${request.model}:generateContent?key=$cleanKey"
+        val endpoint = "${baseUrl.trimEnd('/')}/${request.model}:generateContent"
         val httpRequest = Request.Builder()
             .url(endpoint)
+            // Use official header auth to avoid placing API keys inside URLs or proxy logs.
+            .addHeader("x-goog-api-key", cleanKey)
+            .addHeader("content-type", "application/json")
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
-        try {
-            client.newCall(httpRequest).execute().use { response ->
-                val rawBody = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    return@withContext mapHttpError(response.code)
-                }
-                val json = JSONObject(rawBody)
-                val text = json
-                    .optJSONArray("candidates")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("content")
-                    ?.optJSONArray("parts")
-                    ?.optJSONObject(0)
-                    ?.optString("text")
-                    ?.trim()
-                    .orEmpty()
+        retryEngine.execute(providerId = id) {
+            try {
+                client.newCall(httpRequest).execute().use { response ->
+                    val rawBody = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        val detail = runCatching {
+                            JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
+                        }.getOrDefault("")
+                        return@execute ProviderErrorClassifier.fromHttpStatus(
+                            code = response.code,
+                            providerId = id,
+                            retryAfterHeader = response.header("Retry-After"),
+                            rawDetail = detail,
+                            submittedKey = cleanKey
+                        ).toAiFailure()
+                    }
+                    val json = JSONObject(rawBody)
+                    val text = json
+                        .optJSONArray("candidates")
+                        ?.optJSONObject(0)
+                        ?.optJSONObject("content")
+                        ?.optJSONArray("parts")
+                        ?.optJSONObject(0)
+                        ?.optString("text")
+                        ?.trim()
+                        .orEmpty()
 
-                if (text.isEmpty()) {
-                    return@withContext AiResult.Failure(
-                        code = response.code,
-                        messageFa = "پاسخ متنی معتبری از مدل دریافت نشد.",
-                        messageEn = "Model returned an empty response."
+                    if (text.isEmpty()) {
+                        return@execute ProviderErrorClassifier.emptyResponse(id, response.code).toAiFailure()
+                    }
+
+                    val meta = json.optJSONObject("usageMetadata")
+                    val usage = AiUsage(
+                        promptTokens = meta?.optInt("promptTokenCount") ?: estimateTokens(request.userPrompt),
+                        candidateTokens = meta?.optInt("candidatesTokenCount") ?: estimateTokens(text),
+                        totalTokens = meta?.optInt("totalTokenCount")
+                            ?: (estimateTokens(request.userPrompt) + estimateTokens(text))
                     )
+                    AiResult.Success(AiResponse(text = text, model = request.model, usage = usage))
                 }
-
-                val meta = json.optJSONObject("usageMetadata")
-                val usage = AiUsage(
-                    promptTokens = meta?.optInt("promptTokenCount") ?: estimateTokens(request.userPrompt),
-                    candidateTokens = meta?.optInt("candidatesTokenCount") ?: estimateTokens(text),
-                    totalTokens = meta?.optInt("totalTokenCount") ?: (estimateTokens(request.userPrompt) + estimateTokens(text))
-                )
-                AiResult.Success(AiResponse(text = text, model = request.model, usage = usage))
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                ProviderErrorClassifier.fromException(t, id, cleanKey).toAiFailure()
             }
-        } catch (_: SocketTimeoutException) {
-            AiResult.Failure(
-                messageFa = "مهلت زمانی اتصال به Gemini به پایان رسید (Timeout). اتصال اینترنت را بررسی کنید.",
-                messageEn = "Gemini request timed out. Check your internet connection."
-            )
-        } catch (_: IOException) {
-            AiResult.Failure(
-                messageFa = "خطای شبکه هنگام اتصال به سرور Google Gemini.",
-                messageEn = "Network error while contacting Google Gemini."
-            )
-        } catch (_: Exception) {
-            AiResult.Failure(
-                messageFa = "خطا در پردازش پاسخ دریافتی از مدل.",
-                messageEn = "Failed to parse model response."
-            )
         }
     }
 
@@ -163,16 +160,7 @@ class GeminiApiProvider(
             return (words * 1.35).toInt().coerceAtLeast(if (text.isBlank()) 0 else 1)
         }
 
-        fun mapHttpError(code: Int): AiResult.Failure {
-            val (fa, en) = when (code) {
-                400 -> "درخواست نامعتبر است (400). نام مدل یا فرمت ورودی را بررسی کنید." to "Bad request (400). Check model name or payload."
-                401 -> "کلید API نامعتبر یا منقضی است (401)." to "Invalid or unauthorized API key (401)."
-                403 -> "دسترسی به این مدل یا API مجاز نیست (403)." to "Access denied for this API key or model (403)."
-                429 -> "سهمیه یا محدودیت نرخ درخواست پر شده است (429)." to "Rate limit or quota exceeded (429)."
-                in 500..599 -> "خطای داخلی سرور Google Gemini ($code). کمی بعد تلاش کنید." to "Gemini server error ($code). Please retry shortly."
-                else -> "خطای HTTP غیرمنتظره ($code)." to "Unexpected HTTP error ($code)."
-            }
-            return AiResult.Failure(code = code, messageFa = fa, messageEn = en)
-        }
+        fun mapHttpError(code: Int): AiResult.Failure =
+            ProviderErrorClassifier.fromHttpStatus(code = code, providerId = "gemini").toAiFailure()
     }
 }
