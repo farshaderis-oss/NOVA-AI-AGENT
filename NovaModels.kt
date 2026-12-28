@@ -158,7 +158,11 @@ data class NovaSettingsState(
     val backgroundTasksEnabled: Boolean = true,
     val automationRequireApproval: Boolean = true,
     val privacyRedactionEnabled: Boolean = true,
-    val activeRole: AgentRolePreset = AgentRolePreset.ALL_MODELS
+    val activeRole: AgentRolePreset = AgentRolePreset.ALL_MODELS,
+    val lastConnectionStatus: String = "NOT_CONFIGURED",
+    val verifiedProviderId: String = "",
+    val verifiedModel: String = "",
+    val lastVerifiedAtMillis: Long = 0L
 )
 
 enum class SettingsSection(
