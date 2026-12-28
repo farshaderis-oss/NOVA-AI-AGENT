@@ -13,8 +13,8 @@ android {
         applicationId = "com.example.novaaiagent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "0.9.0-UI"
+        versionCode = 10
+        versionName = "0.8.0-Pro"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -96,6 +96,7 @@ dependencies {
     implementation("com.google.mediapipe:tasks-genai:0.10.22")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")

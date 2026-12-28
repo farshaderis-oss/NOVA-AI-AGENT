@@ -33,15 +33,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.clickable
-import androidx.compose.material.icons.rounded.ExpandLess
-import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -70,7 +64,6 @@ fun AgentWorkspaceScreen(
     val lastFailoverPath by stateHolder.lastFailoverPath.collectAsStateWithLifecycle()
     val connSummary = stateHolder.activeConnectionSummary()
     val isFa = language == AppLanguage.FA
-    var showDiagnostics by remember { mutableStateOf(false) }
     val startTimeText = state.startedAtMillis?.let {
         SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(it))
     } ?: "--:--:--"
@@ -78,8 +71,13 @@ fun AgentWorkspaceScreen(
     BackHandler { onBack() }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.background
+                ),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -99,7 +97,25 @@ fun AgentWorkspaceScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-
+            item {
+                com.example.novaaiagent.ui.components.NovaPageIntro(
+                    title = if (isFa) "اجرای هوشمند و مرحله‌ای" else "Plan, execute, and monitor",
+                    description = if (isFa) "وضعیت، مجوزها و پیشرفت اجرای Agent را کنترل کن." else "Monitor execution, approvals, and task progress."
+                )
+            }
+            item {
+                AgentGraphStatusCard(
+                    providerLabel = connSummary.first,
+                    maskedKey = connSummary.second,
+                    activeModel = connSummary.third,
+                    failoverPath = lastFailoverPath,
+                    lifecycle = state.lifecycle,
+                    userRequest = state.userRequest,
+                    steps = state.steps,
+                    finalSummary = if (isFa) state.statusNoteFa else state.statusNoteEn,
+                    language = language
+                )
+            }
             item {
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
@@ -119,6 +135,8 @@ fun AgentWorkspaceScreen(
             }
             if (liveMonitor.isVisible) {
                 item {
+                    DeviceStatusGaugesCard(language = language)
+                    Spacer(Modifier.height(12.dp))
                     AgentLiveMonitorCard(
                         monitor = liveMonitor,
                         language = language,
@@ -297,53 +315,6 @@ fun AgentWorkspaceScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                        }
-                    }
-                }
-            }
-
-            item {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showDiagnostics = !showDiagnostics }
-                                .padding(vertical = 4.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (isFa) "نمودار و منابع سیستم" else "Diagnostics & Graph",
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Icon(
-                                imageVector = if (showDiagnostics) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = "Toggle diagnostics"
-                            )
-                        }
-                        AnimatedVisibility(visible = showDiagnostics) {
-                            Column(
-                                modifier = Modifier.padding(top = 12.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                DeviceStatusGaugesCard(language = language)
-                                AgentGraphStatusCard(
-                                    providerLabel = connSummary.first,
-                                    maskedKey = connSummary.second,
-                                    activeModel = connSummary.third,
-                                    failoverPath = lastFailoverPath,
-                                    lifecycle = state.lifecycle,
-                                    userRequest = state.userRequest,
-                                    steps = state.steps,
-                                    finalSummary = if (isFa) state.statusNoteFa else state.statusNoteEn,
-                                    language = language
-                                )
-                            }
                         }
                     }
                 }

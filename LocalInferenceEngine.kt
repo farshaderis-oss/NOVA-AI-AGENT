@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.MessageDigest
 
 data class LocalModelSpec(
     val id: String,
@@ -45,6 +46,7 @@ data class LocalEngineStatus(
 class LocalInferenceEngine(context: Context) {
     private val appContext = context.applicationContext
     private val modelsDir = File(appContext.filesDir, "local_models").apply { mkdirs() }
+    private val resourceGovernor = ResourceGovernor(appContext)
     private val mutex = Mutex()
     private var llmInference: LlmInference? = null
 
@@ -95,7 +97,7 @@ class LocalInferenceEngine(context: Context) {
         )
     }
 
-    fun scanDeviceForModels(): List<LocalModelFile> {
+    suspend fun scanDeviceForModels(): List<LocalModelFile> = withContext(Dispatchers.IO) {
         val found = scanModels().toMutableList()
         val existingPaths = found.map { it.path }.toMutableSet()
         val candidateDirs = listOfNotNull(
@@ -124,7 +126,7 @@ class LocalInferenceEngine(context: Context) {
         val sorted = found.sortedBy { it.name.lowercase() }
         _models.value = sorted
         refreshStatusRam()
-        return sorted
+        sorted
     }
 
     private fun refreshStatusRam() {
@@ -157,17 +159,98 @@ class LocalInferenceEngine(context: Context) {
     }
 
     suspend fun importModel(uri: Uri, displayName: String): String? = withContext(Dispatchers.IO) {
-        val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val targetName = if (isSupportedExtension(safeName)) safeName else "$safeName.task"
-        val dest = File(modelsDir, targetName)
-        val ok = runCatching {
-            appContext.contentResolver.openInputStream(uri)?.use { input ->
-                dest.outputStream().use { output -> input.copyTo(output) }
-            } ?: return@withContext null
-            refresh()
-            true
+        mutex.withLock {
+            val cleanedName = displayName
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .trim('.', '_')
+                .ifBlank { "imported_model" }
+            val targetName = if (isSupportedExtension(cleanedName)) cleanedName else "$cleanedName.task"
+            val dest = File(modelsDir, targetName)
+            val temp = File(modelsDir, "$targetName.importing")
+            val backup = File(modelsDir, "$targetName.previous")
+
+            runCatching {
+                if (_status.value.loadedModelPath == dest.absolutePath) {
+                    unloadModelLocked()
+                    _status.value = _status.value.copy(loadedModelPath = null, loadedModelName = null)
+                }
+                temp.delete()
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    temp.outputStream().use { output -> input.copyTo(output) }
+                } ?: return@withLock null
+
+                if (!temp.isFile || temp.length() == 0L) {
+                    temp.delete()
+                    return@withLock null
+                }
+
+                backup.delete()
+                if (dest.exists() && !dest.renameTo(backup)) {
+                    temp.delete()
+                    return@withLock null
+                }
+                if (!temp.renameTo(dest)) {
+                    backup.renameTo(dest)
+                    temp.delete()
+                    return@withLock null
+                }
+                backup.delete()
+                writeModelManifest(dest)
+                refresh()
+                dest.absolutePath
+            }.getOrNull()
+        }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count <= 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun manifestFile(model: File) = File(model.parentFile, model.name + ".nova-manifest")
+
+    private fun writeModelManifest(model: File) {
+        val manifest = manifestFile(model)
+        manifest.writeText(
+            listOf(
+                "schema=1",
+                "runtime=mediapipe-tasks-genai-0.10.22",
+                "format=${model.extension.lowercase()}",
+                "size=${model.length()}",
+                "sha256=${sha256(model)}",
+                "abi=arm64-v8a"
+            ).joinToString("\n")
+        )
+    }
+
+    private fun validateOrCreateManifest(model: File): Boolean {
+        val manifest = manifestFile(model)
+        if (!manifest.exists()) {
+            // Legacy model: establish a local integrity baseline. This verifies future tampering,
+            // not vendor authenticity or runtime compatibility.
+            if (model.canonicalPath.startsWith(modelsDir.canonicalPath + File.separator)) {
+                writeModelManifest(model)
+            }
+            return true
+        }
+        return runCatching {
+            val values = manifest.readLines().mapNotNull { line ->
+                val index = line.indexOf('=')
+                if (index <= 0) null else line.substring(0, index) to line.substring(index + 1)
+            }.toMap()
+            if (values["schema"] != "1" || values["runtime"] != "mediapipe-tasks-genai-0.10.22") return@runCatching false
+            if (values["format"] != model.extension.lowercase() || values["size"] != model.length().toString()) return@runCatching false
+            val expected = values["sha256"] ?: return@runCatching false
+            expected.equals(sha256(model), ignoreCase = true)
         }.getOrDefault(false)
-        if (ok) dest.absolutePath else null
     }
 
     suspend fun loadModel(modelPath: String): Boolean = withContext(Dispatchers.IO) {
@@ -181,10 +264,28 @@ class LocalInferenceEngine(context: Context) {
                 return@withLock false
             }
             val lower = file.name.lowercase()
+            if (!validateOrCreateManifest(file)) {
+                _status.value = _status.value.copy(
+                    messageFa = "اعتبارسنجی SHA-256 مدل ناموفق بود؛ فایل یا manifest تغییر کرده است.",
+                    messageEn = "Model SHA-256 integrity validation failed; file or manifest changed."
+                )
+                return@withLock false
+            }
             if (!lower.endsWith(".task") && !lower.endsWith(".bin")) {
                 _status.value = _status.value.copy(
                     messageFa = "فرمت .${file.extension} توسط MediaPipe Tasks GenAI 0.10.22 اجرا نمی‌شود؛ فقط فایل‌های .task یا .bin پشتیبانی می‌شوند.",
                     messageEn = "Format .${file.extension} is not runnable by MediaPipe Tasks GenAI 0.10.22; import a .task or .bin bundle."
+                )
+                return@withLock false
+            }
+            val resourceSnapshot = resourceGovernor.snapshot()
+            val modelSizeMb = file.length() / (1024L * 1024L)
+            if (modelSizeMb >= 1024L && !resourceSnapshot.canLoadHeavyOfflineModel) {
+                _status.value = _status.value.copy(
+                    availableRamMb = resourceSnapshot.availableRamMb,
+                    totalRamMb = resourceSnapshot.totalRamMb,
+                    messageFa = "بارگذاری مدل سنگین فعلاً متوقف شد: RAM آزاد ${resourceSnapshot.availableRamMb}MB، باتری ${resourceSnapshot.batteryPercent}%، دما ${resourceSnapshot.thermalStatusLabel}.",
+                    messageEn = "Heavy model load deferred: ${resourceSnapshot.availableRamMb}MB free RAM, battery ${resourceSnapshot.batteryPercent}%, thermal ${resourceSnapshot.thermalStatusLabel}."
                 )
                 return@withLock false
             }
@@ -239,48 +340,68 @@ class LocalInferenceEngine(context: Context) {
         refreshStatusRam()
     }
 
-    fun unloadModel() {
-        unloadModelLocked()
-        _status.value = _status.value.copy(
-            loadedModelPath = null,
-            loadedModelName = null,
-            isBusy = false,
-            messageFa = "حافظه مدل آزاد شد.",
-            messageEn = "Model memory released."
-        )
+    suspend fun unloadModel() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            unloadModelLocked()
+            _status.value = _status.value.copy(
+                loadedModelPath = null,
+                loadedModelName = null,
+                isBusy = false,
+                messageFa = "حافظه مدل آزاد شد.",
+                messageEn = "Model memory released."
+            )
+        }
     }
 
-    fun releaseModelMemory(): Long {
-        val (beforeAvailMb, _) = getMemorySnapshotMb()
-        unloadModelLocked()
-        val (afterAvailMb, totalMb) = getMemorySnapshotMb()
-        val freedMb = (afterAvailMb - beforeAvailMb).coerceAtLeast(0L)
-        _status.value = _status.value.copy(
-            loadedModelPath = null,
-            loadedModelName = null,
-            isBusy = false,
-            availableRamMb = afterAvailMb,
-            totalRamMb = totalMb,
-            messageFa = if (freedMb > 0L) {
-                "حافظه مدل آزاد شد (حدود ${freedMb}MB تغییر مشاهده‌شده)."
-            } else {
-                "حافظه مدل آزاد شد و منابع MediaPipe بسته شدند."
-            },
-            messageEn = if (freedMb > 0L) {
-                "Model memory released (~${freedMb}MB observed delta)."
-            } else {
-                "Model memory released and MediaPipe resources closed."
+    suspend fun releaseModelMemory(): Long = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val (beforeAvailMb, _) = getMemorySnapshotMb()
+            unloadModelLocked()
+            val (afterAvailMb, totalMb) = getMemorySnapshotMb()
+            val freedMb = (afterAvailMb - beforeAvailMb).coerceAtLeast(0L)
+            _status.value = _status.value.copy(
+                loadedModelPath = null,
+                loadedModelName = null,
+                isBusy = false,
+                availableRamMb = afterAvailMb,
+                totalRamMb = totalMb,
+                messageFa = if (freedMb > 0L) {
+                    "حافظه مدل آزاد شد (حدود ${freedMb}MB تغییر مشاهده‌شده)."
+                } else {
+                    "حافظه مدل آزاد شد و منابع MediaPipe بسته شدند."
+                },
+                messageEn = if (freedMb > 0L) {
+                    "Model memory released (~${freedMb}MB observed delta)."
+                } else {
+                    "Model memory released and MediaPipe resources closed."
+                }
+            )
+            freedMb
+        }
+    }
+
+    suspend fun killAndUnload(): Long = releaseModelMemory()
+
+    suspend fun deleteModel(modelPath: String): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val target = runCatching { File(modelPath).canonicalFile }.getOrNull()
+                ?: return@withLock false
+            val ownedDirectory = runCatching { modelsDir.canonicalFile }.getOrNull()
+                ?: return@withLock false
+            val ownedPrefix = ownedDirectory.path + File.separator
+            // Never delete arbitrary user files discovered in Downloads/Documents.
+            if (!target.path.startsWith(ownedPrefix) || !target.isFile) {
+                return@withLock false
             }
-        )
-        return freedMb
-    }
-
-    fun killAndUnload(): Long = releaseModelMemory()
-
-    fun deleteModel(modelPath: String) {
-        if (_status.value.loadedModelPath == modelPath) unloadModel()
-        runCatching { File(modelPath).delete() }
-        refresh()
+            if (_status.value.loadedModelPath == target.absolutePath) {
+                unloadModelLocked()
+                _status.value = _status.value.copy(loadedModelPath = null, loadedModelName = null)
+            }
+            val deleted = runCatching { target.delete() }.getOrDefault(false)
+            if (deleted) manifestFile(target).delete()
+            refresh()
+            deleted
+        }
     }
 
     suspend fun generate(prompt: String): Result<String> = withContext(Dispatchers.IO) {

@@ -66,6 +66,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.data.NovaStateHolder
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.RadioButton
@@ -90,14 +93,6 @@ import com.example.novaaiagent.ui.components.NovaLogoMark
 import com.example.novaaiagent.ui.components.StatusPill
 import com.example.novaaiagent.ui.theme.NovaAmber
 import com.example.novaaiagent.ui.theme.NovaTeal
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import com.example.novaaiagent.ui.theme.NovaRadii
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -145,8 +140,6 @@ fun ChatScreen(
         }
     }
     var showRoleDialog by remember { mutableStateOf(false) }
-    var showOverflowMenu by remember { mutableStateOf(false) }
-    var showComposerTools by remember { mutableStateOf(false) }
     var lastBackPressMillis by remember { mutableLongStateOf(0L) }
 
     BackHandler(enabled = true) {
@@ -193,9 +186,30 @@ fun ChatScreen(
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(modifier = Modifier.widthIn(max = 300.dp)) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    NovaLogoMark()
+            ModalDrawerSheet(
+                modifier = Modifier.widthIn(max = 320.dp),
+                drawerContainerColor = MaterialTheme.colorScheme.surface
+            ) {
+                Column(
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp, vertical = 18.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp)) {
+                            NovaLogoMark()
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = if (isFa) "دستیار هوشمند شما" else "Your AI workspace",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                     Spacer(modifier = Modifier.height(16.dp))
                     NavigationDrawerItem(
                         label = { Text(if (isFa) "مکالمه جدید" else "New Chat") },
@@ -300,10 +314,12 @@ fun ChatScreen(
         }
     ) {
         Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
+                        containerColor = MaterialTheme.colorScheme.background,
+                        scrolledContainerColor = MaterialTheme.colorScheme.background
                     ),
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
@@ -316,7 +332,8 @@ fun ChatScreen(
                             Text(
                                 text = "${settings.selectedModel} • ${totalTokensUsed} tok",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
                             )
                         }
                     },
@@ -330,47 +347,8 @@ fun ChatScreen(
                             },
                             contentColor = if (settings.apiConfigured) NovaTeal else NovaAmber
                         )
-                        Box {
-                            IconButton(onClick = { showOverflowMenu = true }) {
-                                Icon(Icons.Rounded.MoreVert, contentDescription = "More")
-                            }
-                            DropdownMenu(
-                                expanded = showOverflowMenu,
-                                onDismissRequest = { showOverflowMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text(if (isFa) "نقش Agent (${settings.activeRole.labelFa})" else "Role (${settings.activeRole.labelEn})") },
-                                    leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showRoleDialog = true
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isFa) "آزادسازی حافظه مدل" else "Release Model Memory") },
-                                    leadingIcon = { Icon(Icons.Rounded.Memory, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        stateHolder.performGlobalRamKill()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isFa) "ارائه‌دهندگان (۳۲ سرویس)" else "Providers (32+)") },
-                                    leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onOpenProviders()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(if (isFa) "تنظیمات" else "Settings") },
-                                    leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        onOpenSettings()
-                                    }
-                                )
-                            }
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(Icons.Rounded.Settings, contentDescription = "Settings")
                         }
                     }
                 )
@@ -390,30 +368,39 @@ fun ChatScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    item {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                            shape = RoundedCornerShape(24.dp),
-                            modifier = Modifier.fillMaxWidth()
+                    if (messages.isEmpty()) item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 42.dp, bottom = 22.dp),
+                            horizontalAlignment = Alignment.Start,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Column(modifier = Modifier.padding(18.dp)) {
-                                Text(
-                                    text = if (isFa) "سلام، امروز چه کاری انجام دهیم؟" else "Hi, what should we build or solve today?",
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(20.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(12.dp).size(28.dp)
                                 )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = if (isFa) {
-                                        "دستیار هوشمند محلی و قابل‌ممیزی برای گفتگو، اجرای Agent و مدیریت ابزارها."
-                                    } else {
-                                        "A transparent, auditable assistant for chat, Agent workflows, and tool control."
-                                    },
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            }
+                            Text(
+                                text = if (isFa) "سلام! چه کاری از دستم برمی‌آید؟" else "Hello! How can I help?",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = if (isFa) "می‌توانی سؤال بپرسی، ایده‌پردازی کنی یا کاری را به NOVA بسپاری." else "Ask a question, explore an idea, or hand a task over to NOVA.",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                     Surface(
                                         onClick = { onOpenAgent(inputText) },
                                         color = MaterialTheme.colorScheme.primaryContainer,
@@ -484,43 +471,69 @@ fun ChatScreen(
                 }
 
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp,
-                    shadowElevation = 6.dp,
-                    shape = RoundedCornerShape(NovaRadii.composer),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                    color = MaterialTheme.colorScheme.background,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(28.dp),
+                            tonalElevation = 3.dp,
+                            shadowElevation = 2.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
                         pendingAttachment?.let { label ->
                             StatusPill(
                                 text = label,
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(start = 6.dp, bottom = 6.dp)
+                                modifier = Modifier.padding(bottom = 8.dp)
                             )
                         }
-                        AnimatedVisibility(
-                            visible = showComposerTools,
-                            enter = expandVertically(),
-                            exit = shrinkVertically()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 6.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically
+                            OutlinedTextField(
+                                value = inputText,
+                                onValueChange = { inputText = it },
+                                placeholder = {
+                                    Text(if (isFa) "پیام خود را بنویسید…" else "Ask NOVA anything…")
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(24.dp),
+                                maxLines = 4
+                            )
+                            androidx.compose.material3.FilledIconButton(
+                                onClick = {
+                                    if (inputText.isNotBlank() || pendingAttachment != null) {
+                                        stateHolder.sendUserMessage(inputText, pendingAttachment)
+                                        inputText = ""
+                                        pendingAttachment = null
+                                    }
+                                },
+                                enabled = inputText.isNotBlank() || pendingAttachment != null
                             ) {
-                                IconButton(onClick = {
-                                    showComposerTools = false
-                                    imagePicker.launch("image/*")
-                                }) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = if (isFa) "ارسال پیام" else "Send message"
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row {
+                                IconButton(onClick = { imagePicker.launch("image/*") }) {
                                     Icon(Icons.Rounded.Image, contentDescription = "Pick image")
                                 }
                                 IconButton(onClick = {
-                                    showComposerTools = false
                                     val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
                                     if (granted) {
                                         val uri = MediaHelper.createCameraCaptureUri(context)
@@ -532,16 +545,15 @@ fun ChatScreen(
                                 }) {
                                     Icon(Icons.Rounded.PhotoCamera, contentDescription = "Camera")
                                 }
-                                IconButton(onClick = {
-                                    showComposerTools = false
-                                    filePicker.launch(arrayOf("*/*"))
-                                }) {
+                                IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
                                     Icon(Icons.Rounded.AttachFile, contentDescription = "Attach file")
                                 }
-                                IconButton(onClick = {
-                                    showComposerTools = false
-                                    onOpenAgent(inputText)
-                                }) {
+                            }
+                            Row {
+                                IconButton(onClick = onOpenVoice) {
+                                    Icon(Icons.Rounded.Mic, contentDescription = "Voice")
+                                }
+                                IconButton(onClick = { onOpenAgent(inputText) }) {
                                     Icon(
                                         Icons.Rounded.Psychology,
                                         contentDescription = "Launch Agent",
@@ -550,43 +562,6 @@ fun ChatScreen(
                                 }
                             }
                         }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            IconButton(onClick = { showComposerTools = !showComposerTools }) {
-                                Icon(
-                                    imageVector = if (showComposerTools) Icons.Rounded.Close else Icons.Rounded.Add,
-                                    contentDescription = if (isFa) "ابزارها" else "Attachments"
-                                )
-                            }
-                            OutlinedTextField(
-                                value = inputText,
-                                onValueChange = { inputText = it },
-                                placeholder = {
-                                    Text(if (isFa) "از NOVA بپرسید…" else "Ask NOVA anything…")
-                                },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(NovaRadii.chip),
-                                maxLines = 4
-                            )
-                            IconButton(onClick = onOpenVoice) {
-                                Icon(Icons.Rounded.Mic, contentDescription = "Voice")
-                            }
-                            IconButton(
-                                onClick = {
-                                    stateHolder.sendUserMessage(inputText, pendingAttachment)
-                                    inputText = ""
-                                    pendingAttachment = null
-                                    showComposerTools = false
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Send",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
                         }
                     }
                 }
@@ -660,18 +635,29 @@ fun ChatScreen(
 private fun ChatBubble(message: ChatMessage) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start
+        horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start,
+        verticalAlignment = Alignment.Top
     ) {
+        if (!message.isUser) {
+            Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.AutoAwesome,
+                    contentDescription = "NOVA",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(7.dp).size(18.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+        }
         Surface(
-            color = if (message.isUser) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
-            shape = RoundedCornerShape(20.dp),
-            modifier = Modifier.widthIn(max = 310.dp)
+            color = if (message.isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background,
+            shape = if (message.isUser) RoundedCornerShape(22.dp) else RoundedCornerShape(8.dp),
+            modifier = Modifier.widthIn(max = 720.dp)
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
+            Column(modifier = Modifier.padding(if (message.isUser) 14.dp else 2.dp)) {
                 message.attachmentLabel?.let {
                     Text(
                         text = it,
@@ -684,7 +670,7 @@ private fun ChatBubble(message: ChatMessage) {
                     Text(
                         text = message.text,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
                     )
                 } else {
                     MarkdownMessageText(
@@ -692,7 +678,7 @@ private fun ChatBubble(message: ChatMessage) {
                         textColor = MaterialTheme.colorScheme.onSurface
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(6.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -707,11 +693,11 @@ private fun ChatBubble(message: ChatMessage) {
                             maxLines = 1
                         )
                     } else {
-                        Spacer(modifier = Modifier.height(0.dp))
+                        Spacer(modifier = Modifier.width(1.dp))
                     }
                     Text(
                         text = message.timestampLabel,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }

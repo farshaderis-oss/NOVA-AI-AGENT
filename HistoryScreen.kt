@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,8 +67,13 @@ fun HistoryScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.background
+                ),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -87,6 +93,11 @@ fun HistoryScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            com.example.novaaiagent.ui.components.NovaPageIntro(
+                title = if (isFa) "ردپای فعالیت‌ها" else "Your activity timeline",
+                description = if (isFa) "گفتگوها و اجرای Agent را جستجو و مرور کن." else "Search and review chats and Agent runs.",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },

@@ -41,6 +41,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -103,8 +104,13 @@ fun LocalModelsScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.background
+                ),
                 title = { Text(if (isFa) "On-device (آفلاین)" else "On-device", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -126,7 +132,13 @@ fun LocalModelsScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Top Status/Family/Current model card matching 20725.jpg
+            item {
+                com.example.novaaiagent.ui.components.NovaPageIntro(
+                    title = if (isFa) "هوش مصنوعی روی دستگاه" else "On-device intelligence",
+                    description = if (isFa) "مدل‌ها را وارد، بررسی و بدون اینترنت اجرا کن." else "Import, validate, and run supported models offline."
+                )
+            }
+            // Top Status/Family/Current model card
             item {
                 Surface(
                     shape = RoundedCornerShape(20.dp),

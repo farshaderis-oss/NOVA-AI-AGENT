@@ -23,16 +23,26 @@ class FallbackChainManager(
         preferredModel: String? = null,
         nowMillis: Long = System.currentTimeMillis()
     ): List<String> {
-        val enabled = _entries.value.filter { it.enabled }
+        val allEntries = _entries.value
+        val enabled = allEntries.filter { it.enabled }
         val ordered = if (!preferredModel.isNullOrBlank()) {
-            val pref = enabled.find { it.id == preferredModel }
-            val rest = enabled.filterNot { it.id == preferredModel }
-            if (pref != null) listOf(pref) + rest else listOf(FallbackModelEntry(preferredModel, preferredModel)) + rest
+            val configuredPreferred = allEntries.find { it.id == preferredModel }
+            // A configured model disabled by the user must never be reintroduced as the preferred model.
+            val preferred = when {
+                configuredPreferred?.enabled == true -> configuredPreferred
+                configuredPreferred != null -> null
+                else -> FallbackModelEntry(preferredModel, preferredModel)
+            }
+            listOfNotNull(preferred) + enabled.filterNot { it.id == preferredModel }
         } else {
             enabled
         }
         val active = ordered.filter { it.cooldownUntilMillis <= nowMillis }.map { it.id }
-        return active.ifEmpty { ordered.map { it.id } }.ifEmpty { listOf("openrouter/free") }
+        return when {
+            active.isNotEmpty() -> active
+            ordered.isNotEmpty() -> ordered.map { it.id } // Last-resort retry when every enabled model is cooling down.
+            else -> emptyList() // Respect an explicit user choice to disable every model.
+        }
     }
 
     fun markFailed(

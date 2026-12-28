@@ -32,6 +32,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -69,8 +70,13 @@ fun MemoryScreen(
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.background
+                ),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -90,6 +96,11 @@ fun MemoryScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
+            com.example.novaaiagent.ui.components.NovaPageIntro(
+                title = if (isFa) "حافظه شخصی NOVA" else "NOVA personal memory",
+                description = if (isFa) "اطلاعات ذخیره‌شده را جستجو، ویرایش یا حذف کن." else "Review, search, edit, or remove saved information.",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            )
             TabRow(selectedTabIndex = if (selectedScope == MemoryScope.LONG_TERM) 0 else 1) {
                 Tab(
                     selected = selectedScope == MemoryScope.LONG_TERM,

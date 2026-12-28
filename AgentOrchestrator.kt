@@ -151,7 +151,7 @@ class AgentOrchestrator(
                 val stepNum = i + 1
 
                 // Stage 4 & 5: Policy & User Approval Gate
-                val policy = RiskPolicyEngine.evaluate(tool.riskLevel, requireApprovalForRisky)
+                val policy = RiskPolicyEngine.evaluate(tool.riskLevel, requireApprovalForRisky, promptContext = lastRequest)
                 if (policy != PolicyDecision.ALLOW) {
                     currentSteps = updateStep(currentSteps, stepNum, AgentLifecycleState.WAITING_APPROVAL, null)
                     _state.update {

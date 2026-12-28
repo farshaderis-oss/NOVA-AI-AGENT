@@ -1,20 +1,72 @@
-# گزارش ممیزی نسخه یکپارچه `v0.6.0-unified`
+# گزارش ممیزی و اصلاحات NOVA AI Agent — نسخه `v0.8.0-Pro`
 
-این گزارش ممیزی ایستا (Static Audit) روی بسته Root-flat نسخه `v0.6.0-unified` است. اجرای واقعی Gradle/Android SDK روی **GitHub Actions (`ubuntu-latest`)** انجام می‌شود.
+## دامنه و روش
+- ورودی بررسی: فایل `NOVA-AI-Agent-v0.8.0-Pro.zip`.
+- بسته اولیه شامل ۸۲ ورودی بود: ۵۸ فایل Kotlin، ۱۱ فایل XML، سه فایل Gradle Kotlin DSL و گردش‌کار GitHub Actions؛ یک فایل Kotlin جدید (`AnthropicApiProvider.kt`) در اصلاحات اضافه شد.
+- بررسی شامل خواندن کدهای کلیدی، فایل‌های تنظیمات، Manifest، تست‌ها و workflow است.
+- این گزارش ممیزی ایستا است. در محیط بررسی، Gradle، Kotlin compiler و Android SDK نصب نبودند؛ بنابراین ادعای build/test/lint موفق مطرح نمی‌شود.
 
-## ۱. بررسی ایمنی و کلیدها
-- هیچ کلید API ثابتی (`AIza...` یا `sk-or-v1-...`) در کد وجود ندارد.
-- کلیدهای OpenRouter، Gemini و سرور محلی با `AES-256-GCM` در Android Keystore (`SecureStorageManager`) ذخیره می‌شوند.
-- کلید `android.enableJetifier=true` در `gradle.properties` فعال نیست (سازگار با MediaPipe `tasks-genai:0.10.22`).
+## نکته مهم درباره ساختار پروژه
+فایل‌های Root-flat مانند `app_build.gradle.kts` و `root_build.gradle.kts` بخشی از طراحی آرشیو هستند، نه الزاماً خطای ساختار. گردش‌کار `.github/workflows/android.yml` پوشه‌های Android را ایجاد و فایل‌ها را در مسیر package/resource مناسب کپی می‌کند. تمام ۵۹ فایل Kotlin فعلی در فهرست کپی workflow نگاشت شده‌اند و منبع مفقودی در این نگاشت مشاهده نشد. نبودن `gradlew` نیز با توجه به نصب Gradle از طریق `gradle/actions/setup-gradle@v4` در CI به‌تنهایی مانع اجرای workflow نیست.
 
-## ۲. بررسی سینتکس Kotlin و رشته‌ها
-- رفع ۲ خطای کوتیشن escape نشده در `AgentOrchestrator.kt` و `MemoryTools.kt`.
-- رفع ۳ خطای `Unsupported escape sequence` در `AgentOrchestrator.kt` (`\S+`)، `GeminiApiProvider.kt` (`\s+`) و `WebTools.kt` (`\s+`).
-- اسکن خودکار برای نبود `TODO`، نبود `runBlocking`، تعادل براکت‌ها/پرانتزها و نبود نام کلاس تکراری.
+## یافته‌های مهم اولیه
 
-## ۳. بررسی Manifest و منابع XML
-- اضافه شدن `<uses-native-library android:name="libOpenCL.so" android:required="false" />` و `libOpenCL-pixel.so` برای MediaPipe.
-- تمام فایل‌های XML در ریشه و پوشه `res` با نام‌گذاری استاندارد Root-flat نگه‌داری می‌شوند و توسط `android.yml` کپی می‌شوند.
+### بحرانی / بالا
+1. **کلید API ارائه‌دهندگان عمومی به مسیر ارسال پیام نمی‌رسید.**
+   - `activeKeyForProvider()` برای شناسه‌های غیر از OpenRouter، Gemini و Local OpenAI رشته خالی برمی‌گرداند؛ در نتیجه بسیاری از ورودی‌های ProviderCatalog حتی با کلید ذخیره‌شده قابل استفاده نبودند.
+   - اصلاح شد: کلید سایر ارائه‌دهندگان از فضای ذخیره‌سازی مختص همان provider خوانده می‌شود و وضعیت پیکربندی نیز provider-specific بررسی می‌شود.
+2. **Anthropic از adapter ناسازگار استفاده می‌کرد.**
+   - API آنتروپیک از Messages API، مسیر `/messages` و هدرهای اختصاصی استفاده می‌کند و OpenAI Chat Completions نیست.
+   - اصلاح شد: `AnthropicApiProvider.kt` افزوده و در `NovaApp` ثبت شد.
+3. **اسکریپت انتشار GitHub از `git push --force` استفاده می‌کرد.**
+   - این دستور می‌توانست تاریخچه remote را بازنویسی کند.
+   - اصلاح شد: اسکریپت اکنون remote موجود را بررسی می‌کند و فقط push عادی انجام می‌دهد؛ در تعارض، متوقف می‌شود.
+4. **مدل غیرفعال می‌توانست دوباره به زنجیره Failover وارد شود.**
+   - مدل preferred که در تنظیمات غیرفعال شده بود، به‌عنوان fallback جدید ساخته می‌شد.
+   - اصلاح شد: مدل غیرفعال پیکربندی‌شده دوباره اضافه نمی‌شود و اگر همه مدل‌ها غیرفعال باشند، فهرست خالی برمی‌گردد.
 
-## ۴. هشدار Google Play Protect
-- وجود `NovaNotificationListenerService` در APKهای سایدلود ممکن است باعث هشدار بررسی Play Protect شود؛ اگر هدف نصب بدون هشدار برای تست ساده است، می‌توانید در یک flavor مجزا این سرویس را غیرفعال کنید (جزئیات در `README_SETUP_FA.md`).
+### متوسط
+5. **منطق HTTP در OpenRouter با تست و مستندات هم‌خوان نبود.**
+   - پیاده‌سازی قبلی 402 و 404 را fatal می‌دانست، در حالی که تست‌ها و متن خطاها انتظار چرخش مدل داشتند.
+   - اصلاح شد: 401 fatal باقی می‌ماند؛ 402 و 404 همراه 429 و خطاهای upstream قابل failover هستند.
+6. **تست ریسک MEDIUM با مقدار پیش‌فرض policy ناسازگار بود.**
+   - `requireApprovalForRisky` به‌طور پیش‌فرض `true` است، بنابراین MEDIUM باید `REQUIRE_APPROVAL` باشد؛ تست قبلی `ALLOW` انتظار داشت.
+   - اصلاح شد: انتظار تست و تست‌های تکمیلی برای opt-out صریح و تشخیص تلاش override اضافه شدند.
+7. **متن درخواست کاربر به تشخیص override در RiskPolicyEngine منتقل نمی‌شد.**
+   - اصلاح شد: `lastRequest` اکنون به `promptContext` داده می‌شود.
+8. **عملیات مدل آفلاین می‌توانست با load هم‌زمان شود.**
+   - import/unload/delete قبلاً خارج از mutex انجام می‌شدند.
+   - اصلاح شد: این عملیات با mutex مدل سریال شده‌اند؛ import از فایل موقت استفاده می‌کند و حذف به مسیر خصوصی برنامه محدود شده است.
+9. **Android Lint در CI غیرمسدودکننده بود.**
+   - `continue-on-error: true` حذف شد تا خطای lint در workflow شکست محسوب شود.
+
+## یافته‌های باقیمانده / بدهی فنی
+
+1. **۳۳ گزینه Provider به معنی ۳۳ پیاده‌سازی بومی نیست.**
+   - OpenRouter، Gemini، Anthropic و MediaPipe مسیرهای اختصاصی دارند؛ باقی ورودی‌ها عمدتاً از adapter مشترک OpenAI-compatible استفاده می‌کنند. سازگاری هر endpoint، مدل و header باید جداگانه تست شود.
+2. **Notification Listener کامل به UI متصل نیست.**
+   - `captureEnabled` به‌صورت پیش‌فرض false است و در فایل‌های Kotlin دیگر setter یا اتصال تنظیمات برای فعال‌سازی/allowlist مشاهده نشد. بنابراین سرویس در حالت فعلی عملاً capture را انجام نمی‌دهد.
+3. **ResourceGovernor هنوز به بارگذاری مدل متصل نیست.**
+   - Snapshot رم/باتری/حرارت را محاسبه می‌کند، اما `LocalInferenceEngine.loadModel()` از آن به‌عنوان gate استفاده نمی‌کند.
+4. **ذخیره‌سازی امن کلیدها نیازمند بهبود گزارش خطاست.**
+   - `saveSecret()` خطاهای عمومی را بی‌صدا می‌گیرد؛ UI ممکن است ذخیره موفق را اعلام کند در حالی که ذخیره شکست خورده است. مسیر invalidation کلید نیز vault اختصاصی را پاک می‌کند و کلید فعلی را دوباره ذخیره می‌کند؛ این رفتار باید به کاربر گزارش شود.
+5. **اعتبارسنجی فایل مدل هنوز بر اساس manifest/hash نیست.**
+   - پسوند `.bin` به‌تنهایی سازگاری MediaPipe را ثابت نمی‌کند. نیاز به manifest مدل، SHA-256، اندازه مورد انتظار و مشخصات سازگاری وجود دارد.
+6. **NovaStateHolder همچنان مسئولیت‌های زیادی دارد.**
+   - فایل حدود ۱٬۴۷۶ خط است. تفکیک تدریجی Chat، Agent، Provider، Voice و LocalModel ViewModelها توصیه می‌شود؛ بدون مهاجرت بزرگ و یک‌باره.
+7. **Room migration و notification privacy به تست‌های مستقل نیاز دارند.**
+8. **تست واقعی HyperOS، مصرف RAM، بارگذاری مدل‌های بزرگ، Voice و lifecycle در دستگاه فیزیکی انجام نشده است.**
+
+## وضعیت اعتبارسنجی
+- ساختار نگاشت workflow: بررسی ایستا انجام شد؛ تمام فایل‌های Kotlin در کپی workflow نگاشت شده‌اند.
+- XML: باید در مرحله CI با Android Lint/AGP اعتبارسنجی نهایی شود.
+- Gradle build / unit tests / lint / APK: اجرا نشده‌اند؛ موفقیت تأیید نشده است.
+- نصب و اجرای دستگاه واقعی: اجرا نشده است.
+
+## اولویت مرحله بعد
+1. اجرای GitHub Actions و رفع خطاهای واقعی build/test/lint.
+2. تست adapterهای provider با MockWebServer و پاسخ‌های واقعی/مستند هر API.
+3. افزودن UI رضایت و allowlist برای Notification Listener.
+4. اتصال ResourceGovernor به مدل‌های آفلاین با سیاست قابل توضیح و امکان override امن.
+5. افزودن manifest و SHA-256 برای مدل‌ها و تست Room migration.
+6. شکستن NovaStateHolder به واحدهای کوچک‌تر به‌صورت تدریجی.
