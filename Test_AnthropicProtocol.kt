@@ -27,6 +27,26 @@ class Test_AnthropicProtocol {
         } finally { server.shutdown() }
     }
 
+    @Test fun discoversAnthropicModelsUsingNativeAuthAndPaginationContract() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(
+            """{"data":[{"id":"claude-3-7-sonnet"},{"id":"claude-3-5-haiku"}],"has_more":false,"last_id":"claude-3-5-haiku"}"""
+        ))
+        server.start()
+        try {
+            val provider = AnthropicApiProvider(
+                baseUrlProvider = { server.url("/v1").toString().trimEnd('/') }
+            )
+            val result = provider.fetchModels("anthropic-test-key")
+            assertTrue(result is AiResult.Success)
+            assertEquals(listOf("claude-3-5-haiku", "claude-3-7-sonnet"), (result as AiResult.Success).data)
+            val request = server.takeRequest()
+            assertEquals("/v1/models?limit=100", request.path)
+            assertEquals("anthropic-test-key", request.getHeader("x-api-key"))
+            assertEquals("2023-06-01", request.getHeader("anthropic-version"))
+        } finally { server.shutdown() }
+    }
+
     @Test fun missingKeyFailsBeforeNetworkCall() = runBlocking {
         val provider = AnthropicApiProvider(baseUrlProvider = { "https://api.anthropic.com" })
         val result = provider.sendMessage(" ", AiRequest("claude-test", "", listOf(AiMessage(true, "x")), "hello"))
