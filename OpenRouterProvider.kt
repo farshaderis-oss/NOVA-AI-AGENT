@@ -1,8 +1,7 @@
 package com.example.novaaiagent.core.ai
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlin.random.Random
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -10,9 +9,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
-import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
+import kotlin.random.Random
 
 class OpenRouterProvider(
     val fallbackManager: FallbackChainManager = FallbackChainManager(),
@@ -20,7 +18,9 @@ class OpenRouterProvider(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    private val baseUrl: String = BASE_URL,
+    private val retryEngine: SmartRetryEngine = SmartRetryEngine()
 ) : AiProvider {
 
     override val id: String = "openrouter"
@@ -34,27 +34,26 @@ class OpenRouterProvider(
     ): AiResult<AiResponse> = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
-            return@withContext AiResult.Failure(
-                code = 401,
-                messageFa = "کلید OpenRouter وارد نشده است. کلید sk-or-v1-... را در تنظیمات > پیکربندی API ذخیره کنید.",
-                messageEn = "OpenRouter API key is missing. Save your sk-or-v1-... key in Settings > API Configuration."
-            )
+            return@withContext ProviderErrorClassifier.missingApiKey(id).toAiFailure()
         }
 
         val candidates = fallbackManager.getAvailableCandidates(request.model)
         if (candidates.isEmpty()) {
-            return@withContext AiResult.Failure(
-                code = 400,
+            return@withContext ProviderErrorClassifier.invalidConfiguration(
+                providerId = id,
+                httpCode = 400,
                 messageFa = "همه مدل‌های زنجیره غیرفعال هستند؛ دست‌کم یک مدل را در تنظیمات فعال کنید.",
                 messageEn = "All models in the failover chain are disabled; enable at least one model in Settings."
-            )
+            ).toAiFailure()
         }
         var lastFailure: AiResult.Failure? = null
         var attempts = 0
 
         for (candidateModel in candidates) {
             attempts += 1
-            val attemptResult = callSingleModel(cleanKey, candidateModel, request)
+            val attemptResult = retryEngine.execute(providerId = id) {
+                callSingleModel(cleanKey, candidateModel, request)
+            }
             when (attemptResult) {
                 is AiResult.Success -> {
                     fallbackManager.markSuccess(candidateModel)
@@ -71,21 +70,22 @@ class OpenRouterProvider(
                         fallbackManager.markFailed(
                             modelId = candidateModel,
                             httpCode = attemptResult.code,
-                            reason = attemptResult.messageEn
+                            reason = CredentialRedactor.safeSummary(attemptResult.messageEn, cleanKey, 120)
                         )
                         continue
                     } else {
-                        // Fatal auth error (e.g. 401 invalid key) — no point rotating
                         return@withContext attemptResult
                     }
                 }
             }
         }
 
-        lastFailure ?: AiResult.Failure(
+        lastFailure ?: ProviderError.Server(
+            providerId = id,
+            httpCode = 503,
             messageFa = "همه مدل‌های زنجیره OpenRouter موقتاً در دسترس نبودند.",
             messageEn = "All models in the OpenRouter failover chain were temporarily unavailable."
-        )
+        ).toAiFailure()
     }
 
     private fun callSingleModel(
@@ -125,7 +125,7 @@ class OpenRouterProvider(
             .put("messages", messages)
 
         val httpRequest = Request.Builder()
-            .url(CHAT_COMPLETIONS_URL)
+            .url("${baseUrl.trimEnd('/')}/chat/completions")
             .addHeader("Authorization", "Bearer $cleanKey")
             .addHeader("HTTP-Referer", APP_REFERER)
             .addHeader("X-Title", APP_TITLE)
@@ -136,7 +136,16 @@ class OpenRouterProvider(
             client.newCall(httpRequest).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    return mapOpenRouterError(response.code, modelId)
+                    val detail = runCatching {
+                        JSONObject(rawBody).optJSONObject("error")?.optString("message").orEmpty()
+                    }.getOrDefault("")
+                    return ProviderErrorClassifier.fromHttpStatus(
+                        code = response.code,
+                        providerId = "$id:$modelId",
+                        retryAfterHeader = response.header("Retry-After"),
+                        rawDetail = detail,
+                        submittedKey = cleanKey
+                    ).toAiFailure()
                 }
                 val json = JSONObject(rawBody)
                 val returnedModel = json.optString("model").ifBlank { modelId }
@@ -149,11 +158,7 @@ class OpenRouterProvider(
                     .orEmpty()
 
                 if (text.isEmpty()) {
-                    return AiResult.Failure(
-                        code = 502,
-                        messageFa = "مدل $modelId پاسخ خالی برگرداند؛ انتقال به مدل بعدی…",
-                        messageEn = "Model $modelId returned an empty reply; rotating…"
-                    )
+                    return ProviderErrorClassifier.emptyResponse("$id:$modelId", response.code).toAiFailure()
                 }
 
                 val usageJson = json.optJSONObject("usage")
@@ -165,24 +170,10 @@ class OpenRouterProvider(
                 )
                 AiResult.Success(AiResponse(text = text, model = returnedModel, usage = usage))
             }
-        } catch (_: SocketTimeoutException) {
-            AiResult.Failure(
-                code = 504,
-                messageFa = "تایم‌اوت در مدل $modelId؛ در حال جابه‌جایی به مدل بعدی…",
-                messageEn = "Timeout on $modelId; rotating to next model…"
-            )
-        } catch (_: IOException) {
-            AiResult.Failure(
-                code = 503,
-                messageFa = "خطای شبکه هنگام اتصال به OpenRouter ($modelId).",
-                messageEn = "Network error contacting OpenRouter ($modelId)."
-            )
-        } catch (_: Exception) {
-            AiResult.Failure(
-                code = 502,
-                messageFa = "خطا در پردازش پاسخ OpenRouter ($modelId).",
-                messageEn = "Failed to parse OpenRouter response ($modelId)."
-            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            ProviderErrorClassifier.fromException(t, "$id:$modelId", cleanKey).toAiFailure()
         }
     }
 
@@ -207,7 +198,7 @@ class OpenRouterProvider(
     }
 
     suspend fun fetchFreeModels(apiKey: String): AiResult<List<String>> = withContext(Dispatchers.IO) {
-        val reqBuilder = Request.Builder().url(MODELS_URL).get()
+        val reqBuilder = Request.Builder().url("${baseUrl.trimEnd('/')}/models").get()
         val cleanKey = apiKey.trim()
         if (cleanKey.isNotEmpty()) {
             reqBuilder.addHeader("Authorization", "Bearer $cleanKey")
@@ -215,7 +206,12 @@ class OpenRouterProvider(
         try {
             client.newCall(reqBuilder.build()).execute().use { resp ->
                 if (!resp.isSuccessful) {
-                    return@withContext mapOpenRouterError(resp.code, "models")
+                    return@withContext ProviderErrorClassifier.fromHttpStatus(
+                        code = resp.code,
+                        providerId = id,
+                        retryAfterHeader = resp.header("Retry-After"),
+                        submittedKey = cleanKey
+                    ).toAiFailure()
                 }
                 val data = JSONObject(resp.body?.string().orEmpty()).optJSONArray("data") ?: JSONArray()
                 val freeIds = mutableListOf<String>()
@@ -229,37 +225,30 @@ class OpenRouterProvider(
                 fallbackManager.replaceWithLiveFreeModels(freeIds)
                 AiResult.Success(freeIds)
             }
-        } catch (_: Exception) {
-            AiResult.Failure(
-                code = 503,
-                messageFa = "دریافت لیست زنده مدل‌های رایگان OpenRouter ناموفق بود.",
-                messageEn = "Failed to fetch live OpenRouter free models list."
-            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            ProviderErrorClassifier.fromException(t, id, cleanKey).toAiFailure()
         }
     }
 
     companion object {
         private const val BASE_URL = "https://openrouter.ai/api/v1"
-        private const val CHAT_COMPLETIONS_URL = "$BASE_URL/chat/completions"
-        private const val MODELS_URL = "$BASE_URL/models"
         private const val APP_REFERER = "https://github.com/farshaderis-oss/NOVA-AI-AGENT"
         private const val APP_TITLE = "NOVA AI Agent Android"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun shouldRotateToNextModel(httpCode: Int?): Boolean {
             return when (httpCode) {
-                // Authentication errors are account-wide; model/provider availability errors can fail over.
-                401 -> false
+                401, 403 -> false
                 402, 404, 429, 502, 503, 504 -> true
                 null -> true
                 else -> false
             }
         }
 
-        fun parseRetryAfterMillis(headerValue: String?): Long? {
-            val seconds = headerValue?.trim()?.toLongOrNull() ?: return null
-            return (seconds * 1000L).coerceIn(500L, 60_000L)
-        }
+        fun parseRetryAfterMillis(headerValue: String?): Long? =
+            SmartRetryEngine.parseRetryAfterMillis(headerValue)
 
         fun computeBackoffMillis(attempt: Int, retryAfterHeader: String? = null): Long {
             parseRetryAfterMillis(retryAfterHeader)?.let { return it }
@@ -268,16 +257,7 @@ class OpenRouterProvider(
             return base + jitter
         }
 
-        fun mapOpenRouterError(code: Int, modelId: String): AiResult.Failure {
-            val (fa, en) = when (code) {
-                401 -> "کلید OpenRouter نامعتبر یا منقضی است (401)." to "Invalid or expired OpenRouter API key (401)."
-                402 -> "سهمیه/اعتبار مدل $modelId کافی نیست (402)؛ انتقال خودکار به مدل بعدی." to "Credits/limit reached on $modelId (402); rotating."
-                404 -> "مدل یا Endpoint برای $modelId در دسترس نیست (404)." to "Model or endpoint unavailable for $modelId (404)."
-                429 -> "محدودیت نرخ (429) روی $modelId؛ در حال جابه‌جایی خودکار." to "Rate limit (429) on $modelId; rotating automatically."
-                502, 503, 504 -> "سرویس‌دهنده مدل $modelId موقتاً خارج از دسترس است ($code)." to "Upstream provider unavailable for $modelId ($code)."
-                else -> "خطای HTTP $code در OpenRouter ($modelId)." to "OpenRouter HTTP $code error ($modelId)."
-            }
-            return AiResult.Failure(code = code, messageFa = fa, messageEn = en)
-        }
+        fun mapOpenRouterError(code: Int, modelId: String): AiResult.Failure =
+            ProviderErrorClassifier.fromHttpStatus(code = code, providerId = "openrouter:$modelId").toAiFailure()
     }
 }
