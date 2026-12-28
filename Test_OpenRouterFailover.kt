@@ -3,12 +3,38 @@ package com.example.novaaiagent
 import com.example.novaaiagent.core.ai.FallbackChainManager
 import com.example.novaaiagent.core.ai.FallbackModelEntry
 import com.example.novaaiagent.core.ai.OpenRouterProvider
+import com.example.novaaiagent.core.ai.AiResult
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class Test_OpenRouterFailover {
+
+    @Test
+    fun discoversOpenRouterModelsWithBearerAuthentication() = runBlocking {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(200).setBody(
+            """{"data":[{"id":"z/model"},{"id":"a/model"},{"id":"a/model"}]}"""
+        ))
+        server.start()
+        try {
+            val provider = OpenRouterProvider(
+                client = OkHttpClient(),
+                modelsEndpoint = server.url("/api/v1/models").toString()
+            )
+            val result = provider.fetchModels("openrouter-test-key")
+            assertTrue(result is AiResult.Success)
+            assertEquals(listOf("a/model", "z/model"), (result as AiResult.Success).data)
+            val request = server.takeRequest()
+            assertEquals("/api/v1/models", request.path)
+            assertEquals("Bearer openrouter-test-key", request.getHeader("Authorization"))
+        } finally { server.shutdown() }
+    }
 
     @Test
     fun rotatesOnRetryableHttpCodesOnly() {
