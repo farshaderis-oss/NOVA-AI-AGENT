@@ -80,4 +80,24 @@ class Test_ProviderReliability {
         assertFalse(output.contains("hidden"))
         assertTrue(output.contains("[REDACTED]"))
     }
+
+    @Test fun reliableProviderDoesNotRetryAuthenticationFailures() = runBlocking {
+        var calls = 0
+        val delegate = object : AiProvider {
+            override val id = "test"
+            override val displayName = "Test"
+            override val supportedModels = listOf("model")
+            override suspend fun fetchModels(apiKey: String): AiResult<List<String>> {
+                calls++
+                return AiResult.Failure(401, "unauthorized", "unauthorized")
+            }
+            override suspend fun sendMessage(apiKey: String, request: AiRequest): AiResult<AiResponse> =
+                AiResult.Failure(401, "unauthorized", "unauthorized")
+            override suspend fun testConnection(apiKey: String, model: String): AiResult<AiUsage> =
+                AiResult.Failure(401, "unauthorized", "unauthorized")
+        }
+        val result = ReliableAiProvider(delegate).fetchModels("invalid")
+        assertTrue(result is AiResult.Failure)
+        assertEquals(1, calls)
+    }
 }
