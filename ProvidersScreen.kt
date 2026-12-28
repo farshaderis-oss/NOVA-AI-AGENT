@@ -9,16 +9,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -65,6 +69,8 @@ fun ProvidersScreen(
     val settings by stateHolder.settings.collectAsStateWithLifecycle()
     val connectionMessage by stateHolder.connectionMessage.collectAsStateWithLifecycle()
     val providerConfigs by stateHolder.providerConfigs.collectAsStateWithLifecycle()
+    val providerModels by stateHolder.providerModels.collectAsStateWithLifecycle()
+    val modelFetchInProgress by stateHolder.modelFetchInProgress.collectAsStateWithLifecycle()
 
     var selectedEntry by remember { mutableStateOf<ProviderCatalogEntry?>(null) }
     var showAddCustom by remember { mutableStateOf(false) }
@@ -261,6 +267,35 @@ fun ProvidersScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedButton(
+                    onClick = { stateHolder.fetchProviderModels(entry.id, baseUrlInput.trim(), apiKeyInput.trim()) },
+                    enabled = modelFetchInProgress != entry.id,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (modelFetchInProgress == entry.id) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (isFa) "دریافت خودکار فهرست مدل‌ها" else "Fetch available models")
+                }
+                providerModels[entry.id]?.take(12)?.let { models ->
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 150.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        models.forEach { model ->
+                            TextButton(
+                                onClick = { modelInput = model },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (model == modelInput) "✓  $model" else model,
+                                    color = if (model == modelInput) NovaGreen else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = apiKeyInput,
                     onValueChange = { apiKeyInput = it },
@@ -359,6 +394,22 @@ fun ProvidersScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedButton(
+                    onClick = { stateHolder.fetchProviderModels("custom", customUrl.trim(), customKey.trim()) },
+                    enabled = modelFetchInProgress != "custom",
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (modelFetchInProgress == "custom") {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (isFa) "دریافت مدل‌های سرور سفارشی" else "Fetch custom server models")
+                }
+                providerModels["custom"]?.take(12)?.forEach { model ->
+                    TextButton(onClick = { customModel = model }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (model == customModel) "✓  $model" else model)
+                    }
+                }
                 OutlinedTextField(
                     value = customKey,
                     onValueChange = { customKey = it },
