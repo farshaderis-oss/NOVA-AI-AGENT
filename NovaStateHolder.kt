@@ -69,6 +69,7 @@ class NovaStateHolder(
     private val openRouterProvider: OpenRouterProvider? = null,
     private val localInferenceEngine: LocalInferenceEngine? = null,
     private val onLocalServerBaseUrlChanged: ((String) -> Unit)? = null,
+    private val onProviderBaseUrlChanged: ((String, String) -> Unit)? = null,
     private val voiceEngine: VoiceEngine? = null
 ) : ViewModel() {
     private val credentialRepository: ProviderCredentialRepository? = secureStorage?.let(::ProviderCredentialRepository)
@@ -84,6 +85,11 @@ class NovaStateHolder(
     }
 
     private var activeConversationId: String = DEFAULT_CONVERSATION_ID
+
+    private val _providerConfigs = MutableStateFlow<Map<String, com.example.novaaiagent.data.preferences.ProviderConnectionConfig>>(emptyMap())
+    val providerConfigs: StateFlow<Map<String, com.example.novaaiagent.data.preferences.ProviderConnectionConfig>> = _providerConfigs.asStateFlow()
+
+    fun getProviderConfig(providerId: String) = _providerConfigs.value[providerId]
 
     private val _settings = MutableStateFlow(NovaSettingsState(aiProvider = "openrouter", selectedModel = "openrouter/free"))
     val settings: StateFlow<NovaSettingsState> = _settings.asStateFlow()
@@ -182,6 +188,14 @@ class NovaStateHolder(
         val prefs = preferencesStore
 
         if (prefs != null) {
+            viewModelScope.launch {
+                prefs.providerConfigsFlow.collect { configs ->
+                    _providerConfigs.value = configs
+                    configs.forEach { (id, config) ->
+                        if (config.baseUrl.isNotBlank()) onProviderBaseUrlChanged?.invoke(id, config.baseUrl)
+                    }
+                }
+            }
             viewModelScope.launch {
                 prefs.settingsFlow.collect { saved ->
                     onLocalServerBaseUrlChanged?.invoke(saved.localServerBaseUrl)
@@ -554,8 +568,18 @@ class NovaStateHolder(
             }
             return
         }
-        if (baseUrl.isNotBlank() && providerId != "openrouter" && providerId != "gemini" && providerId != "local_mediapipe") {
-            onLocalServerBaseUrlChanged?.invoke(baseUrl)
+        val isEndpointProvider = providerId != "openrouter" && providerId != "gemini" && providerId != "anthropic" && providerId != "local_mediapipe"
+        if (isEndpointProvider && baseUrl.isNotBlank()) {
+            onProviderBaseUrlChanged?.invoke(providerId, baseUrl)
+            if (providerId in setOf("ollama", "lm_studio", "freellmapi", "local_openai", "custom")) {
+                onLocalServerBaseUrlChanged?.invoke(baseUrl)
+            }
+        }
+        val normalizedModel = modelId.ifBlank { ProviderCatalog.findById(providerId)?.defaultModel ?: "default" }
+        if (isEndpointProvider && baseUrl.isNotBlank()) {
+            val config = com.example.novaaiagent.data.preferences.ProviderConnectionConfig(baseUrl.trim(), normalizedModel)
+            _providerConfigs.update { it + (providerId to config) }
+            viewModelScope.launch { preferencesStore?.saveProviderConfig(providerId, config) }
         }
         val effectiveConfigured = when (providerId) {
             "ollama", "lm_studio", "freellmapi", "local_openai", "custom" -> true
@@ -565,7 +589,7 @@ class NovaStateHolder(
         _settings.update {
             it.copy(
                 aiProvider = providerId,
-                selectedModel = modelId.ifBlank { it.selectedModel },
+                selectedModel = normalizedModel,
                 localServerBaseUrl = if (baseUrl.isNotBlank() && providerId != "openrouter" && providerId != "gemini") baseUrl else it.localServerBaseUrl,
                 localServerModel = if (providerId != "openrouter" && providerId != "gemini") modelId else it.localServerModel,
                 apiConfigured = effectiveConfigured
