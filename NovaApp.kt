@@ -3,6 +3,7 @@ package com.example.novaaiagent
 import android.app.Application
 import com.example.novaaiagent.agent.ToolRegistry
 import com.example.novaaiagent.core.ai.GeminiApiProvider
+import com.example.novaaiagent.core.ai.AnthropicApiProvider
 import com.example.novaaiagent.core.ai.LocalInferenceProvider
 import com.example.novaaiagent.core.ai.OpenAiCompatibleProvider
 import com.example.novaaiagent.core.ai.OpenRouterProvider
@@ -60,6 +61,7 @@ class NovaApp : Application() {
             listOf(
                 openRouterProvider,
                 GeminiApiProvider(),
+                AnthropicApiProvider(baseUrlProvider = { "https://api.anthropic.com/v1" }),
                 localOpenAiProvider,
                 localMediaPipeProvider
             )

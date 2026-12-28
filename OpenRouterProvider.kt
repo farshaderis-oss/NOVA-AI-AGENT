@@ -42,6 +42,13 @@ class OpenRouterProvider(
         }
 
         val candidates = fallbackManager.getAvailableCandidates(request.model)
+        if (candidates.isEmpty()) {
+            return@withContext AiResult.Failure(
+                code = 400,
+                messageFa = "همه مدل‌های زنجیره غیرفعال هستند؛ دست‌کم یک مدل را در تنظیمات فعال کنید.",
+                messageEn = "All models in the failover chain are disabled; enable at least one model in Settings."
+            )
+        }
         var lastFailure: AiResult.Failure? = null
         var attempts = 0
 
@@ -241,9 +248,9 @@ class OpenRouterProvider(
 
         fun shouldRotateToNextModel(httpCode: Int?): Boolean {
             return when (httpCode) {
-                // Stop retrying immediately on 402 (credits required) and 404 (endpoint/model missing)
-                401, 402, 404 -> false
-                429, 502, 503, 504 -> true
+                // Authentication errors are account-wide; model/provider availability errors can fail over.
+                401 -> false
+                402, 404, 429, 502, 503, 504 -> true
                 null -> true
                 else -> false
             }

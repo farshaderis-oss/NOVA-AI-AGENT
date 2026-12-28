@@ -71,6 +71,8 @@ class NovaStateHolder(
     private val onLocalServerBaseUrlChanged: ((String) -> Unit)? = null,
     private val voiceEngine: VoiceEngine? = null
 ) : ViewModel() {
+    private val credentialRepository: ProviderCredentialRepository? = secureStorage?.let(::ProviderCredentialRepository)
+
     private val orchestrator: AgentOrchestrator? = toolRegistry?.let {
         AgentOrchestrator(
             scope = viewModelScope,
@@ -344,7 +346,9 @@ class NovaStateHolder(
             "gemini" -> secureStorage?.hasApiKey() == true
             "local_openai" -> _settings.value.localServerBaseUrl.isNotBlank()
             "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelPath != null
-            else -> hasAnyConfiguredProvider()
+            "ollama", "lm_studio", "freellmapi", "custom" ->
+                _settings.value.localServerBaseUrl.isNotBlank()
+            else -> secureStorage?.hasProviderKey(providerId) == true
         }
     }
 
@@ -353,7 +357,7 @@ class NovaStateHolder(
             "openrouter" -> secureStorage?.getOpenRouterKey().orEmpty()
             "gemini" -> secureStorage?.getApiKey().orEmpty()
             "local_openai" -> secureStorage?.getLocalServerKey().orEmpty()
-            else -> ""
+            else -> secureStorage?.getProviderKey(providerId).orEmpty()
         }
     }
 
@@ -390,11 +394,16 @@ class NovaStateHolder(
 
     fun saveApiKey(rawKey: String) {
         val clean = rawKey.trim()
-        secureStorage?.saveApiKey(clean)
+        val saved = credentialRepository?.saveGemini(clean) ?: clean.isBlank()
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
         _connectionStatus.value = ConnectionStatus.OFFLINE
-        _connectionMessage.value = if (clean.isNotEmpty()) {
-            if (_settings.value.language == AppLanguage.FA) "کلید Gemini با AES-256-GCM ذخیره شد." else "Gemini key encrypted in Android Keystore."
+        _connectionMessage.value = if (!saved) {
+            if (_settings.value.language == AppLanguage.FA) "ذخیره کلید Gemini ناموفق بود؛ فضای امن را بررسی کنید." else "Gemini key could not be saved to secure storage."
+        } else if (clean.isNotEmpty()) {
+            val resetWarning = secureStorage?.lastWriteResult == com.example.novaaiagent.core.security.SecretWriteResult.SAVED_AFTER_KEY_RESET
+            if (resetWarning) {
+                if (_settings.value.language == AppLanguage.FA) "کلید ذخیره شد؛ کلید Keystore بازنشانی شده و کلیدهای قبلی این vault قابل بازیابی نیستند." else "Key saved after Keystore reset; previous vault secrets are unrecoverable."
+            } else if (_settings.value.language == AppLanguage.FA) "کلید Gemini با AES-256-GCM ذخیره شد." else "Gemini key encrypted in Android Keystore."
         } else {
             if (_settings.value.language == AppLanguage.FA) "کلید Gemini حذف شد." else "Gemini key cleared."
         }
@@ -411,11 +420,16 @@ class NovaStateHolder(
 
     fun saveOpenRouterKey(rawKey: String) {
         val clean = rawKey.trim()
-        secureStorage?.saveOpenRouterKey(clean)
+        val saved = credentialRepository?.saveOpenRouter(clean) ?: clean.isBlank()
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
         _connectionStatus.value = ConnectionStatus.OFFLINE
-        _connectionMessage.value = if (clean.isNotEmpty()) {
-            if (_settings.value.language == AppLanguage.FA) "کلید OpenRouter با AES-256-GCM ذخیره شد." else "OpenRouter key encrypted in Keystore."
+        _connectionMessage.value = if (!saved) {
+            if (_settings.value.language == AppLanguage.FA) "ذخیره کلید OpenRouter ناموفق بود؛ فضای امن را بررسی کنید." else "OpenRouter key could not be saved to secure storage."
+        } else if (clean.isNotEmpty()) {
+            val resetWarning = secureStorage?.lastWriteResult == com.example.novaaiagent.core.security.SecretWriteResult.SAVED_AFTER_KEY_RESET
+            if (resetWarning) {
+                if (_settings.value.language == AppLanguage.FA) "کلید ذخیره شد؛ Keystore بازنشانی شده و کلیدهای قبلی vault از دسترس خارج شده‌اند." else "Key saved after Keystore reset; previous vault secrets are unrecoverable."
+            } else if (_settings.value.language == AppLanguage.FA) "کلید OpenRouter با AES-256-GCM ذخیره شد." else "OpenRouter key encrypted in Keystore."
         } else {
             if (_settings.value.language == AppLanguage.FA) "کلید OpenRouter حذف شد." else "OpenRouter key cleared."
         }
@@ -462,7 +476,12 @@ class NovaStateHolder(
     }
 
     fun saveLocalServerKey(rawKey: String) {
-        secureStorage?.saveLocalServerKey(rawKey.trim())
+        val saved = credentialRepository?.saveLocalServer(rawKey.trim()) ?: rawKey.isBlank()
+        _connectionMessage.value = if (saved) {
+            if (_settings.value.language == AppLanguage.FA) "کلید سرور محلی ذخیره شد." else "Local server key saved."
+        } else {
+            if (_settings.value.language == AppLanguage.FA) "ذخیره کلید سرور محلی ناموفق بود." else "Local server key could not be saved."
+        }
     }
 
     fun refreshOpenRouterFreeModels() {
@@ -510,10 +529,10 @@ class NovaStateHolder(
         if (providerId == "ollama" || providerId == "lm_studio" || providerId == "freellmapi" || providerId == "local_openai") {
             return true
         }
-        return secureStorage?.hasProviderKey(providerId) ?: false
+        return credentialRepository?.has(providerId) ?: false
     }
 
-    fun getProviderKey(providerId: String): String? = secureStorage?.getProviderKey(providerId)
+    fun getProviderKey(providerId: String): String? = credentialRepository?.read(providerId)
 
     fun configureAndSelectProvider(
         providerId: String,
@@ -521,8 +540,19 @@ class NovaStateHolder(
         modelId: String,
         apiKey: String
     ) {
-        if (apiKey.isNotBlank()) {
-            secureStorage?.saveProviderKey(providerId, apiKey)
+        val credentialSaved = if (apiKey.isNotBlank()) {
+            credentialRepository?.save(providerId, apiKey) == true
+        } else {
+            true
+        }
+        if (!credentialSaved) {
+            _connectionStatus.value = ConnectionStatus.ERROR
+            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) {
+                "کلید ${ProviderCatalog.findById(providerId)?.displayName ?: providerId} در فضای امن ذخیره نشد؛ ارائه‌دهنده فعال نشد."
+            } else {
+                "Could not securely persist the ${ProviderCatalog.findById(providerId)?.displayName ?: providerId} key; provider was not activated."
+            }
+            return
         }
         if (baseUrl.isNotBlank() && providerId != "openrouter" && providerId != "gemini" && providerId != "local_mediapipe") {
             onLocalServerBaseUrlChanged?.invoke(baseUrl)
@@ -530,7 +560,7 @@ class NovaStateHolder(
         val effectiveConfigured = when (providerId) {
             "ollama", "lm_studio", "freellmapi", "local_openai", "custom" -> true
             "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName != null
-            else -> secureStorage?.hasProviderKey(providerId) == true || apiKey.isNotBlank()
+            else -> credentialRepository?.has(providerId) == true
         }
         _settings.update {
             it.copy(
@@ -571,15 +601,17 @@ class NovaStateHolder(
         cancelAgent()
         voiceEngine?.stopListening()
         voiceEngine?.stopSpeaking()
-        val freedMb = localInferenceEngine?.killAndUnload() ?: 0L
-        _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
-        val isFa = _settings.value.language == AppLanguage.FA
-        _ramKillNotice.value = if (isFa) {
-            if (freedMb > 0L) "همه پردازش‌ها متوقف و حدود ${freedMb}MB از RAM آزاد شد."
-            else "همه پردازش‌ها متوقف و حافظه تخلیه شد."
-        } else {
-            if (freedMb > 0L) "All jobs stopped; freed ~${freedMb}MB RAM."
-            else "All jobs stopped and memory cleared."
+        viewModelScope.launch {
+            val freedMb = localInferenceEngine?.killAndUnload() ?: 0L
+            _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
+            val isFa = _settings.value.language == AppLanguage.FA
+            _ramKillNotice.value = if (isFa) {
+                if (freedMb > 0L) "فعالیت‌های NOVA متوقف شد؛ حدود ${freedMb}MB تغییر در RAM مشاهده شد."
+                else "فعالیت‌های NOVA متوقف و منابع مدل آفلاین آزاد شد."
+            } else {
+                if (freedMb > 0L) "NOVA tasks stopped; ~${freedMb}MB RAM delta observed."
+                else "NOVA tasks stopped and offline model resources released."
+            }
         }
     }
 
@@ -606,13 +638,17 @@ class NovaStateHolder(
     }
 
     fun unloadLocalModel() {
-        localInferenceEngine?.unloadModel()
-        _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
-        persistSettings()
+        viewModelScope.launch {
+            localInferenceEngine?.unloadModel()
+            _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
+            persistSettings()
+        }
     }
 
     fun deleteLocalModel(modelPath: String) {
-        localInferenceEngine?.deleteModel(modelPath)
+        viewModelScope.launch {
+            localInferenceEngine?.deleteModel(modelPath)
+        }
     }
 
     fun testApiConnection() {

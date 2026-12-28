@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -66,10 +67,20 @@ fun ProvidersScreen(
 
     var selectedEntry by remember { mutableStateOf<ProviderCatalogEntry?>(null) }
     var showAddCustom by remember { mutableStateOf(false) }
+    var providerQuery by remember { mutableStateOf("") }
+    val filteredProviders = ProviderCatalog.entries.filter { entry ->
+        providerQuery.isBlank() || entry.displayName.contains(providerQuery.trim(), ignoreCase = true) ||
+            entry.id.contains(providerQuery.trim(), ignoreCase = true)
+    }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    scrolledContainerColor = MaterialTheme.colorScheme.background
+                ),
                 title = {
                     Text(
                         text = if (isFa) "ارائه‌دهندگان (Providers)" else "Providers",
@@ -113,7 +124,20 @@ fun ProvidersScreen(
                 .padding(horizontal = 16.dp)
         ) {
             item {
-                Spacer(Modifier.height(6.dp))
+                com.example.novaaiagent.ui.components.NovaPageIntro(
+                    title = if (isFa) "مدل و سرویس هوش مصنوعی" else "AI models and services",
+                    description = if (isFa) "ارائه‌دهنده فعال را انتخاب و اتصال‌ها را مدیریت کن." else "Choose an active provider and manage connections."
+                )
+                Spacer(Modifier.height(16.dp))
+                OutlinedTextField(
+                    value = providerQuery,
+                    onValueChange = { providerQuery = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = RoundedCornerShape(20.dp),
+                    placeholder = { Text(if (isFa) "جستجوی سرویس یا ارائه‌دهنده…" else "Search providers…") }
+                )
+                Spacer(Modifier.height(10.dp))
                 Surface(
                     shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -121,7 +145,14 @@ fun ProvidersScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column {
-                        ProviderCatalog.entries.forEachIndexed { idx, entry ->
+                        if (filteredProviders.isEmpty()) {
+                            Text(
+                                text = if (isFa) "ارائه‌دهنده‌ای با این نام پیدا نشد." else "No matching provider found.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(20.dp)
+                            )
+                        }
+                        filteredProviders.forEachIndexed { idx, entry ->
                             val isCurrent = settings.aiProvider == entry.id ||
                                 (settings.aiProvider == "local_openai" && entry.id == "ollama")
                             val hasKey = stateHolder.hasProviderKey(entry.id)
@@ -166,7 +197,7 @@ fun ProvidersScreen(
                                     )
                                 }
                             }
-                            if (idx < ProviderCatalog.entries.lastIndex) {
+                            if (idx < filteredProviders.lastIndex) {
                                 HorizontalDivider(
                                     color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
                                     thickness = 0.8.dp

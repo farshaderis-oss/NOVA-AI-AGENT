@@ -2,6 +2,7 @@ package com.example.novaaiagent.ui.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -21,59 +22,71 @@ val NovaYellow = Color(0xFFF59E0B)
 val NovaPurple = Color(0xFF8B5CF6)
 
 private val NovaDarkColors = darkColorScheme(
-    primary = Color(0xFF8FB4FF),
-    onPrimary = Color(0xFF0B214A),
-    primaryContainer = Color(0xFF203254),
-    onPrimaryContainer = Color(0xFFDCE7FF),
-    secondary = Color(0xFFC2B7FF),
-    onSecondary = Color(0xFF281A63),
-    secondaryContainer = Color(0xFF312A52),
-    onSecondaryContainer = Color(0xFFEAE5FF),
-    tertiary = Color(0xFF5CE1C9),
-    background = Color(0xFF13151A),
-    onBackground = Color(0xFFEDEFF5),
-    surface = Color(0xFF1B1E26),
-    onSurface = Color(0xFFEDEFF5),
-    surfaceVariant = Color(0xFF242934),
-    onSurfaceVariant = Color(0xFFA8B1C2),
-    outline = Color(0xFF343B4A),
-    error = Color(0xFFFF7A7E),
-    errorContainer = Color(0xFF4B1D20),
-    onErrorContainer = Color(0xFFFFDAD9)
+    primary = Color(0xFFA8B9FF),
+    onPrimary = Color(0xFF17234B),
+    primaryContainer = Color(0xFF29365F),
+    onPrimaryContainer = Color(0xFFE0E6FF),
+    secondary = Color(0xFFD0C3FF),
+    onSecondary = Color(0xFF30245A),
+    secondaryContainer = Color(0xFF39334F),
+    onSecondaryContainer = Color(0xFFE9E2FF),
+    tertiary = Color(0xFF9ADCCF),
+    onTertiary = Color(0xFF00382F),
+    background = Color(0xFF111318),
+    onBackground = Color(0xFFE6E7EC),
+    surface = Color(0xFF191B21),
+    onSurface = Color(0xFFE6E7EC),
+    surfaceVariant = Color(0xFF252832),
+    onSurfaceVariant = Color(0xFFB7BBC8),
+    outline = Color(0xFF414653),
+    outlineVariant = Color(0xFF30343E),
+    error = Color(0xFFFF8A8A),
+    errorContainer = Color(0xFF512326),
+    onErrorContainer = Color(0xFFFFDAD8)
 )
 
 private val NovaLightColors = lightColorScheme(
-    primary = Color(0xFF3164E8),
+    primary = Color(0xFF4568D4),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE3ECFF),
-    onPrimaryContainer = Color(0xFF0A245B),
-    secondary = Color(0xFF634DD1),
+    primaryContainer = Color(0xFFE1E8FF),
+    onPrimaryContainer = Color(0xFF14275D),
+    secondary = Color(0xFF6856B8),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFEEEBFF),
-    onSecondaryContainer = Color(0xFF1F1254),
-    tertiary = Color(0xFF007D6B),
-    background = Color(0xFFF8F9FC),
-    onBackground = Color(0xFF141821),
+    secondaryContainer = Color(0xFFECE8FF),
+    onSecondaryContainer = Color(0xFF281D58),
+    tertiary = Color(0xFF167D70),
+    onTertiary = Color(0xFFFFFFFF),
+    background = Color(0xFFF7F8FC),
+    onBackground = Color(0xFF191B22),
     surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF141821),
-    surfaceVariant = Color(0xFFEEF1F7),
-    onSurfaceVariant = Color(0xFF556075),
-    outline = Color(0xFFD5DCE8),
-    error = Color(0xFFC52824),
-    errorContainer = Color(0xFFFDE8E8),
-    onErrorContainer = Color(0xFF641210)
+    onSurface = Color(0xFF191B22),
+    surfaceVariant = Color(0xFFEEF0F7),
+    onSurfaceVariant = Color(0xFF596174),
+    outline = Color(0xFFD7DBE6),
+    outlineVariant = Color(0xFFE4E7EF),
+    error = Color(0xFFBA1A1A),
+    errorContainer = Color(0xFFFFE8E6),
+    onErrorContainer = Color(0xFF410002)
+)
+
+private val NovaShapes = Shapes(
+    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+    small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+    medium = androidx.compose.foundation.shape.RoundedCornerShape(18.dp),
+    large = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(30.dp)
 )
 
 private val NovaTypography = Typography(
     headlineMedium = TextStyle(
         fontWeight = FontWeight.SemiBold,
-        fontSize = 24.sp,
-        lineHeight = 32.sp
+        fontSize = 28.sp,
+        lineHeight = 36.sp
     ),
     titleLarge = TextStyle(
         fontWeight = FontWeight.SemiBold,
-        fontSize = 19.sp,
-        lineHeight = 27.sp
+        fontSize = 21.sp,
+        lineHeight = 29.sp
     ),
     titleMedium = TextStyle(
         fontWeight = FontWeight.Medium,
@@ -83,12 +96,12 @@ private val NovaTypography = Typography(
     bodyLarge = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
-        lineHeight = 24.sp
+        lineHeight = 23.sp
     ),
     bodyMedium = TextStyle(
         fontWeight = FontWeight.Normal,
         fontSize = 14.sp,
-        lineHeight = 21.sp
+        lineHeight = 20.sp
     ),
     labelMedium = TextStyle(
         fontWeight = FontWeight.Medium,
@@ -96,6 +109,19 @@ private val NovaTypography = Typography(
         lineHeight = 16.sp
     )
 )
+
+@Composable
+fun NovaTheme(
+    darkTheme: Boolean,
+    content: @Composable () -> Unit
+) {
+    MaterialTheme(
+        colorScheme = if (darkTheme) NovaDarkColors else NovaLightColors,
+        typography = NovaTypography,
+        shapes = NovaShapes,
+        content = content
+    )
+}
 
 object NovaSpacing {
     val xs = 4.dp
@@ -107,19 +133,6 @@ object NovaSpacing {
 
 object NovaRadii {
     val chip = 999.dp
-    val card = 24.dp
-    val sheet = 28.dp
-    val composer = 28.dp
-}
-
-@Composable
-fun NovaTheme(
-    darkTheme: Boolean,
-    content: @Composable () -> Unit
-) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) NovaDarkColors else NovaLightColors,
-        typography = NovaTypography,
-        content = content
-    )
+    val card = 18.dp
+    val sheet = 24.dp
 }

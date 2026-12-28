@@ -181,7 +181,7 @@ enum class SettingsSection(
     BACKGROUND_TASKS("background", "وظایف پس‌زمینه", "Background Tasks", "هماهنگی WorkManager", "WorkManager scheduling"),
     AUTOMATION("automation", "اتوماسیون", "Automation", "الزام تأیید برای HIGH/CRITICAL", "Require approval for risky tools"),
     DATA_MANAGEMENT("data", "مدیریت داده‌ها", "Data Management", "پاک‌سازی تاریخچه و حافظه", "Clear history & memory"),
-    ABOUT("about", "درباره NOVA", "About", "نسخه و ساختار یکپارچه v0.7.0-pro", "Version & unified build info"),
+    ABOUT("about", "درباره NOVA", "About", "نسخه و ساختار یکپارچه v0.8.0-Pro", "Version & unified build info"),
     DIAGNOSTICS("diagnostics", "عیب‌یابی دستگاه", "Diagnostics", "نسخه اندروید، SDK و معماری", "OS, SDK & device diagnostics")
 }
 

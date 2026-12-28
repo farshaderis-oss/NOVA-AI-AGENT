@@ -17,12 +17,18 @@ data class LocalNotificationSummary(
 
 class NovaNotificationListenerService : NotificationListenerService() {
 
+    override fun onListenerDisconnected() {
+        clearBuffer()
+        super.onListenerDisconnected()
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (!captureEnabled) return
         val item = sbn ?: return
+        if (!NotificationCapturePolicy.isEnabled(this)) return
         val pkg = item.packageName.orEmpty()
         if (pkg in deniedPackages) return
-        if (allowedPackages.isNotEmpty() && pkg !in allowedPackages) return
+        val allowed = NotificationCapturePolicy.allowedPackages(this)
+        if (allowed.isEmpty() || pkg !in allowed) return
 
         val extras = item.notification.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -51,12 +57,6 @@ class NovaNotificationListenerService : NotificationListenerService() {
     companion object {
         private const val MAX_BUFFER_SIZE = 20
         private const val RETENTION_MS = 6L * 60L * 60L * 1000L // 6 hours
-
-        @Volatile
-        var captureEnabled: Boolean = false
-
-        @Volatile
-        var allowedPackages: Set<String> = emptySet()
 
         @Volatile
         var deniedPackages: Set<String> = setOf(

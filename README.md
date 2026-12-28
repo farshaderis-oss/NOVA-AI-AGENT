@@ -1,8 +1,21 @@
-# NOVA AI Agent Android (v0.9.0-UI)
+# NOVA AI Agent Android (v0.8.0-Pro)
 
-## v0.9.0-UI Redesign Highlights
-- **Minimal Soft Palette (`NovaTheme.kt`)**: Soft off-white light background (`#F8F9FC`) and soft charcoal dark background (`#13151A`, elevated surfaces `#1B1E26`) with generous `24.dp` cards and `28.dp` pill composer tokens.
-- **Ultra-Clean Chat (`ChatScreen.kt`)**: Minimal `TopAppBar` with compact overflow menu (`MoreVert`), floating rounded **Composer** pill with collapsible **`+`** `AnimatedVisibility` tray (Gallery, Camera `TakePicture`, File picker, Agent shortcut), airy bubbles with Persian RTL `MarkdownMessageText`.
-- **3-Level Progressive Disclosure (`AgentWorkspaceScreen.kt`)**: Summary/Controls → Approval & Steps → collapsible **Diagnostics & Graph** (`DeviceStatusGaugesCard` + `AgentGraphStatusCard`, collapsed by default).
-- **Live View (`AgentLiveMonitorCard.kt` & `ExpandedLiveViewOverlay`)**: PiP pill card expanding into full-screen rounded card stack; closing the overlay never cancels the running Agent task.
-- **All `v0.8.0-Pro` Core & CI #40 Fixes Preserved**: 33 providers, Room `MIGRATION_1_2`, `SecureStorageManager` `v2:` per-provider AES-256-GCM keys, `RiskPolicyEngine`, `LocalInferenceEngine` (`Mutex`, OOM-safe), `ResourceGovernor`, and green `NovaStage4UnitTest.kt` + `Test_OpenRouterFailover.kt`.
+## Highlights
+- **33 provider profiles** via `ProviderCatalog.kt` & `ProvidersScreen.kt`. This is a catalog, not 33 separate native SDK integrations: OpenRouter, Gemini, Anthropic and on-device MediaPipe have dedicated adapters; the remaining profiles are routed through the shared OpenAI-compatible adapter and therefore require an endpoint that actually implements that protocol.
+- **Offline On-Device Inference** powered by `com.google.mediapipe:tasks-genai:0.10.22` (`arm64-v8a` only; `.task` / `.bin` bundles). GGUF / LiteRT-LM entries are labeled clearly as reference formats for external runtimes such as Ollama or llama.cpp.
+- **Database Safety**: Room DB v2 uses explicit `MIGRATION_1_2` without `fallbackToDestructiveMigration()`.
+- **Security & Privacy**:
+  - AES-256-GCM encryption via Android Keystore with unique `SecureRandom` IV and `v2:` format prefix.
+  - Isolated per-provider API key storage.
+  - Cloud backup and device transfer exclude encrypted shared preferences and databases.
+  - `FileProvider` restricted to camera cache path (`exported="false"`).
+  - Notification listener source includes package filtering, OTP/banking keyword filtering and a six-hour in-memory buffer. However, the current archive does not yet wire an in-app setting to enable capture or configure the allowlist; capture remains disabled by default.
+  - `RiskPolicyEngine` enforces user approval on `MEDIUM`, `HIGH`, and `CRITICAL` actions with prompt-injection override checks.
+- **CI/CD**: Single authoritative workflow at `.github/workflows/android.yml` running `testDebugUnitTest`, `lintDebug`, `assembleDebug`, and generating a SHA-256 checksum.
+
+## Known Limitations
+- The repository uses an intentional Root-flat source archive. `.github/workflows/android.yml` reconstructs the Android module layout before invoking Gradle; the flat filenames are not, by themselves, a project-structure defect.
+- Final Gradle compilation, Android Lint, and physical-device testing (including Xiaomi HyperOS) have not been executed in this review environment. The GitHub Actions workflow is the authoritative build path.
+- Offline MediaPipe inference requires importing a compatible `.task` bundle manually. A `.bin` extension alone cannot prove model compatibility; the runtime load attempt is the final compatibility check.
+- `ResourceGovernor` currently reports resource conditions but is not yet integrated as a hard pre-load gate in `LocalInferenceEngine`.
+- Some catalog endpoints may require vendor-specific headers, model identifiers or protocol adapters beyond the generic OpenAI-compatible contract.
