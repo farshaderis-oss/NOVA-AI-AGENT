@@ -83,7 +83,7 @@ object ProviderRetryPolicy {
     fun parseRetryAfterMillis(value: String?): Long? {
         val seconds = value?.trim()?.toLongOrNull() ?: return null
         if (seconds < 0) return null
-        return (seconds * 1_000L).coerceIn(0L, 60_000L)
+        return seconds.coerceIn(0L, 60L) * 1_000L
     }
 
     fun delayMillis(
@@ -131,7 +131,7 @@ object ProviderSensitiveDataRedactor {
     private val apiKeyHeader = Regex("(?i)(x-api-key\\s*[:=]\\s*)[^,;\\s]+")
 
     fun redact(value: String): String = value
-        .replace(querySecret, "$1[REDACTED]")
-        .replace(bearerSecret, "$1[REDACTED]")
-        .replace(apiKeyHeader, "$1[REDACTED]")
+        .replace(querySecret) { it.groupValues[1] + "[REDACTED]" }
+        .replace(bearerSecret) { it.groupValues[1] + "[REDACTED]" }
+        .replace(apiKeyHeader) { it.groupValues[1] + "[REDACTED]" }
 }
