@@ -575,6 +575,15 @@ class NovaStateHolder(
                 onLocalServerBaseUrlChanged?.invoke(baseUrl)
             }
         }
+        if (isEndpointProvider && !(baseUrl.trim().startsWith("https://", ignoreCase = true) || baseUrl.trim().startsWith("http://", ignoreCase = true))) {
+            _connectionStatus.value = ConnectionStatus.ERROR
+            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) {
+                "آدرس سرور باید با http:// یا https:// شروع شود."
+            } else {
+                "Provider URL must start with http:// or https://."
+            }
+            return
+        }
         val normalizedModel = modelId.ifBlank { ProviderCatalog.findById(providerId)?.defaultModel ?: "default" }
         if (isEndpointProvider && baseUrl.isNotBlank()) {
             val config = com.example.novaaiagent.data.preferences.ProviderConnectionConfig(baseUrl.trim(), normalizedModel)
