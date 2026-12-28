@@ -64,6 +64,7 @@ fun ProvidersScreen(
     val isFa = language == AppLanguage.FA
     val settings by stateHolder.settings.collectAsStateWithLifecycle()
     val connectionMessage by stateHolder.connectionMessage.collectAsStateWithLifecycle()
+    val providerConfigs by stateHolder.providerConfigs.collectAsStateWithLifecycle()
 
     var selectedEntry by remember { mutableStateOf<ProviderCatalogEntry?>(null) }
     var showAddCustom by remember { mutableStateOf(false) }
@@ -215,11 +216,11 @@ fun ProvidersScreen(
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var apiKeyInput by remember(entry.id) { mutableStateOf(stateHolder.getProviderKey(entry.id).orEmpty()) }
         var baseUrlInput by remember(entry.id) {
-            val saved = stateHolder.getProviderConfig(entry.id)?.baseUrl ?: entry.defaultBaseUrl
+            val saved = providerConfigs[entry.id]?.baseUrl ?: entry.defaultBaseUrl
             mutableStateOf(saved)
         }
         var modelInput by remember(entry.id) {
-            val saved = stateHolder.getProviderConfig(entry.id)?.modelId
+            val saved = providerConfigs[entry.id]?.modelId
                 ?: if (settings.aiProvider == entry.id) settings.selectedModel else entry.defaultModel
             mutableStateOf(saved)
         }
