@@ -630,6 +630,7 @@ fun ChatScreen(
         onCancelAgent = { stateHolder.cancelAgent() }
     )
 }
+}
 
 @Composable
 private fun ChatBubble(message: ChatMessage) {
