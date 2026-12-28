@@ -51,7 +51,9 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                 stateHolder = stateHolder,
                 settings = settings,
                 onOpenAgent = { prompt ->
-                    stateHolder.startAgentTask(prompt)
+                    if (prompt.isNotBlank()) {
+                        stateHolder.startAgentTask(prompt)
+                    }
                     navController.navigateSingleTop(NovaRoutes.AGENT_WORKSPACE)
                 },
                 onOpenVoice = { navController.navigateSingleTop(NovaRoutes.LIVE_VOICE) },
