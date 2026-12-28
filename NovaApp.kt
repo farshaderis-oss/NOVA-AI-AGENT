@@ -58,7 +58,7 @@ class NovaApp : Application() {
         openRouterProvider = OpenRouterProvider()
 
         val localOpenAiProvider = OpenAiCompatibleProvider(
-            baseUrlProvider = { providerBaseUrls["custom"] ?: currentLocalServerBaseUrl }
+            baseUrlProvider = { providerBaseUrls["local_openai"] ?: currentLocalServerBaseUrl }
         )
         val localMediaPipeProvider = LocalInferenceProvider(localInferenceEngine)
 
@@ -72,8 +72,7 @@ class NovaApp : Application() {
                     displayName = entry.displayName,
                     supportedModels = listOf(entry.defaultModel),
                     baseUrlProvider = {
-                        if (entry.id in localProviderIds) currentLocalServerBaseUrl
-                        else (providerBaseUrls[entry.id] ?: entry.defaultBaseUrl)
+                        providerBaseUrls[entry.id] ?: if (entry.id in localProviderIds) currentLocalServerBaseUrl else entry.defaultBaseUrl
                     }
                 )
             }
@@ -81,7 +80,7 @@ class NovaApp : Application() {
             id = "custom",
             displayName = "Custom OpenAI-compatible",
             supportedModels = listOf("default"),
-            baseUrlProvider = { currentLocalServerBaseUrl }
+            baseUrlProvider = { providerBaseUrls["custom"] ?: currentLocalServerBaseUrl }
         )
 
         providerRegistry = ProviderRegistry(
