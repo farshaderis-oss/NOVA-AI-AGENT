@@ -6,7 +6,7 @@ class ProviderRegistry(
     private val map = providers.associate { it.id to ReliableAiProvider(it) }.toMutableMap()
 
     fun register(provider: AiProvider) {
-        map[provider.id] = provider
+        map[provider.id] = ReliableAiProvider(provider)
     }
 
     /** Returns only the explicitly registered provider; unknown IDs must never route to a different backend. */
