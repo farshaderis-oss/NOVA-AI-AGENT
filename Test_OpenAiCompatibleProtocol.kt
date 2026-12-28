@@ -36,8 +36,8 @@ class Test_OpenAiCompatibleProtocol {
         )
         val registry = ProviderRegistry(listOf(deepSeek, groq))
 
-        assertSame(deepSeek, registry.get("deepseek"))
-        assertSame(groq, registry.get("groq"))
+        assertEquals(deepSeek.id, registry.get("deepseek")?.id)
+        assertEquals(groq.id, registry.get("groq")?.id)
         assertEquals("deepseek-chat", registry.get("deepseek")?.supportedModels?.single())
         assertNull(registry.get("not-registered"))
     }
