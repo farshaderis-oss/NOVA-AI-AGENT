@@ -1521,6 +1521,7 @@ class NovaStateHolder(
             openRouterProvider: OpenRouterProvider? = null,
             localInferenceEngine: LocalInferenceEngine? = null,
             onLocalServerBaseUrlChanged: ((String) -> Unit)? = null,
+            onProviderBaseUrlChanged: ((String, String) -> Unit)? = null,
             voiceEngine: VoiceEngine? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -1534,6 +1535,7 @@ class NovaStateHolder(
                     openRouterProvider = openRouterProvider,
                     localInferenceEngine = localInferenceEngine,
                     onLocalServerBaseUrlChanged = onLocalServerBaseUrlChanged,
+                    onProviderBaseUrlChanged = onProviderBaseUrlChanged,
                     voiceEngine = voiceEngine
                 ) as T
             }
