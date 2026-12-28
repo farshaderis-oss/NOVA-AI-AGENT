@@ -653,7 +653,7 @@ class NovaStateHolder(
 
     fun testApiConnection() {
         val providerId = _settings.value.aiProvider
-        val provider = providerRegistry?.get(providerId) ?: providerRegistry?.defaultProvider()
+        val provider = providerRegistry?.get(providerId)
         val key = activeKeyForProvider(providerId)
         val isFa = _settings.value.language == AppLanguage.FA
         if (provider == null) {
@@ -804,10 +804,16 @@ class NovaStateHolder(
                     }
                 }
             } else {
-                replyText = if (isFa) {
-                    "پیام شما در Room ذخیره شد. کلید OpenRouter (sk-or-v1-...) یا Gemini را در تنظیمات وارد کنید، یا از مدل آفلاین / سرور Ollama استفاده کنید."
+                replyText = if (provider == null) {
+                    if (isFa) {
+                        "پیام شما ذخیره شد، اما ارائه‌دهنده «${ProviderCatalog.findById(activeProviderId)?.displayName ?: activeProviderId}» در حال حاضر در موتور اتصال NOVA ثبت نشده است. لطفاً یک ارائه‌دهندهٔ پشتیبانی‌شده انتخاب کنید."
+                    } else {
+                        "Your message was saved, but provider '${ProviderCatalog.findById(activeProviderId)?.displayName ?: activeProviderId}' is not currently registered in NOVA. Please select a supported provider."
+                    }
+                } else if (isFa) {
+                    "پیام شما در Room ذخیره شد. کلید API ارائه‌دهندهٔ انتخاب‌شده را وارد کنید یا یک مدل آفلاین/سرور محلی فعال کنید."
                 } else {
-                    "Message saved to Room. Add an OpenRouter/Gemini key in Settings, or switch to Ollama / On-Device MediaPipe."
+                    "Message saved to Room. Add the selected provider's API key or activate an offline/local server model."
                 }
                 usedTokens = 0
             }
