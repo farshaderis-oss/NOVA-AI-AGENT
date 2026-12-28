@@ -94,6 +94,7 @@ jobs:
           cp FallbackChainManager.kt app/src/main/java/com/example/novaaiagent/core/ai/FallbackChainManager.kt
           cp OpenRouterProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/OpenRouterProvider.kt
           cp OpenAiCompatibleProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/OpenAiCompatibleProvider.kt
+          cp CatalogOpenAiCompatibleProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/CatalogOpenAiCompatibleProvider.kt
           cp AnthropicApiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/AnthropicApiProvider.kt
           cp ProviderCredentialRepository.kt app/src/main/java/com/example/novaaiagent/data/ProviderCredentialRepository.kt
           cp NovaPageIntro.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaPageIntro.kt
