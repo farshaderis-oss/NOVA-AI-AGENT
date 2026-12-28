@@ -15,6 +15,9 @@ class CatalogOpenAiCompatibleProvider(
         OpenAiCompatibleProvider(baseUrlProvider = baseUrlProvider)
     }
 
+    override suspend fun fetchModels(apiKey: String): AiResult<List<String>> =
+        delegate.fetchModels(apiKey)
+
     override suspend fun sendMessage(
         apiKey: String,
         request: AiRequest
