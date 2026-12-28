@@ -72,7 +72,7 @@ class NovaApp : Application() {
                     displayName = entry.displayName,
                     supportedModels = listOf(entry.defaultModel),
                     baseUrlProvider = {
-                        providerBaseUrls[entry.id] ?: if (entry.id in localProviderIds) currentLocalServerBaseUrl else entry.defaultBaseUrl
+                        providerBaseUrls[entry.id] ?: entry.defaultBaseUrl
                     }
                 )
             }
