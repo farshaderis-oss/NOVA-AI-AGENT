@@ -9,6 +9,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.NovaSettingsState
+import com.example.novaaiagent.core.ai.ProcessingPowerMode
+import com.example.novaaiagent.core.ai.ProcessingPowerPolicy
 import org.json.JSONObject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -43,6 +45,26 @@ class PreferencesStore(context: Context) {
                 .put("baseUrl", config.baseUrl)
                 .put("modelId", config.modelId))
             prefs[KEY_PROVIDER_CONFIGS] = json.toString()
+        }
+    }
+
+        val processingPowerModesFlow: Flow<Map<String, ProcessingPowerMode>> = dataStore.data.map { prefs ->
+        val json = runCatching { JSONObject(prefs[KEY_PROCESSING_POWER] ?: "{}") }.getOrDefault(JSONObject())
+        buildMap {
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val raw = json.optString(key)
+                runCatching { ProcessingPowerMode.valueOf(raw) }.getOrNull()?.let { put(key, it) }
+            }
+        }
+    }
+
+    suspend fun saveProcessingPowerMode(providerId: String, modelId: String, mode: ProcessingPowerMode) {
+        dataStore.edit { prefs ->
+            val json = runCatching { JSONObject(prefs[KEY_PROCESSING_POWER] ?: "{}") }.getOrDefault(JSONObject())
+            json.put(ProcessingPowerPolicy.keyOf(providerId, modelId), mode.name)
+            prefs[KEY_PROCESSING_POWER] = json.toString()
         }
     }
 
@@ -100,6 +122,7 @@ class PreferencesStore(context: Context) {
 
     companion object {
         private val KEY_PROVIDER_CONFIGS = stringPreferencesKey("provider_configs_json")
+        private val KEY_PROCESSING_POWER = stringPreferencesKey("processing_power_json")
         private val KEY_DARK_THEME = booleanPreferencesKey("is_dark_theme")
         private val KEY_LANGUAGE = stringPreferencesKey("language_code")
         private val KEY_PROVIDER = stringPreferencesKey("ai_provider")
