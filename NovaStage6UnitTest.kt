@@ -1,5 +1,12 @@
 package com.example.novaaiagent
 
+import com.example.novaaiagent.data.historyForRequest
+import com.example.novaaiagent.data.replyForRequest
+import com.example.novaaiagent.data.local.MessageDao
+import com.example.novaaiagent.data.local.MessageEntity
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
 import com.example.novaaiagent.agent.PolicyDecision
 import com.example.novaaiagent.agent.RiskPolicyEngine
 import com.example.novaaiagent.domain.model.RiskLevel
@@ -62,5 +69,38 @@ class ChatCapabilitiesTest {
         assertFalse(caps("gemini", configured = false).text)
         assertFalse(caps("gemini", internet = false).text)
         assertFalse(caps("ollama").liveVoice)
+    }
+}
+
+
+class ChatConversationIsolationTest {
+    private val request = MessageEntity("request", "original", true, "Question", "10:00", createdAtMillis = 1L)
+
+    @Test fun historyLookupUsesTheOriginatingConversation() = runTest {
+        val history = MessageEntity("history", "original", true, "Original history", "09:59", createdAtMillis = 0L)
+        val unrelated = MessageEntity("other", "different", true, "Unrelated private chat", "09:59", createdAtMillis = 0L)
+        var queried = ""
+        val dao = object : MessageDao {
+            override fun observeByConversation(conversationId: String): Flow<List<MessageEntity>> {
+                queried = conversationId
+                return flowOf(listOf(history, unrelated).filter { it.conversationId == conversationId })
+            }
+            override suspend fun upsert(message: MessageEntity) = Unit
+            override fun observeTotalTokens(): Flow<Int?> = flowOf(0)
+            override suspend fun clearAll() = Unit
+        }
+        val result = dao.historyForRequest(request)
+        assertEquals("original", queried)
+        assertEquals(listOf("Original history"), result.map { it.text })
+    }
+
+    @Test fun responseRemainsInTheConversationThatSentTheRequest() {
+        val reply = replyForRequest(request, "reply", "Answer", "10:01", 42, 2L)
+        assertEquals("original", reply.conversationId)
+        assertFalse(reply.isUser)
+        assertEquals("reply", reply.id)
+        assertEquals("Answer", reply.text)
+        assertEquals(42, reply.tokenCount)
+        assertNull(reply.attachmentLabel)
     }
 }
