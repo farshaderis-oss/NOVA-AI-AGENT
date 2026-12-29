@@ -1009,7 +1009,7 @@ class NovaStateHolder(
         val conversationId = report.conversationId ?: return
         val now = System.currentTimeMillis()
         val message = MessageEntity(
-            id = "agent-report-" + report.runId,
+            id = report.messageId,
             conversationId = conversationId,
             isUser = false,
             text = report.summary,

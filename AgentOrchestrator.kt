@@ -35,7 +35,14 @@ import java.util.UUID
 sealed class AgentEvent {
     data class StateChanged(val state: AgentLifecycleState, val note: String) : AgentEvent()
     data class ToolCompleted(val toolId: String, val output: ToolOutput) : AgentEvent()
-    data class RunReport(val runId: String, val conversationId: String?, val summary: String, val url: String?, val html: String?, val image: ByteArray?) : AgentEvent()
+    data class RunReport(
+        val runId: String, val conversationId: String?, val summary: String,
+        val url: String?, val html: String?, val image: ByteArray?,
+        val siteStep: Int? = null
+    ) : AgentEvent() {
+        val messageId: String
+            get() = "agent-report-$runId" + (siteStep?.let { "-site-$it" } ?: "")
+    }
 }
 
 enum class AgentExecutionPhase {
@@ -151,8 +158,6 @@ class AgentOrchestrator(
             persistRun(runId, lastRequest, AgentLifecycleState.PLANNING, startMillis, steps)
             val collectedOutputs = mutableListOf<ToolOutput>()
             var reportUrl: String? = null
-            var reportHtml: String? = null
-            var reportImage: ByteArray? = null
             var currentSteps = steps
 
             for (i in plannedTools.indices) {
@@ -242,8 +247,6 @@ class AgentOrchestrator(
                 if (tool.id == "web_fetch_preview") {
                     if (validated.success) {
                         reportUrl = validated.data["url"]?.takeIf { it.startsWith("https://", ignoreCase = true) }
-                        reportHtml = validated.previewHtml
-                        reportImage = validated.previewImage
                     }
                     _liveMonitor.update {
                         it.copy(
@@ -280,6 +283,22 @@ class AgentOrchestrator(
                     isTyping = false,
                     newMetrics = validated.data + mapOf(tool.id to "${stepDurationMs}ms")
                 )
+                // A visual result belongs to this completed website step, not to the
+                // floating monitor or to only the final summary of the entire run.
+                if (tool.id == "web_fetch_preview" && validated.success &&
+                    (!validated.previewHtml.isNullOrBlank() || validated.previewImage?.isNotEmpty() == true)
+                ) {
+                    val siteUrl = validated.data["url"]?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                    if (siteUrl != null) {
+                        _events.emit(AgentEvent.RunReport(
+                            runId, conversationId,
+                            if (language == AppLanguage.FA) validated.summaryFa else validated.summaryEn,
+                            siteUrl, validated.previewHtml, validated.previewImage, siteStep = stepNum
+                        ))
+                        // Avoid duplicating this completed site's card in the final run summary.
+                        reportUrl = null
+                    }
+                }
             }
 
             // Stage 9–10: Final Response (Gemini if key set, else deterministic summary)
@@ -309,7 +328,7 @@ class AgentOrchestrator(
             )
             persistRun(runId, lastRequest, finalLifecycle, startMillis, currentSteps)
             val reportSummary = if (language == AppLanguage.FA) finalNote.first else finalNote.second
-            _events.emit(AgentEvent.RunReport(runId, conversationId, reportSummary, reportUrl, reportHtml, reportImage))
+            _events.emit(AgentEvent.RunReport(runId, conversationId, reportSummary, reportUrl, null, null))
             _events.tryEmit(AgentEvent.StateChanged(finalLifecycle, reportSummary))
         }
     }
