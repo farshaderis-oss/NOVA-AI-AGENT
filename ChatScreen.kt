@@ -2,6 +2,9 @@ package com.example.novaaiagent.feature.chat
 
 import android.app.Activity
 import android.content.Context
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.provider.OpenableColumns
@@ -14,12 +17,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -104,6 +111,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -202,6 +210,36 @@ fun ChatScreen(
         }
     }
     var inputText by rememberSaveable { mutableStateOf("") }
+    // Dictation updates the draft; Live Voice uses the existing real-time conversation route.
+    val dictationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val recognized = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+                .orEmpty()
+            if (recognized.isNotBlank()) {
+                inputText = listOf(inputText.trimEnd(), recognized)
+                    .filter { it.isNotBlank() }.joinToString(" ")
+            }
+        }
+    }
+    fun openDictation() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, if (isFa) "fa-IR" else "en-US")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+        try {
+            dictationLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, if (isFa) "سرویس تبدیل گفتار به متن در دسترس نیست." else "Speech-to-text service unavailable.", Toast.LENGTH_SHORT).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(context, if (isFa) "دسترسی تشخیص گفتار مجاز نیست." else "Speech recognition access denied.", Toast.LENGTH_SHORT).show()
+        }
+    }
     var showQuickTools by rememberSaveable { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
@@ -847,7 +885,8 @@ fun ChatScreen(
                     onRemove = { uri ->
                         pendingAttachmentUris = ArrayList(pendingAttachmentUris.filterNot { it == uri })
                     },
-                    onVoice = onOpenVoice,
+                    onDictation = { openDictation() },
+                    onLiveVoice = onOpenVoice,
                     onSend = {
                         if (attachmentsReady && (inputText.isNotBlank() || pendingAttachmentUris.isNotEmpty())) {
                             val label = attachmentDetails.takeIf { it.isNotEmpty() }?.joinToString(" • ") { it.name }
@@ -1086,14 +1125,17 @@ private fun NovaChatComposer(
     isFa: Boolean,
     onAdd: () -> Unit,
     onRemove: (String) -> Unit,
-    onVoice: () -> Unit,
+    onDictation: () -> Unit,
+    onLiveVoice: () -> Unit,
     onSend: () -> Unit
 ) {
     val sideMargin by animateDpAsState(if (keyboardVisible) 10.dp else 24.dp, label = "composerMargin")
     val verticalPadding by animateDpAsState(if (keyboardVisible) 7.dp else 3.dp, label = "composerPadding")
     val radius by animateDpAsState(if (attachmentUris.isNotEmpty()) 20.dp else 26.dp, label = "composerShape")
     val colors = MaterialTheme.colorScheme
-    val canSend = attachmentsReady && (inputText.isNotBlank() || attachmentUris.isNotEmpty())
+    val hasDraft = inputText.isNotBlank() || attachmentUris.isNotEmpty()
+    val canSend = attachmentsReady && hasDraft
+    val textLayoutDirection = if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr
     Surface(
         color = colors.background,
         modifier = Modifier.fillMaxWidth()
@@ -1130,43 +1172,59 @@ private fun NovaChatComposer(
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    IconButton(onClick = onAdd) {
-                        Icon(Icons.Rounded.Add, contentDescription = if (isFa) "افزودن" else "Add", tint = colors.primary)
-                    }
-                    BasicTextField(
-                        value = inputText,
-                        onValueChange = onInputChange,
-                        modifier = Modifier.weight(1f).padding(vertical = 5.dp),
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
-                        cursorBrush = SolidColor(colors.primary),
-                        maxLines = 4,
-                        decorationBox = { inner ->
-                            Box(modifier = Modifier.heightIn(min = 28.dp), contentAlignment = Alignment.CenterStart) {
-                                if (inputText.isEmpty()) {
-                                    Text(
-                                        if (isFa) "پیام به نوا…" else "Message NOVA…",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = colors.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                inner()
-                            }
-                        }
-                    )
-                    IconButton(onClick = onVoice) {
-                        Icon(Icons.Rounded.Mic, contentDescription = if (isFa) "صدا" else "Voice")
-                    }
-                    androidx.compose.material3.FilledIconButton(
-                        onClick = onSend,
-                        enabled = canSend
+                // Controls keep their physical positions in both RTL and LTR app languages.
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = if (isFa) "ارسال پیام" else "Send message")
+                        IconButton(onClick = onAdd) {
+                            Icon(Icons.Rounded.Add, contentDescription = if (isFa) "افزودن" else "Add", tint = colors.primary)
+                        }
+                        // Restore the language direction only for the editable text and placeholder.
+                        CompositionLocalProvider(LocalLayoutDirection provides textLayoutDirection) {
+                            BasicTextField(
+                                value = inputText,
+                                onValueChange = onInputChange,
+                                modifier = Modifier.weight(1f).padding(vertical = 5.dp),
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = colors.onSurface,
+                                    textDirection = if (isFa) TextDirection.ContentOrRtl else TextDirection.ContentOrLtr
+                                ),
+                                cursorBrush = SolidColor(colors.primary),
+                                maxLines = 4,
+                                decorationBox = { inner ->
+                                    Box(modifier = Modifier.heightIn(min = 28.dp), contentAlignment = Alignment.CenterStart) {
+                                        if (inputText.isEmpty()) {
+                                            Text(
+                                                if (isFa) "پیام به نوا…" else "Message NOVA…",
+                                                style = MaterialTheme.typography.bodyLarge,
+                                                color = colors.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                }
+                            )
+                        }
+                        IconButton(onClick = onDictation) {
+                            Icon(Icons.Rounded.Mic, contentDescription = if (isFa) "تبدیل گفتار به متن" else "Dictate message")
+                        }
+                        androidx.compose.material3.FilledIconButton(
+                            onClick = if (hasDraft) onSend else onLiveVoice,
+                            enabled = !hasDraft || canSend
+                        ) {
+                            Icon(
+                                if (hasDraft) Icons.Rounded.ArrowUpward else Icons.Rounded.GraphicEq,
+                                contentDescription = if (hasDraft) {
+                                    if (isFa) "ارسال پیام" else "Send message"
+                                } else {
+                                    if (isFa) "مکالمه صوتی زنده" else "Live voice"
+                                }
+                            )
+                        }
                     }
                 }
             }
