@@ -16,7 +16,8 @@ data class ToolOutput(
     val data: Map<String, String> = emptyMap(),
     val errorCode: String? = null,
     // Ephemeral visual result; deliberately separate from data sent to providers or logs.
-    val previewImage: ByteArray? = null
+    val previewImage: ByteArray? = null,
+    val previewHtml: String? = null
 )
 
 interface ToolContract {

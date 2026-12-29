@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -136,7 +137,8 @@ import com.example.novaaiagent.domain.model.ChatMessage
 import com.example.novaaiagent.domain.model.NovaSettingsState
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.platform.LocalContext
-import com.example.novaaiagent.ui.components.AgentLiveMonitorCard
+import com.example.novaaiagent.ui.components.NovaFloatingActivityPanel
+import com.example.novaaiagent.ui.components.NovaFinalReportCard
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -166,7 +168,8 @@ fun ChatScreen(
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenWebView: () -> Unit,
-    onOpenConnections: () -> Unit
+    onOpenConnections: () -> Unit,
+    onOpenReportWeb: (String) -> Unit = { onOpenWebView() }
 ) {
     val messages by stateHolder.messages.collectAsStateWithLifecycle()
     val conversations by stateHolder.conversations.collectAsStateWithLifecycle()
@@ -177,6 +180,9 @@ fun ChatScreen(
     val liveMonitor by stateHolder.liveMonitor.collectAsStateWithLifecycle()
     val isSending by stateHolder.isSendingMessage.collectAsStateWithLifecycle()
     val novaWorking = isSending || agentState.lifecycle in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING, AgentLifecycleState.RETRYING)
+    val showLiveStatus = liveMonitor.isVisible && agentState.lifecycle in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING, AgentLifecycleState.RETRYING, AgentLifecycleState.WAITING_APPROVAL, AgentLifecycleState.WAITING_USER, AgentLifecycleState.PAUSED)
+    var showLivePreview by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(agentState.startedAtMillis) { showLivePreview = false }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -551,7 +557,7 @@ fun ChatScreen(
                             Icon(Icons.Rounded.Menu, contentDescription = if (isFa) "منو" else "Menu")
                         }
                     },
-                    title = { NovaLogoMark(modifier = Modifier.clickable(onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView", onClick = onOpenWebView), animated = true, active = novaWorking) },
+                    title = { NovaLogoMark(modifier = Modifier.clickable(onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView", onClick = onOpenWebView), animated = true, active = novaWorking, markSize = 58.dp, showWordmark = false) },
                     actions = {
                         Box {
                             IconButton(onClick = { showTopMenu = true }) {
@@ -585,19 +591,6 @@ fun ChatScreen(
                     .imePadding()
                     .navigationBarsPadding()
             ) {
-                if (liveMonitor.isVisible && messages.any { it.isUser }) {
-                    AgentLiveMonitorCard(
-                        monitor = liveMonitor,
-                        language = settings.language,
-                        onToggleExpand = { stateHolder.toggleLiveMonitorExpanded() },
-                        onCollapse = { stateHolder.collapseLiveMonitor() },
-                        onDismiss = { stateHolder.dismissLiveMonitor() },
-                        onCancelAgent = { stateHolder.cancelAgent() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp, start = 16.dp, end = 16.dp)
-                    )
-                }
                 Box(modifier = Modifier.weight(1f).pointerInput(drawerState.isOpen, liveMonitor.isExpanded, showQuickTools) {
                     var distance = 0f
                     val threshold = 96.dp.toPx()
@@ -612,10 +605,10 @@ fun ChatScreen(
                 }) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (showLiveStatus) 52.dp else 16.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (messages.none { it.isUser }) {
+                    if (messages.none { it.id != "msg-welcome" }) {
                         item {
                             Column(
                                 modifier = Modifier
@@ -624,7 +617,7 @@ fun ChatScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                NovaLogoMark(
+                                if (!showLiveStatus) NovaLogoMark(
                                     modifier = Modifier.clickable(onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView", onClick = onOpenWebView).padding(12.dp),
                                     animated = true,
                                     active = novaWorking,
@@ -641,19 +634,7 @@ fun ChatScreen(
                                     containerColor = NovaTeal.copy(alpha = 0.14f),
                                     contentColor = NovaTeal
                                 )
-                                if (liveMonitor.isVisible) {
-                                    AgentLiveMonitorCard(
-                                        monitor = liveMonitor,
-                                        language = settings.language,
-                                        onToggleExpand = { stateHolder.toggleLiveMonitorExpanded() },
-                                        onCollapse = { stateHolder.collapseLiveMonitor() },
-                                        onDismiss = { stateHolder.dismissLiveMonitor() },
-                                        onCancelAgent = { stateHolder.cancelAgent() },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 8.dp, start = 16.dp, end = 16.dp)
-                                    )
-                                }
+
                             }
                         }
                         item {
@@ -885,11 +866,24 @@ fun ChatScreen(
                         }
                     }
                     items(items = messages, key = { message: ChatMessage -> message.id }) { message: ChatMessage ->
-                        ChatBubble(message = message)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ChatBubble(message = message)
+                            message.reportUrl?.let { url ->
+                                NovaFinalReportCard(url, message.reportHtml, message.reportImage, isFa, onOpenBrowser = { onOpenReportWeb(url) })
+                            }
+                        }
                     }
                 }
-
-
+                if (showLiveStatus && !liveMonitor.isExpanded) {
+                    NovaFloatingActivityPanel(
+                        monitor = liveMonitor,
+                        isFa = isFa,
+                        previewExpanded = showLivePreview && !keyboardVisible,
+                        onToggle = { showLivePreview = !showLivePreview },
+                        onDetails = { stateHolder.toggleLiveMonitorExpanded() },
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 5.dp)
+                    )
+                }
                 }
 
                 NovaChatComposer(

@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         AgentStepEntity::class,
         LocalModelEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class NovaDatabase : RoomDatabase() {
@@ -56,6 +56,14 @@ abstract class NovaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN reportUrl TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN reportHtml TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN reportImage BLOB")
+            }
+        }
+
         fun getInstance(context: Context): NovaDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -63,7 +71,7 @@ abstract class NovaDatabase : RoomDatabase() {
                     NovaDatabase::class.java,
                     "nova_ai_agent.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { instance = it }
             }

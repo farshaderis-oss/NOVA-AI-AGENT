@@ -35,6 +35,7 @@ import java.util.UUID
 sealed class AgentEvent {
     data class StateChanged(val state: AgentLifecycleState, val note: String) : AgentEvent()
     data class ToolCompleted(val toolId: String, val output: ToolOutput) : AgentEvent()
+    data class RunReport(val runId: String, val conversationId: String?, val summary: String, val url: String?, val html: String?, val image: ByteArray?) : AgentEvent()
 }
 
 enum class AgentExecutionPhase {
@@ -74,13 +75,15 @@ class AgentOrchestrator(
     private var lastLanguage: AppLanguage = AppLanguage.FA
     private var lastProviderId: String? = null
     private var lastModel: String = "gemini-2.5-flash"
+    private var lastConversationId: String? = null
 
     fun startTask(
         userRequest: String,
         language: AppLanguage,
         model: String,
         requireApprovalForRisky: Boolean = true,
-        providerId: String? = null
+        providerId: String? = null,
+        conversationId: String? = null
     ) {
         cancelAll()
         lastRequest = userRequest.trim().ifEmpty {
@@ -89,6 +92,7 @@ class AgentOrchestrator(
         lastLanguage = language
         lastModel = model
         lastProviderId = providerId
+        lastConversationId = conversationId
         val runId = "run-${UUID.randomUUID()}"
         val startMillis = System.currentTimeMillis()
         val plannedTools = selectToolsForIntent(lastRequest)
@@ -146,6 +150,9 @@ class AgentOrchestrator(
         runJob = scope.launch {
             persistRun(runId, lastRequest, AgentLifecycleState.PLANNING, startMillis, steps)
             val collectedOutputs = mutableListOf<ToolOutput>()
+            var reportUrl: String? = null
+            var reportHtml: String? = null
+            var reportImage: ByteArray? = null
             var currentSteps = steps
 
             for (i in plannedTools.indices) {
@@ -232,10 +239,15 @@ class AgentOrchestrator(
                 val validated = ResultValidator.validate(tool, rawOutput)
                 // The monitor retains a bounded visual result locally; do not pass it into history or provider summaries.
                 if (tool.id == "web_fetch_preview") {
-                    _liveMonitor.update { it.copy(previewImage = validated.previewImage.takeIf { validated.success }) }
+                    if (validated.success) {
+                        reportUrl = validated.data["url"]?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                        reportHtml = validated.previewHtml
+                        reportImage = validated.previewImage
+                    }
+                    _liveMonitor.update { it.copy(previewImage = reportImage, previewHtml = reportHtml) }
                 }
-                collectedOutputs.add(validated.copy(previewImage = null))
-                _events.tryEmit(AgentEvent.ToolCompleted(tool.id, validated.copy(previewImage = null)))
+                collectedOutputs.add(validated.copy(previewImage = null, previewHtml = null))
+                _events.tryEmit(AgentEvent.ToolCompleted(tool.id, validated.copy(previewImage = null, previewHtml = null)))
 
                 val stepFinalState = if (validated.success) AgentLifecycleState.COMPLETED else AgentLifecycleState.FAILED
                 currentSteps = updateStep(
@@ -290,7 +302,9 @@ class AgentOrchestrator(
                 isTyping = false
             )
             persistRun(runId, lastRequest, finalLifecycle, startMillis, currentSteps)
-            _events.tryEmit(AgentEvent.StateChanged(finalLifecycle, if (language == AppLanguage.FA) finalNote.first else finalNote.second))
+            val reportSummary = if (language == AppLanguage.FA) finalNote.first else finalNote.second
+            _events.emit(AgentEvent.RunReport(runId, conversationId, reportSummary, reportUrl, reportHtml, reportImage))
+            _events.tryEmit(AgentEvent.StateChanged(finalLifecycle, reportSummary))
         }
     }
 
@@ -333,7 +347,7 @@ class AgentOrchestrator(
 
     fun retryLast() {
         if (lastRequest.isNotBlank()) {
-            startTask(lastRequest, lastLanguage, lastModel, providerId = lastProviderId)
+            startTask(lastRequest, lastLanguage, lastModel, providerId = lastProviderId, conversationId = lastConversationId)
         }
     }
 

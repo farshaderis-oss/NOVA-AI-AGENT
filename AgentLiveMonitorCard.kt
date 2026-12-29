@@ -2,6 +2,11 @@ package com.example.novaaiagent.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.view.MotionEvent
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.asImageBitmap
@@ -35,6 +40,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -50,12 +56,15 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -71,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.example.novaaiagent.domain.model.AgentActionEvent
 import com.example.novaaiagent.domain.model.AgentActionKind
 import com.example.novaaiagent.domain.model.AppLanguage
@@ -150,10 +160,11 @@ fun AgentLiveMonitorCard(
                 )
             }
 
-            NovaActivityImage(
+            NovaReportPreview(
+                html = monitor.previewHtml,
                 imageBytes = monitor.previewImage,
                 isFa = isFa,
-                modifier = Modifier.fillMaxWidth().height(if (monitor.previewImage != null) 118.dp else 58.dp)
+                modifier = Modifier.fillMaxWidth().height(if (monitor.previewImage != null || monitor.previewHtml != null) 118.dp else 58.dp)
             )
             Text(
                 text = if (isFa) monitor.statusFa else monitor.statusEn,
@@ -296,11 +307,11 @@ fun ExpandedLiveViewOverlay(
                     contentPadding = PaddingValues(bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    if (monitor.previewImage != null) {
+                    if (monitor.previewImage != null || monitor.previewHtml != null) {
                         item(key = "latest-real-preview") {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(if (isFa) "آخرین تصویر دریافت‌شده" else "Latest retrieved image", style = MaterialTheme.typography.labelMedium)
-                                NovaActivityImage(monitor.previewImage, isFa, Modifier.fillMaxWidth().height(180.dp))
+                                Text(if (isFa) "آخرین پیش‌نمایش دریافت‌شده" else "Latest retrieved preview", style = MaterialTheme.typography.labelMedium)
+                                NovaReportPreview(monitor.previewHtml, monitor.previewImage, isFa, Modifier.fillMaxWidth().height(180.dp))
                             }
                         }
                     }
@@ -490,6 +501,124 @@ private fun NovaActivityImage(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2
                 )
+            }
+        }
+    }
+}
+
+
+/** Read-only, network-disabled rendering of the actual fetched HTML excerpt.
+ * It is a static preview, not a remote browser session or a screenshot of another app.
+ */
+@Composable
+fun NovaReportPreview(html: String?, imageBytes: ByteArray?, isFa: Boolean, modifier: Modifier = Modifier) {
+    if (html.isNullOrBlank()) {
+        NovaActivityImage(imageBytes, isFa, modifier)
+        return
+    }
+    key(html) {
+        AndroidView(
+            modifier = modifier.clip(RoundedCornerShape(14.dp))
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
+            factory = { context ->
+                object : WebView(context) {
+                    // The surrounding chat list, not this read-only preview, handles scrolling.
+                    override fun onTouchEvent(event: MotionEvent): Boolean = false
+                }.apply {
+                    settings.javaScriptEnabled = false
+                    settings.domStorageEnabled = false
+                    settings.allowFileAccess = false
+                    settings.allowContentAccess = false
+                    settings.blockNetworkLoads = true
+                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                    settings.setSupportMultipleWindows(false)
+                    settings.useWideViewPort = true
+                    settings.loadWithOverviewMode = true
+                    isVerticalScrollBarEnabled = false
+                    isHorizontalScrollBarEnabled = false
+                    isFocusable = false
+                    contentDescription = if (isFa) "پیش‌نمایش ایستای صفحه دریافت‌شده" else "Static preview of retrieved page"
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
+                    }
+                    loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                }
+            },
+            onReset = null,
+            onRelease = { view -> view.stopLoading(); view.destroy() }
+        )
+    }
+}
+
+@Composable
+fun NovaFloatingActivityPanel(
+    monitor: LiveMonitorState,
+    isFa: Boolean,
+    previewExpanded: Boolean,
+    onToggle: () -> Unit,
+    onDetails: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.widthIn(max = 254.dp),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 6.dp,
+        tonalElevation = 2.dp
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(
+                modifier = Modifier.clickable(onClick = onToggle).padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isFa) monitor.activeKind.labelFa else monitor.activeKind.labelEn,
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = if (isFa) "باز یا بسته کردن پیش‌نمایش" else "Toggle preview")
+            }
+            if (previewExpanded) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
+                    NovaReportPreview(monitor.previewHtml, monitor.previewImage, isFa, Modifier.fillMaxWidth().height(124.dp))
+                    TextButton(onClick = onDetails, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                        Text(if (isFa) "جزئیات فعالیت" else "Activity details")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun NovaFinalReportCard(
+    url: String,
+    html: String?,
+    imageBytes: ByteArray?,
+    isFa: Boolean,
+    onOpenBrowser: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp
+    ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text(if (isFa) "پیش‌نمایش وب در گزارش" else "Web preview in report", style = MaterialTheme.typography.titleSmall)
+            if (html != null || imageBytes != null) {
+                NovaReportPreview(html, imageBytes, isFa, Modifier.fillMaxWidth().height(220.dp))
+                Text(if (html != null) (if (isFa) "نسخهٔ ایستای محتوای دریافت‌شده" else "Static rendering of retrieved content") else (if (isFa) "تصویر دریافت‌شده از صفحه" else "Image retrieved from the page"), style = MaterialTheme.typography.labelSmall)
+            }
+            Text(url, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (isFa) "مشاهده مرورگر" else "View browser")
             }
         }
     }

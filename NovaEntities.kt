@@ -33,7 +33,10 @@ data class MessageEntity(
     val timestampLabel: String,
     val attachmentLabel: String? = null,
     val tokenCount: Int = 0,
-    val createdAtMillis: Long
+    val createdAtMillis: Long,
+    val reportUrl: String? = null,
+    val reportHtml: String? = null,
+    val reportImage: ByteArray? = null
 )
 
 @Entity(tableName = "memories")

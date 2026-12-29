@@ -3,7 +3,7 @@
 ## Highlights
 - **33 provider profiles** via `ProviderCatalog.kt` & `ProvidersScreen.kt`. This is a catalog, not 33 separate native SDK integrations: OpenRouter, Gemini, Anthropic and on-device MediaPipe have dedicated adapters; the remaining profiles are routed through the shared OpenAI-compatible adapter and therefore require an endpoint that actually implements that protocol.
 - **Offline On-Device Inference** powered by `com.google.mediapipe:tasks-genai:0.10.22` (`arm64-v8a` only; `.task` / `.bin` bundles). GGUF / LiteRT-LM entries are labeled clearly as reference formats for external runtimes such as Ollama or llama.cpp.
-- **Database Safety**: Room DB v2 uses explicit `MIGRATION_1_2` without `fallbackToDestructiveMigration()`.
+- **Database Safety**: Room DB v3 uses explicit `MIGRATION_1_2` and `MIGRATION_2_3` without `fallbackToDestructiveMigration()`.
 - **Security & Privacy**:
   - AES-256-GCM encryption via Android Keystore with unique `SecureRandom` IV and `v2:` format prefix.
   - Isolated per-provider API key storage.
@@ -12,6 +12,8 @@
   - Notification listener source includes package filtering, OTP/banking keyword filtering and a six-hour in-memory buffer. However, the current archive does not yet wire an in-app setting to enable capture or configure the allowlist; capture remains disabled by default.
   - `RiskPolicyEngine` enforces user approval on `MEDIUM`, `HIGH`, and `CRITICAL` actions with prompt-injection override checks.
 - **CI/CD**: Single authoritative workflow at `.github/workflows/android.yml` running `testDebugUnitTest`, `lintDebug`, `assembleDebug`, and generating a SHA-256 checksum.
+
+- **Agent web reports:** the live status/preview floats under the crystal; completed reports are saved in their originating conversation with bounded local image/HTML previews and an explicit Open Browser action. Snapshot HTML is rendered with scripts, network, and file access disabled; it is not a full remote browser recording.
 
 ## Known Limitations
 - The repository uses an intentional Root-flat source archive. `.github/workflows/android.yml` reconstructs the Android module layout before invoking Gradle; the flat filenames are not, by themselves, a project-structure defect.

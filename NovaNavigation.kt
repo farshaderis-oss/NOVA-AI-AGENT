@@ -3,6 +3,9 @@ package com.example.novaaiagent.ui.navigation
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
@@ -42,6 +45,7 @@ private fun NavHostController.safePopBack() {
 fun NovaNavHost(stateHolder: NovaStateHolder) {
     val navController = rememberNavController()
     val settings by stateHolder.settings.collectAsStateWithLifecycle()
+    var browserStartUrl by rememberSaveable { mutableStateOf<String?>(null) }
 
     NavHost(
         navController = navController,
@@ -65,18 +69,19 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                 onOpenMemory = { navController.navigateSingleTop(NovaRoutes.MEMORY) },
                 onOpenHistory = { navController.navigateSingleTop(NovaRoutes.HISTORY) },
                 onOpenSettings = { navController.navigateSingleTop(NovaRoutes.SETTINGS) },
-                onOpenWebView = { navController.navigateSingleTop(NovaRoutes.WEB_VIEW) },
+                onOpenWebView = { browserStartUrl = null; navController.navigateSingleTop(NovaRoutes.WEB_VIEW) },
+                onOpenReportWeb = { url -> browserStartUrl = url; navController.navigateSingleTop(NovaRoutes.WEB_VIEW) },
                 onOpenConnections = { navController.navigateSingleTop(NovaRoutes.CONNECTIONS) }
             )
         }
         composable(NovaRoutes.WEB_VIEW) {
-            NovaWebViewScreen(language = settings.language, onBack = { navController.safePopBack() })
+            NovaWebViewScreen(language = settings.language, onBack = { navController.safePopBack() }, initialUrl = browserStartUrl)
         }
         composable(NovaRoutes.CONNECTIONS) {
             NovaConnectionsScreen(
                 language = settings.language,
                 onBack = { navController.safePopBack() },
-                onOpenWeb = { navController.navigateSingleTop(NovaRoutes.WEB_VIEW) },
+                onOpenWeb = { browserStartUrl = null; navController.navigateSingleTop(NovaRoutes.WEB_VIEW) },
                 onOpenProviders = { navController.navigateSingleTop(NovaRoutes.PROVIDERS) }
             )
         }

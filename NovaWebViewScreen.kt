@@ -43,11 +43,12 @@ internal fun safeNovaWebUrl(value: String): String? {
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit) {
+fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: String? = null) {
     val isFa = language == AppLanguage.FA
     val context = LocalContext.current
-    var address by rememberSaveable { mutableStateOf(START_URL) }
-    var visited by rememberSaveable { mutableStateOf(START_URL) }
+    val safeStart = initialUrl?.let(::safeNovaWebUrl) ?: START_URL
+    var address by rememberSaveable(safeStart) { mutableStateOf(safeStart) }
+    var visited by rememberSaveable(safeStart) { mutableStateOf(safeStart) }
     var progress by remember { mutableIntStateOf(0) }
     var canGoBack by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }

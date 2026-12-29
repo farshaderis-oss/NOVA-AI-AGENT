@@ -62,7 +62,10 @@ data class ChatMessage(
     val timestampLabel: String,
     val attachmentLabel: String? = null,
     val modelUsed: String? = null,
-    val failoverAttempts: Int = 0
+    val failoverAttempts: Int = 0,
+    val reportUrl: String? = null,
+    val reportHtml: String? = null,
+    val reportImage: ByteArray? = null
 )
 
 data class ConversationSummary(
@@ -231,7 +234,8 @@ data class LiveMonitorState(
     val providerLabel: String = "",
     val activeModelLabel: String = "",
     val failoverPath: String? = null,
-    val previewImage: ByteArray? = null
+    val previewImage: ByteArray? = null,
+    val previewHtml: String? = null
 )
 
 enum class AgentRolePreset(

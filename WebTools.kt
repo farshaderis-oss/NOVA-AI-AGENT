@@ -87,8 +87,9 @@ class WebFetchPreviewTool(
                     success = true,
                     summaryFa = "پیش‌نمایش صفحه دریافت شد: $label",
                     summaryEn = "Fetched page preview: $label",
-                    data = mapOf("title" to label, "url" to rawUrl),
-                    previewImage = previewImage
+                    data = mapOf("title" to label, "url" to resp.request.url.toString()),
+                    previewImage = previewImage,
+                    previewHtml = snippet.takeIf { resp.request.url.isHttps && resp.header("Content-Type").orEmpty().contains("text/html", ignoreCase = true) && it.isNotBlank() }
                 )
             }
         }.getOrElse {

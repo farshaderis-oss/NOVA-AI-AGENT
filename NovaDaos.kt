@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -11,8 +12,15 @@ interface ConversationDao {
     @Query("SELECT * FROM conversations ORDER BY updatedAtMillis DESC")
     fun observeAll(): Flow<List<ConversationEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    // REPLACE deletes the existing parent row and cascades to its messages. Upsert preserves it.
+    @Upsert
     suspend fun upsert(conversation: ConversationEntity)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfMissing(conversation: ConversationEntity)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM conversations WHERE id = :id)")
+    suspend fun exists(id: String): Boolean
 
     @Query("DELETE FROM conversations WHERE id = :id")
     suspend fun deleteById(id: String)

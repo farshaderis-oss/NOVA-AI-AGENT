@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.novaaiagent.agent.AgentOrchestrator
+import com.example.novaaiagent.agent.AgentEvent
 import com.example.novaaiagent.agent.ToolRegistry
 import com.example.novaaiagent.core.ai.AiMessage
 import android.net.Uri
@@ -192,6 +193,9 @@ class NovaStateHolder(
             viewModelScope.launch {
                 engine.state.collect { _agentState.value = it }
             }
+            viewModelScope.launch {
+                engine.events.collect { event -> if (event is AgentEvent.RunReport) saveAgentReport(event) }
+            }
         }
     }
 
@@ -227,7 +231,7 @@ class NovaStateHolder(
 
         if (db != null) {
             viewModelScope.launch {
-                db.conversationDao().upsert(
+                db.conversationDao().insertIfMissing(
                     ConversationEntity(
                         id = DEFAULT_CONVERSATION_ID,
                         title = "گفتگوی اصلی NOVA",
@@ -304,7 +308,10 @@ class NovaStateHolder(
                             timestampLabel = it.timestampLabel,
                             attachmentLabel = it.attachmentLabel,
                             modelUsed = meta?.first,
-                            failoverAttempts = meta?.second ?: 0
+                            failoverAttempts = meta?.second ?: 0,
+                            reportUrl = it.reportUrl,
+                            reportHtml = it.reportHtml,
+                            reportImage = it.reportImage
                         )
                     }
                 }
@@ -998,6 +1005,35 @@ class NovaStateHolder(
         observeMessages(id)
     }
 
+    private suspend fun saveAgentReport(report: AgentEvent.RunReport) {
+        val conversationId = report.conversationId ?: return
+        val now = System.currentTimeMillis()
+        val message = MessageEntity(
+            id = "agent-report-" + report.runId,
+            conversationId = conversationId,
+            isUser = false,
+            text = report.summary,
+            timestampLabel = currentTimeLabel(),
+            createdAtMillis = now,
+            reportUrl = report.url,
+            reportHtml = report.html?.take(128 * 1024),
+            reportImage = report.image?.takeIf { it.size <= 512 * 1024 }
+        )
+        val db = database
+        if (db == null) {
+            if (conversationId == activeConversationId) {
+                _messages.update { it + ChatMessage(message.id, false, message.text, message.timestampLabel, reportUrl = message.reportUrl, reportHtml = message.reportHtml, reportImage = message.reportImage) }
+            }
+        } else {
+            // If history was deleted during the run, do not resurrect that conversation.
+            runCatching {
+                if (db.conversationDao().exists(conversationId)) db.messageDao().upsert(message)
+            }.onFailure {
+                _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "ذخیره گزارش Agent انجام نشد." else "Could not save Agent report."
+            }
+        }
+    }
+
     fun startAgentTask(requestText: String) {
         orchestrator?.let {
             val (providerLabel, _, modelLabel) = activeConnectionSummary()
@@ -1006,7 +1042,8 @@ class NovaStateHolder(
                 language = _settings.value.language,
                 model = _settings.value.selectedModel,
                 requireApprovalForRisky = _settings.value.automationRequireApproval,
-                providerId = _settings.value.aiProvider
+                providerId = _settings.value.aiProvider,
+                conversationId = activeConversationId
             )
             it.updateConnectionMeta(
                 providerLabel = providerLabel,
