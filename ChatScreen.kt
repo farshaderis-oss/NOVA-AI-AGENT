@@ -1,5 +1,7 @@
 package com.example.novaaiagent.feature.chat
 
+import com.example.novaaiagent.ui.components.NovaFilledIconButton as FilledIconButton
+
 import android.app.Activity
 import android.content.Context
 import android.content.ActivityNotFoundException
@@ -51,7 +53,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.example.novaaiagent.ui.components.NovaDropdownMenuItem as DropdownMenuItem
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.foundation.layout.Arrangement
@@ -90,8 +92,8 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Button
+import com.example.novaaiagent.ui.components.NovaOutlinedButton as OutlinedButton
+import com.example.novaaiagent.ui.components.NovaButton as Button
 import androidx.compose.material3.ButtonDefaults
 import com.example.novaaiagent.domain.model.AgentLifecycleState
 import com.example.novaaiagent.ui.theme.NovaRed
@@ -99,11 +101,11 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.novaaiagent.ui.components.NovaIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
+import com.example.novaaiagent.ui.components.NovaNavigationDrawerItem as NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -123,14 +125,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.data.NovaStateHolder
-import androidx.compose.foundation.clickable
+import com.example.novaaiagent.ui.components.novaClickable as clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.TextButton
+import com.example.novaaiagent.ui.components.NovaRadioButton as RadioButton
+import com.example.novaaiagent.ui.components.NovaTextButton as TextButton
 import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.ChatMessage
@@ -1236,7 +1238,7 @@ private fun NovaChatComposer(
                         IconButton(onClick = onDictation) {
                             Icon(Icons.Rounded.Mic, contentDescription = if (isFa) "تبدیل گفتار به متن" else "Dictate message")
                         }
-                        androidx.compose.material3.FilledIconButton(
+                        FilledIconButton(
                             onClick = if (hasDraft) onSend else onLiveVoice,
                             enabled = !hasDraft || canSend
                         ) {

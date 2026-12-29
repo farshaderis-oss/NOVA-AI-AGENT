@@ -1,5 +1,8 @@
 package com.example.novaaiagent.feature.chat
 
+import com.example.novaaiagent.ui.components.NovaSwitch as Switch
+import com.example.novaaiagent.ui.components.NovaActionSurface
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -77,7 +80,7 @@ fun NovaQuickTools(
 
 @Composable
 private fun QuickTile(modifier: Modifier, icon: ImageVector, label: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(20.dp),
+    NovaActionSurface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceVariant) {
         Column(Modifier.padding(vertical = 22.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -89,7 +92,7 @@ private fun QuickTile(modifier: Modifier, icon: ImageVector, label: String, onCl
 
 @Composable
 private fun QuickRow(icon: ImageVector, label: String, detail: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+    NovaActionSurface(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
