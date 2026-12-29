@@ -1,6 +1,8 @@
 package com.example.novaaiagent.core.ai
 
 import kotlinx.coroutines.CancellationException
+import com.example.novaaiagent.platform.tools.DiagnosticCheckResult
+import com.example.novaaiagent.platform.tools.SafeDiagnosticsContract
 
 /**
  * Pure-Kotlin offline command router for NOVA Core (`nova-core-basic`).
@@ -34,9 +36,9 @@ class NovaCoreEngine(
         val classified = classify(rawCommand)
         return try {
             when (classified.intent) {
-                OfflineIntent.BATTERY -> batteryStatus(isFa)
-                OfflineIntent.DEVICE -> deviceStatus(isFa)
-                OfflineIntent.NETWORK -> networkStatus(isFa)
+                OfflineIntent.BATTERY -> if (SafeDiagnosticsContract.authorize("battery") is DiagnosticCheckResult.Permitted) batteryStatus(isFa) else null
+                OfflineIntent.DEVICE -> if (SafeDiagnosticsContract.authorize("ram") is DiagnosticCheckResult.Permitted) deviceStatus(isFa) else null
+                OfflineIntent.NETWORK -> if (SafeDiagnosticsContract.authorize("network") is DiagnosticCheckResult.Permitted) networkStatus(isFa) else null
                 OfflineIntent.MEMORY -> memoryLookup?.invoke(classified.extractedQuery, isFa)
                 OfflineIntent.HELP -> buildOfflineHelp(isFa, hasMemory = memoryLookup != null)
                 OfflineIntent.UNKNOWN -> null
