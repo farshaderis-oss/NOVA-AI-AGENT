@@ -144,7 +144,7 @@ object ProviderSensitiveDataRedactor {
         .replace(querySecret) { it.groupValues[1] + "[REDACTED]" }
         .replace(bearerSecret) { it.groupValues[1] + "[REDACTED]" }
         .replace(apiKeyHeader) { it.groupValues[1] + "[REDACTED]" }
-            .replace(rawProviderToken, "[REDACTED]")
+        .replace(rawProviderToken, "[REDACTED]")
 }
 
 /**
