@@ -94,6 +94,33 @@ class Test_AgentOrchestrator {
         assertEquals(3, tool.calls)
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun disabledToolIsNotExecutedEvenWhenApprovalPolicyAllowsIt() = runTest {
+        val tool = FakeTool("sys_battery_status", ToolCategory.SYSTEM, RiskLevel.LOW)
+        val orchestrator = AgentOrchestrator(this, ToolRegistry(listOf(tool)), isToolEnabled = { false })
+        orchestrator.startTask("battery", AppLanguage.EN, "offline")
+        advanceUntilIdle()
+        assertEquals(0, tool.calls)
+        assertEquals(AgentLifecycleState.FAILED, orchestrator.state.value.lifecycle)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun disablingToolWhileAwaitingApprovalPreventsExecution() = runTest {
+        val tool = FakeTool("sys_battery_status", ToolCategory.SYSTEM, RiskLevel.HIGH)
+        var enabled = true
+        val orchestrator = AgentOrchestrator(this, ToolRegistry(listOf(tool)), isToolEnabled = { enabled })
+        orchestrator.startTask("battery", AppLanguage.EN, "offline")
+        runCurrent()
+        assertEquals(AgentLifecycleState.WAITING_APPROVAL, orchestrator.state.value.lifecycle)
+        enabled = false
+        orchestrator.approvePending()
+        advanceUntilIdle()
+        assertEquals(0, tool.calls)
+        assertEquals(AgentLifecycleState.FAILED, orchestrator.state.value.lifecycle)
+    }
+
     @Test
     fun lifecycleContainsAllTenRequiredStates() {
         val expected = setOf(
