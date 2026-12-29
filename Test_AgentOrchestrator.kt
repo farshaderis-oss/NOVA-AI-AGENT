@@ -11,6 +11,8 @@ import com.example.novaaiagent.agent.ToolRegistry
 import com.example.novaaiagent.core.ai.AiRequest
 import com.example.novaaiagent.core.ai.AiResult
 import com.example.novaaiagent.core.ai.GeminiApiProvider
+import com.example.novaaiagent.core.security.SecurityGuard
+import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.AgentLifecycleState
 import com.example.novaaiagent.domain.model.RiskLevel
 import com.example.novaaiagent.domain.model.ToolCategory
@@ -19,6 +21,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.advanceUntilIdle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -29,7 +33,8 @@ class Test_AgentOrchestrator {
     private class FakeTool(
         override val id: String,
         override val category: ToolCategory,
-        override val riskLevel: RiskLevel
+        override val riskLevel: RiskLevel,
+        private val fail: Boolean = false
     ) : ToolContract {
         override val name = id
         override val description = "Fake tool for unit test"
@@ -38,8 +43,55 @@ class Test_AgentOrchestrator {
         override val requiredPermissions = emptyList<String>()
         override val timeoutMs = 2000L
         override val supportsCancel = true
-        override suspend fun execute(input: ToolInput): ToolOutput =
-            ToolOutput(id, true, "موفق", "OK")
+        var calls = 0
+            private set
+        override suspend fun execute(input: ToolInput): ToolOutput {
+            calls++
+            if (fail) throw IllegalStateException("simulated failure")
+            return ToolOutput(id, true, "موفق", "OK")
+        }
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun securityGuardDeniesWithoutExecutingTool() = runTest {
+        val tool = FakeTool("sys_battery_status", ToolCategory.SYSTEM, RiskLevel.LOW)
+        val guard = SecurityGuard(mapOf(tool.id to tool.riskLevel))
+        guard.triggerEmergencyStop()
+        val orchestrator = AgentOrchestrator(this, ToolRegistry(listOf(tool)), securityGuard = guard)
+        orchestrator.startTask("battery", AppLanguage.EN, "offline")
+        advanceUntilIdle()
+        assertEquals(0, tool.calls)
+        assertEquals(AgentLifecycleState.FAILED, orchestrator.state.value.lifecycle)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun guardApprovalIsEnforcedEvenWhenToolReportsLowRisk() = runTest {
+        val tool = FakeTool("sys_battery_status", ToolCategory.SYSTEM, RiskLevel.LOW)
+        val guard = SecurityGuard(mapOf(tool.id to RiskLevel.HIGH))
+        val orchestrator = AgentOrchestrator(this, ToolRegistry(listOf(tool)), securityGuard = guard)
+        orchestrator.startTask("battery", AppLanguage.EN, "offline")
+        runCurrent()
+        assertEquals(AgentLifecycleState.WAITING_APPROVAL, orchestrator.state.value.lifecycle)
+        assertEquals(0, tool.calls)
+        orchestrator.approvePending()
+        advanceUntilIdle()
+        assertEquals(1, tool.calls)
+        assertEquals(AgentLifecycleState.COMPLETED, orchestrator.state.value.lifecycle)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test
+    fun repeatedToolExceptionsOpenCircuitAcrossRuns() = runTest {
+        val tool = FakeTool("sys_battery_status", ToolCategory.SYSTEM, RiskLevel.LOW, fail = true)
+        val orchestrator = AgentOrchestrator(this, ToolRegistry(listOf(tool)))
+        repeat(4) {
+            orchestrator.startTask("battery", AppLanguage.EN, "offline")
+            advanceUntilIdle()
+            assertEquals(AgentLifecycleState.FAILED, orchestrator.state.value.lifecycle)
+        }
+        assertEquals(3, tool.calls)
     }
 
     @Test
