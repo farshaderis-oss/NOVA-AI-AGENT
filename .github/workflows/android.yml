@@ -125,6 +125,7 @@ jobs:
           cp ScreenCapturePolicy.kt app/src/main/java/com/example/novaaiagent/platform/media/ScreenCapturePolicy.kt
           cp NovaNotificationListenerService.kt app/src/main/java/com/example/novaaiagent/platform/notifications/NovaNotificationListenerService.kt
           cp LocalInferenceEngine.kt app/src/main/java/com/example/novaaiagent/platform/localai/LocalInferenceEngine.kt
+          cp LocalModelDownloader.kt app/src/main/java/com/example/novaaiagent/platform/localai/LocalModelDownloader.kt
           cp ResourceGovernor.kt app/src/main/java/com/example/novaaiagent/platform/localai/ResourceGovernor.kt
           cp AdaptiveResourcePolicy.kt app/src/main/java/com/example/novaaiagent/platform/localai/AdaptiveResourcePolicy.kt
           cp NovaBackgroundWorker.kt app/src/main/java/com/example/novaaiagent/worker/NovaBackgroundWorker.kt
@@ -172,6 +173,8 @@ jobs:
           cp Test_MultiAgentRouter.kt app/src/test/java/com/example/novaaiagent/Test_MultiAgentRouter.kt
           cp Test_SafeUpdateVerifier.kt app/src/test/java/com/example/novaaiagent/Test_SafeUpdateVerifier.kt
           cp Test_DatabaseMigrationGuard.kt app/src/test/java/com/example/novaaiagent/Test_DatabaseMigrationGuard.kt
+          cp Test_DefaultGemma3Model.kt app/src/test/java/com/example/novaaiagent/Test_DefaultGemma3Model.kt
+          cp Test_LocalModelDownloader.kt app/src/test/java/com/example/novaaiagent/Test_LocalModelDownloader.kt
 
           echo "NOVA AI Agent v0.8.0-Pro structure assembled successfully."
 

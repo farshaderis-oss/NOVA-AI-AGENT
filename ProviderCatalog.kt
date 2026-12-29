@@ -38,7 +38,7 @@ object ProviderCatalog {
         ProviderCatalogEntry("nvidia_nim", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1", "meta/llama-3.3-70b-instruct", ProviderAuthKind.MANUAL_KEY_ONLY, "نیازمند کلید nvapi دستی", "Requires manual nvapi key"),
         ProviderCatalogEntry("ollama", "Ollama", "http://127.0.0.1:11434/v1", "llama3.2", ProviderAuthKind.LOCAL_OPTIONAL_KEY, "سرور محلی Ollama روی پورت 11434", "Local Ollama server on port 11434"),
         ProviderCatalogEntry("ollama_cloud", "Ollama Cloud", "https://ollama.com/v1", "gpt-oss:120b"),
-        ProviderCatalogEntry("local_mediapipe", "NOVA Core / On-device", "local://mediapipe", "nova-core-basic", ProviderAuthKind.ON_DEVICE, "اجرای آفلاین روی دستگاه (بدون اینترنت)", "Offline on-device inference (no internet)"),
+        ProviderCatalogEntry("local_mediapipe", "NOVA Core / On-device", "local://mediapipe", "gemma3-1b-it-mediapipe", ProviderAuthKind.ON_DEVICE, "اجرای آفلاین روی دستگاه (بدون اینترنت)", "Offline on-device inference (no internet)"),
         ProviderCatalogEntry("openai_api", "OpenAI API", "https://api.openai.com/v1", "gpt-4o-mini"),
         ProviderCatalogEntry("opencode_zen", "OpenCode Zen", "https://opencode.ai/zen/v1", "gpt-5-nano"),
         ProviderCatalogEntry("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openrouter/free", ProviderAuthKind.API_KEY, "دارای صف Failover خودکار و مدل‌های رایگان", "Auto-failover queue & free models"),
