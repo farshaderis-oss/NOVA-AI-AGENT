@@ -23,6 +23,10 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -229,8 +233,8 @@ fun ExpandedLiveViewOverlay(
 
     AnimatedVisibility(
         visible = monitor.isExpanded,
-        enter = fadeIn(tween(220)),
-        exit = fadeOut(tween(180)),
+        enter = scaleIn(tween(340, easing = FastOutSlowInEasing), initialScale = 0.82f, transformOrigin = TransformOrigin(0.5f, 0f)) + fadeIn(tween(240)),
+        exit = scaleOut(tween(300, easing = FastOutSlowInEasing), targetScale = 0.82f, transformOrigin = TransformOrigin(0.5f, 0f)) + fadeOut(tween(200)),
         modifier = modifier
     ) {
         Surface(
