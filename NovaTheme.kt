@@ -46,9 +46,9 @@ private val NovaDarkColors = darkColorScheme(
 )
 
 private val NovaLightColors = lightColorScheme(
-    primary = Color(0xFF4568D4),
+    primary = Color(0xFF5146AD),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE1E8FF),
+    primaryContainer = Color(0xFFE9E3FF),
     onPrimaryContainer = Color(0xFF14275D),
     secondary = Color(0xFF6856B8),
     onSecondary = Color(0xFFFFFFFF),
@@ -56,11 +56,11 @@ private val NovaLightColors = lightColorScheme(
     onSecondaryContainer = Color(0xFF281D58),
     tertiary = Color(0xFF167D70),
     onTertiary = Color(0xFFFFFFFF),
-    background = Color(0xFFF7F8FC),
+    background = Color(0xFFFAF8FC),
     onBackground = Color(0xFF191B22),
     surface = Color(0xFFFFFFFF),
     onSurface = Color(0xFF191B22),
-    surfaceVariant = Color(0xFFEEF0F7),
+    surfaceVariant = Color(0xFFF0EDF5),
     onSurfaceVariant = Color(0xFF596174),
     outline = Color(0xFFD7DBE6),
     outlineVariant = Color(0xFFE4E7EF),

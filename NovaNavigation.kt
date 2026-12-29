@@ -12,6 +12,8 @@ import androidx.navigation.compose.rememberNavController
 import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.feature.agent.AgentWorkspaceScreen
 import com.example.novaaiagent.feature.chat.ChatScreen
+import com.example.novaaiagent.feature.chat.NovaWebViewScreen
+import com.example.novaaiagent.feature.chat.NovaConnectionsScreen
 import com.example.novaaiagent.feature.history.HistoryScreen
 import com.example.novaaiagent.feature.localmodels.LocalModelsScreen
 import com.example.novaaiagent.feature.memory.MemoryScreen
@@ -62,7 +64,20 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                 onOpenTools = { navController.navigateSingleTop(NovaRoutes.TOOLS) },
                 onOpenMemory = { navController.navigateSingleTop(NovaRoutes.MEMORY) },
                 onOpenHistory = { navController.navigateSingleTop(NovaRoutes.HISTORY) },
-                onOpenSettings = { navController.navigateSingleTop(NovaRoutes.SETTINGS) }
+                onOpenSettings = { navController.navigateSingleTop(NovaRoutes.SETTINGS) },
+                onOpenWebView = { navController.navigateSingleTop(NovaRoutes.WEB_VIEW) },
+                onOpenConnections = { navController.navigateSingleTop(NovaRoutes.CONNECTIONS) }
+            )
+        }
+        composable(NovaRoutes.WEB_VIEW) {
+            NovaWebViewScreen(language = settings.language, onBack = { navController.safePopBack() })
+        }
+        composable(NovaRoutes.CONNECTIONS) {
+            NovaConnectionsScreen(
+                language = settings.language,
+                onBack = { navController.safePopBack() },
+                onOpenWeb = { navController.navigateSingleTop(NovaRoutes.WEB_VIEW) },
+                onOpenProviders = { navController.navigateSingleTop(NovaRoutes.PROVIDERS) }
             )
         }
         composable(NovaRoutes.AGENT_WORKSPACE) {

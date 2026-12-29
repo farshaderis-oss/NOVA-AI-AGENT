@@ -143,7 +143,7 @@ data class HistoryRecord(
 )
 
 data class NovaSettingsState(
-    val isDarkTheme: Boolean = true,
+    val isDarkTheme: Boolean = false,
     val language: AppLanguage = AppLanguage.FA,
     val aiProvider: String = "openrouter",
     val selectedModel: String = "openrouter/free",

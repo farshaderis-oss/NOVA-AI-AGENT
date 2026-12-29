@@ -1,6 +1,12 @@
 package com.example.novaaiagent.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,31 +40,40 @@ import com.example.novaaiagent.ui.theme.NovaTeal
 import com.example.novaaiagent.ui.theme.NovaViolet
 
 @Composable
-fun NovaLogoMark(modifier: Modifier = Modifier) {
+fun NovaLogoMark(modifier: Modifier = Modifier, animated: Boolean = false) {
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(30.dp)
-                .clip(CircleShape)
-                .background(Brush.linearGradient(listOf(NovaBlue, NovaViolet))),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.AutoAwesome,
-                contentDescription = "NOVA Logo",
-                tint = Color.White,
-                modifier = Modifier.size(17.dp)
+        val shift = if (animated) {
+            val transition = rememberInfiniteTransition(label = "nova crystal")
+            val x by transition.animateFloat(
+                initialValue = -2f, targetValue = 2f,
+                animationSpec = infiniteRepeatable(tween(1900, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+                label = "crystal sway"
             )
+            x
+        } else 0f
+        Canvas(Modifier.offset(x = shift.dp).size(36.dp)) {
+            fun facet(color: Color, vararg points: Pair<Float, Float>) {
+                val path = Path().apply {
+                    moveTo(points[0].first * size.width, points[0].second * size.height)
+                    points.drop(1).forEach { lineTo(it.first * size.width, it.second * size.height) }
+                    close()
+                }
+                drawPath(path, color)
+            }
+            facet(Color(0xFF3C4BBA), 0.06f to 0.95f, 0.12f to 0.25f, 0.36f to 0.08f, 0.69f to 0.50f, 0.87f to 0.04f, 0.94f to 0.68f, 0.70f to 0.94f, 0.35f to 0.47f)
+            facet(Color(0xFF8FA7FF), 0.12f to 0.25f, 0.36f to 0.08f, 0.35f to 0.47f)
+            facet(Color(0xFF5C69DA), 0.06f to 0.95f, 0.12f to 0.25f, 0.35f to 0.47f)
+            facet(Color(0xFFB8C6FF), 0.36f to 0.08f, 0.69f to 0.50f, 0.35f to 0.47f)
+            facet(Color(0xFF7763D8), 0.35f to 0.47f, 0.69f to 0.50f, 0.70f to 0.94f)
+            facet(Color(0xFFA68DFB), 0.69f to 0.50f, 0.87f to 0.04f, 0.94f to 0.68f)
+            facet(Color(0xFF4537A7), 0.69f to 0.50f, 0.94f to 0.68f, 0.70f to 0.94f)
         }
-        Text(
-            text = "NOVA",
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onBackground
-        )
+        Text("NOVA", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onBackground)
     }
 }
 
