@@ -460,13 +460,17 @@ fun ChatScreen(
                             onOpenAgent(inputText)
                         }
                     )
-                    if (capabilities.liveVoice) NavigationDrawerItem(
+                    NavigationDrawerItem(
                         label = { Text(if (isFa) "مکالمه صوتی زنده" else "Live Voice") },
                         icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
                         selected = false,
                         onClick = {
-                            scope.launch { drawerState.close() }
-                            onOpenVoice()
+                            if (capabilities.liveVoice) {
+                                scope.launch { drawerState.close() }
+                                onOpenVoice()
+                            } else {
+                                Toast.makeText(context, if (isFa) "مکالمه صوتی برای مدل فعلی در دسترس نیست." else "Live voice is unavailable for this model.", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     )
                     NavigationDrawerItem(
@@ -1259,16 +1263,16 @@ private fun NovaChatComposer(
                                 }
                             )
                         }
-                        if (dictationEnabled) IconButton(onClick = onDictation) {
+                        IconButton(onClick = onDictation, enabled = dictationEnabled) {
                             Icon(Icons.Rounded.Mic, contentDescription = if (isFa) "تبدیل گفتار به متن" else "Dictate message")
                         }
                         androidx.compose.material3.FilledIconButton(
-                            onClick = if (hasDraft || !liveVoiceEnabled) onSend else onLiveVoice,
-                            enabled = if (hasDraft || !liveVoiceEnabled) canSend else true
+                            onClick = if (hasDraft) onSend else onLiveVoice,
+                            enabled = if (hasDraft) canSend else liveVoiceEnabled
                         ) {
                             Icon(
-                                if (hasDraft || !liveVoiceEnabled) Icons.Rounded.ArrowUpward else Icons.Rounded.GraphicEq,
-                                contentDescription = if (hasDraft || !liveVoiceEnabled) {
+                                if (hasDraft) Icons.Rounded.ArrowUpward else Icons.Rounded.GraphicEq,
+                                contentDescription = if (hasDraft) {
                                     if (isFa) "ارسال پیام" else "Send message"
                                 } else {
                                     if (isFa) "مکالمه صوتی زنده" else "Live voice"
