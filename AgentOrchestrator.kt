@@ -19,6 +19,7 @@ import com.example.novaaiagent.domain.model.LiveMonitorState
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -59,7 +60,7 @@ class AgentOrchestrator(
     private val agentDao: AgentDao? = null,
     private val providerRegistry: ProviderRegistry? = null,
     private val secureStorage: SecureStorageManager? = null,
-    private val securityGuard: SecurityGuard? = null
+    private val securityGuard: SecurityGuard = SecurityGuard(toolRegistry.all().associate { it.id to it.riskLevel })
 ) {
     private val _state = MutableStateFlow(AgentTaskState())
     val state: StateFlow<AgentTaskState> = _state.asStateFlow()
@@ -79,7 +80,7 @@ class AgentOrchestrator(
     private var lastProviderId: String? = null
     private var lastModel: String = "gemini-2.5-flash"
     private var lastConversationId: String? = null
-    private val toolCircuitBreaker = CircuitBreaker()
+    private val toolCircuitBreakers = mutableMapOf<String, CircuitBreaker>()
 
     fun startTask(
         userRequest: String,
@@ -166,7 +167,10 @@ class AgentOrchestrator(
 
                 // Stage 4 & 5: Policy & User Approval Gate
                 val policy = RiskPolicyEngine.evaluate(tool.riskLevel, requireApprovalForRisky, promptContext = lastRequest)
-                if (policy != PolicyDecision.ALLOW) {
+                val initialGuardDecision = securityGuard.evaluateAction(tool.id, requireApprovalForRisky = requireApprovalForRisky)
+                var stepApproved = false
+                if (initialGuardDecision != GuardDecision.DENY &&
+                    (policy != PolicyDecision.ALLOW || initialGuardDecision == GuardDecision.REQUIRE_APPROVAL)) {
                     currentSteps = updateStep(currentSteps, stepNum, AgentLifecycleState.WAITING_APPROVAL, null)
                     _state.update {
                         it.copy(
@@ -197,6 +201,7 @@ class AgentOrchestrator(
                         cancelAll()
                         return@launch
                     }
+                    stepApproved = true
                 }
 
                 // Stage 6–8: Isolated Execution + Timeout + ResultValidator
@@ -229,12 +234,16 @@ class AgentOrchestrator(
                     isTyping = true
                 )
                 val stepStartMs = System.currentTimeMillis()
-                                val guardDecision = securityGuard?.evaluateAction(
+                val guardDecision = securityGuard.evaluateAction(
                     actionId = tool.id,
-                    contextDetail = lastRequest.take(80),
                     requireApprovalForRisky = requireApprovalForRisky
-                ) ?: GuardDecision.ALLOW
-                val rawOutput = if (guardDecision == GuardDecision.DENY) {
+                )
+                val breaker = toolCircuitBreakers.getOrPut(tool.id) { CircuitBreaker() }
+                val denied = initialGuardDecision == GuardDecision.DENY ||
+                    guardDecision == GuardDecision.DENY ||
+                    (guardDecision == GuardDecision.REQUIRE_APPROVAL && !stepApproved)
+                val circuitOpen = !denied && !breaker.allowRequest()
+                val rawOutput = if (denied) {
                     ToolOutput(
                         toolId = tool.id,
                         success = false,
@@ -242,19 +251,29 @@ class AgentOrchestrator(
                         summaryEn = "Tool execution blocked by NOVA SecurityGuard.",
                         errorCode = "SECURITY_GUARD_DENIED"
                     )
-                } else withTimeoutOrNull(tool.timeoutMs) {
-                    tool.execute(toolInput)
-                } ?: ToolOutput(
-                    toolId = tool.id,
-                    success = false,
-                    summaryFa = "اجرای ابزار به دلیل تایم‌اوت (${tool.timeoutMs}ms) متوقف شد.",
-                    summaryEn = "Tool timed out after ${tool.timeoutMs}ms.",
-                    errorCode = "TIMEOUT"
-                )
+                } else if (circuitOpen) {
+                    ToolOutput(tool.id, false, "ابزار پس از خطاهای متوالی موقتاً متوقف است.", "Tool temporarily blocked after repeated failures.", errorCode = "CIRCUIT_OPEN")
+                } else try {
+                    withTimeoutOrNull(tool.timeoutMs) {
+                        tool.execute(toolInput)
+                    } ?: ToolOutput(
+                        toolId = tool.id,
+                        success = false,
+                        summaryFa = "اجرای ابزار به دلیل تایم‌اوت (${tool.timeoutMs}ms) متوقف شد.",
+                        summaryEn = "Tool timed out after ${tool.timeoutMs}ms.",
+                        errorCode = "TIMEOUT"
+                    )
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    ToolOutput(tool.id, false, "اجرای ابزار با خطا مواجه شد.", "Tool execution failed.", errorCode = "TOOL_EXECUTION_FAILED")
+                }
 
                 val stepDurationMs = (System.currentTimeMillis() - stepStartMs).coerceAtLeast(1L)
                 val validated = ResultValidator.validate(tool, rawOutput)
-                if (validated.success) toolCircuitBreaker.recordSuccess() else toolCircuitBreaker.recordFailure()
+                if (!denied && !circuitOpen) {
+                    if (validated.success) breaker.recordSuccess() else breaker.recordFailure()
+                }
                 // The monitor retains a bounded visual result locally; do not pass it into history or provider summaries.
                 if (tool.id == "web_fetch_preview") {
                     if (validated.success) {
@@ -374,7 +393,6 @@ class AgentOrchestrator(
         approvalDeferred = null
         pauseGate?.cancel()
         pauseGate = null
-        toolCircuitBreaker.recordSuccess()
         runJob?.cancel()
         timerJob?.cancel()
         if (_state.value.lifecycle != AgentLifecycleState.IDLE &&
