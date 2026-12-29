@@ -52,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.core.ai.ProviderAuthKind
 import com.example.novaaiagent.core.ai.ProviderCatalog
 import com.example.novaaiagent.core.ai.ProviderCatalogEntry
+import com.example.novaaiagent.core.ai.ProviderConnectionStatus
 import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.ui.theme.NovaGreen
@@ -68,6 +69,7 @@ fun ProvidersScreen(
     val isFa = language == AppLanguage.FA
     val settings by stateHolder.settings.collectAsStateWithLifecycle()
     val connectionMessage by stateHolder.connectionMessage.collectAsStateWithLifecycle()
+    val providerConnectionStatuses by stateHolder.providerConnectionStatuses.collectAsStateWithLifecycle()
     val providerConfigs by stateHolder.providerConfigs.collectAsStateWithLifecycle()
     val providerModels by stateHolder.providerModels.collectAsStateWithLifecycle()
     val modelFetchInProgress by stateHolder.modelFetchInProgress.collectAsStateWithLifecycle()
@@ -329,7 +331,25 @@ fun ProvidersScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (connectionMessage.isNotBlank()) {
+                val liveStatus = providerConnectionStatuses[entry.id] ?: ProviderConnectionStatus.NOT_TESTED
+                val liveStatusLabel = when (liveStatus) {
+                    ProviderConnectionStatus.NOT_TESTED -> if (isFa) "اتصال بررسی نشده" else "Not tested"
+                    ProviderConnectionStatus.NOT_CONFIGURED -> if (isFa) "کلید یا تنظیمات ثبت نشده" else "Not configured"
+                    ProviderConnectionStatus.CONNECTING -> if (isFa) "در حال اتصال…" else "Connecting…"
+                    ProviderConnectionStatus.CONNECTED -> if (isFa) "اتصال واقعی موفق" else "Connected"
+                    ProviderConnectionStatus.AUTHENTICATION_FAILED -> if (isFa) "خطای احراز هویت" else "Authentication failed"
+                    ProviderConnectionStatus.RATE_LIMITED -> if (isFa) "محدودیت درخواست" else "Rate limited"
+                    ProviderConnectionStatus.NETWORK_UNAVAILABLE -> if (isFa) "شبکه در دسترس نیست" else "Network unavailable"
+                    ProviderConnectionStatus.SERVER_UNAVAILABLE -> if (isFa) "سرور در دسترس نیست" else "Server unavailable"
+                    ProviderConnectionStatus.CONFIGURATION_ERROR -> if (isFa) "خطای تنظیمات" else "Configuration error"
+                    ProviderConnectionStatus.UNKNOWN_ERROR -> if (isFa) "خطای نامشخص" else "Unknown error"
+                }
+                Text(
+                    text = liveStatusLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (liveStatus == ProviderConnectionStatus.CONNECTED) NovaGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (connectionMessage.isNotBlank() && settings.aiProvider == entry.id) {
                     Text(
                         text = connectionMessage,
                         style = MaterialTheme.typography.bodySmall,
