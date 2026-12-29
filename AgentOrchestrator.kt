@@ -4,6 +4,8 @@ import com.example.novaaiagent.core.ai.AiRequest
 import com.example.novaaiagent.core.ai.AiResult
 import com.example.novaaiagent.core.ai.ProviderRegistry
 import com.example.novaaiagent.core.security.SecureStorageManager
+import com.example.novaaiagent.core.security.GuardDecision
+import com.example.novaaiagent.core.security.SecurityGuard
 import com.example.novaaiagent.data.local.AgentDao
 import com.example.novaaiagent.data.local.AgentRunEntity
 import com.example.novaaiagent.data.local.AgentStepEntity
@@ -56,7 +58,8 @@ class AgentOrchestrator(
     private val toolRegistry: ToolRegistry,
     private val agentDao: AgentDao? = null,
     private val providerRegistry: ProviderRegistry? = null,
-    private val secureStorage: SecureStorageManager? = null
+    private val secureStorage: SecureStorageManager? = null,
+    private val securityGuard: SecurityGuard? = null
 ) {
     private val _state = MutableStateFlow(AgentTaskState())
     val state: StateFlow<AgentTaskState> = _state.asStateFlow()
@@ -76,6 +79,7 @@ class AgentOrchestrator(
     private var lastProviderId: String? = null
     private var lastModel: String = "gemini-2.5-flash"
     private var lastConversationId: String? = null
+    private val toolCircuitBreaker = CircuitBreaker()
 
     fun startTask(
         userRequest: String,
@@ -225,7 +229,20 @@ class AgentOrchestrator(
                     isTyping = true
                 )
                 val stepStartMs = System.currentTimeMillis()
-                val rawOutput = withTimeoutOrNull(tool.timeoutMs) {
+                                val guardDecision = securityGuard?.evaluateAction(
+                    actionId = tool.id,
+                    contextDetail = lastRequest.take(80),
+                    requireApprovalForRisky = requireApprovalForRisky
+                ) ?: GuardDecision.ALLOW
+                val rawOutput = if (guardDecision == GuardDecision.DENY) {
+                    ToolOutput(
+                        toolId = tool.id,
+                        success = false,
+                        summaryFa = "اجرای ابزار توسط لایه امنیتی NOVA متوقف شد.",
+                        summaryEn = "Tool execution blocked by NOVA SecurityGuard.",
+                        errorCode = "SECURITY_GUARD_DENIED"
+                    )
+                } else withTimeoutOrNull(tool.timeoutMs) {
                     tool.execute(toolInput)
                 } ?: ToolOutput(
                     toolId = tool.id,
@@ -237,6 +254,7 @@ class AgentOrchestrator(
 
                 val stepDurationMs = (System.currentTimeMillis() - stepStartMs).coerceAtLeast(1L)
                 val validated = ResultValidator.validate(tool, rawOutput)
+                if (validated.success) toolCircuitBreaker.recordSuccess() else toolCircuitBreaker.recordFailure()
                 // The monitor retains a bounded visual result locally; do not pass it into history or provider summaries.
                 if (tool.id == "web_fetch_preview") {
                     if (validated.success) {
@@ -356,6 +374,7 @@ class AgentOrchestrator(
         approvalDeferred = null
         pauseGate?.cancel()
         pauseGate = null
+        toolCircuitBreaker.recordSuccess()
         runJob?.cancel()
         timerJob?.cancel()
         if (_state.value.lifecycle != AgentLifecycleState.IDLE &&
