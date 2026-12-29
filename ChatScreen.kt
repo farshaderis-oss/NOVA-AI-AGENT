@@ -1,6 +1,28 @@
 package com.example.novaaiagent.feature.chat
 
 import android.app.Activity
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.provider.OpenableColumns
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.os.Build
@@ -182,14 +204,29 @@ fun ChatScreen(
     var inputText by rememberSaveable { mutableStateOf("") }
     var showQuickTools by rememberSaveable { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
-    var pendingAttachment by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    var pendingAttachmentUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+    fun addAttachments(uris: List<Uri>) {
+        val combined = (pendingAttachmentUris + uris.map { it.toString() }).distinct()
+        pendingAttachmentUris = ArrayList(combined.take(MAX_DRAFT_ATTACHMENTS))
+        if (combined.size > MAX_DRAFT_ATTACHMENTS) {
+            Toast.makeText(context, if (isFa) "حداکثر ۱۲ پیوست در هر پیام" else "Up to 12 attachments per message", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val attachmentDetails by produceState<List<DraftAttachment>>(emptyList(), pendingAttachmentUris, isFa) {
+        val snapshot = pendingAttachmentUris.toList()
+        value = withContext(Dispatchers.IO) {
+            snapshot.map { readDraftAttachment(context, it, isFa) }
+        }
+    }
+    val attachmentsReady = attachmentDetails.map { it.uri } == pendingAttachmentUris
+
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success ->
-        if (success && pendingCameraUri != null) {
-            pendingAttachment = if (isFa) "عکس دوربین پیوست شد" else "Camera photo attached"
-        }
+        if (success) pendingCameraUri?.let { addAttachments(listOf(it)) }
+        pendingCameraUri = null
     }
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -199,13 +236,13 @@ fun ChatScreen(
             pendingCameraUri = uri
             cameraLauncher.launch(uri)
         } else {
-            pendingAttachment = if (isFa) "مجوز دوربین رد شد" else "Camera permission denied"
+            Toast.makeText(context, if (isFa) "مجوز دوربین رد شد" else "Camera permission denied", Toast.LENGTH_SHORT).show()
         }
     }
     var showRoleDialog by remember { mutableStateOf(false) }
     var lastBackPressMillis by remember { mutableLongStateOf(0L) }
 
-    BackHandler(enabled = true) {
+    BackHandler(enabled = !keyboardVisible || showQuickTools || drawerState.isOpen || (liveMonitor.isVisible && liveMonitor.isExpanded)) {
         when {
             showQuickTools -> showQuickTools = false
             drawerState.isOpen -> {
@@ -232,20 +269,12 @@ fun ChatScreen(
     }
 
     val imagePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
-    ) { uri ->
-        if (uri != null) {
-            pendingAttachment = if (isFa) "تصویر پیوست شد" else "Image attached"
-        }
-    }
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> addAttachments(uris) }
 
     val filePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            pendingAttachment = if (isFa) "فایل پیوست شد" else "File attached"
-        }
-    }
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris -> addAttachments(uris) }
 
     if (showScheduleDialog) {
         AlertDialog(
@@ -512,6 +541,7 @@ fun ChatScreen(
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background)
                     .padding(padding)
+                    .consumeWindowInsets(padding)
                     .imePadding()
                     .navigationBarsPadding()
             ) {
@@ -805,62 +835,28 @@ fun ChatScreen(
                 }
                 }
 
-                Surface(
-                    color = MaterialTheme.colorScheme.background,
-                    tonalElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp)) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(28.dp),
-                            tonalElevation = 3.dp,
-                            shadowElevation = 2.dp,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                        pendingAttachment?.let { label ->
-                            StatusPill(
-                                text = label,
-                                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(bottom = 8.dp)
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            IconButton(onClick = { showQuickTools = true }) {
-                                Icon(Icons.Rounded.Add, contentDescription = if (isFa) "افزودن ابزار" else "Add tools", tint = MaterialTheme.colorScheme.primary)
-                            }
-                            OutlinedTextField(
-                                value = inputText,
-                                onValueChange = { inputText = it },
-                                placeholder = { Text(if (isFa) "پیام بنویسید…" else "Message NOVA…", maxLines = 1) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(24.dp),
-                                maxLines = 4
-                            )
-                            IconButton(onClick = onOpenVoice) {
-                                Icon(Icons.Rounded.Mic, contentDescription = if (isFa) "صدا" else "Voice")
-                            }
-                            androidx.compose.material3.FilledIconButton(
-                                onClick = {
-                                    if (inputText.isNotBlank() || pendingAttachment != null) {
-                                        stateHolder.sendUserMessage(inputText, pendingAttachment)
-                                        inputText = ""
-                                        pendingAttachment = null
-                                    }
-                                },
-                                enabled = inputText.isNotBlank() || pendingAttachment != null
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = if (isFa) "ارسال پیام" else "Send message")
-                            }
-                        }
+                NovaChatComposer(
+                    inputText = inputText,
+                    onInputChange = { inputText = it },
+                    keyboardVisible = keyboardVisible,
+                    attachmentUris = pendingAttachmentUris,
+                    attachments = attachmentDetails,
+                    attachmentsReady = attachmentsReady,
+                    isFa = isFa,
+                    onAdd = { showQuickTools = true },
+                    onRemove = { uri ->
+                        pendingAttachmentUris = ArrayList(pendingAttachmentUris.filterNot { it == uri })
+                    },
+                    onVoice = onOpenVoice,
+                    onSend = {
+                        if (attachmentsReady && (inputText.isNotBlank() || pendingAttachmentUris.isNotEmpty())) {
+                            val label = attachmentDetails.takeIf { it.isNotEmpty() }?.joinToString(" • ") { it.name }
+                            stateHolder.sendUserMessage(inputText, label)
+                            inputText = ""
+                            pendingAttachmentUris = arrayListOf()
                         }
                     }
-                }
+                )
             }
         }
     }
@@ -874,7 +870,7 @@ fun ChatScreen(
         NovaQuickTools(
             isFa = isFa, memoryEnabled = settings.memoryEnabled,
             onDismiss = { showQuickTools = false },
-            onPhoto = { showQuickTools = false; imagePicker.launch("image/*") },
+            onPhoto = { showQuickTools = false; imagePicker.launch(arrayOf("image/*")) },
             onCamera = {
                 showQuickTools = false
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
@@ -1032,6 +1028,201 @@ private fun ChatBubble(message: ChatMessage) {
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+    }
+}
+
+
+private const val MAX_DRAFT_ATTACHMENTS = 12
+
+private data class DraftAttachment(val uri: String, val name: String, val isImage: Boolean)
+
+private fun readDraftAttachment(context: Context, uriString: String, isFa: Boolean): DraftAttachment {
+    val uri = Uri.parse(uriString)
+    val resolver = context.contentResolver
+    val mime = runCatching { resolver.getType(uri) }.getOrNull()
+    val name = runCatching {
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()?.takeIf { it.isNotBlank() }
+    val isImage = mime?.startsWith("image/") == true ||
+        ((mime == null || mime == "application/octet-stream") &&
+            name?.substringAfterLast('.')?.lowercase() in setOf("jpg", "jpeg", "png", "webp", "gif", "heic"))
+    return DraftAttachment(uriString, name ?: if (isImage) {
+        if (isFa) "تصویر" else "Image"
+    } else {
+        if (isFa) "فایل" else "File"
+    }, isImage)
+}
+
+// Only a small, sampled local preview is decoded. No media is uploaded by this function.
+private fun decodeDraftThumbnail(context: Context, uriString: String): Bitmap? = runCatching {
+    val uri = Uri.parse(uriString)
+    val resolver = context.contentResolver
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val thumbnail = runCatching { resolver.loadThumbnail(uri, android.util.Size(320, 320), null) }.getOrNull()
+        if (thumbnail != null) return@runCatching thumbnail
+    }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+    var sample = 1
+    while (bounds.outWidth / sample > 320 || bounds.outHeight / sample > 320) sample *= 2
+    resolver.openInputStream(uri)?.use {
+        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample })
+    }
+}.getOrNull()
+
+@Composable
+private fun NovaChatComposer(
+    inputText: String,
+    onInputChange: (String) -> Unit,
+    keyboardVisible: Boolean,
+    attachmentUris: List<String>,
+    attachments: List<DraftAttachment>,
+    attachmentsReady: Boolean,
+    isFa: Boolean,
+    onAdd: () -> Unit,
+    onRemove: (String) -> Unit,
+    onVoice: () -> Unit,
+    onSend: () -> Unit
+) {
+    val sideMargin by animateDpAsState(if (keyboardVisible) 10.dp else 24.dp, label = "composerMargin")
+    val verticalPadding by animateDpAsState(if (keyboardVisible) 7.dp else 3.dp, label = "composerPadding")
+    val radius by animateDpAsState(if (attachmentUris.isNotEmpty()) 20.dp else 26.dp, label = "composerShape")
+    val colors = MaterialTheme.colorScheme
+    val canSend = attachmentsReady && (inputText.isNotBlank() || attachmentUris.isNotEmpty())
+    Surface(
+        color = colors.background,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Surface(
+            color = colors.surface,
+            shape = RoundedCornerShape(radius),
+            tonalElevation = 2.dp,
+            shadowElevation = 2.dp,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = sideMargin, vertical = 7.dp)
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 5.dp, vertical = verticalPadding)) {
+                if (attachmentUris.isNotEmpty()) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(attachmentUris, key = { it }) { uri ->
+                            val detail = attachments.firstOrNull { it.uri == uri }
+                            DraftAttachmentCard(
+                                uri = uri,
+                                detail = detail,
+                                expanded = keyboardVisible,
+                                isFa = isFa,
+                                onRemove = { onRemove(uri) }
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (isFa) "پیش‌نمایش محلی است؛ فعلاً محتوای فایل به مدل ارسال نمی‌شود." else "Local preview; file contents are not sent to the model yet.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    IconButton(onClick = onAdd) {
+                        Icon(Icons.Rounded.Add, contentDescription = if (isFa) "افزودن" else "Add", tint = colors.primary)
+                    }
+                    BasicTextField(
+                        value = inputText,
+                        onValueChange = onInputChange,
+                        modifier = Modifier.weight(1f).padding(vertical = 5.dp),
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.onSurface),
+                        cursorBrush = SolidColor(colors.primary),
+                        maxLines = 4,
+                        decorationBox = { inner ->
+                            Box(modifier = Modifier.heightIn(min = 28.dp), contentAlignment = Alignment.CenterStart) {
+                                if (inputText.isEmpty()) {
+                                    Text(
+                                        if (isFa) "پیام به نوا…" else "Message NOVA…",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = colors.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                inner()
+                            }
+                        }
+                    )
+                    IconButton(onClick = onVoice) {
+                        Icon(Icons.Rounded.Mic, contentDescription = if (isFa) "صدا" else "Voice")
+                    }
+                    androidx.compose.material3.FilledIconButton(
+                        onClick = onSend,
+                        enabled = canSend
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = if (isFa) "ارسال پیام" else "Send message")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DraftAttachmentCard(
+    uri: String,
+    detail: DraftAttachment?,
+    expanded: Boolean,
+    isFa: Boolean,
+    onRemove: () -> Unit
+) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val name = detail?.name ?: if (isFa) "در حال آماده‌سازی…" else "Preparing…"
+    val height = if (expanded) 100.dp else 64.dp
+    val thumbnail by produceState<Bitmap?>(null, uri, detail?.isImage) {
+        value = if (detail?.isImage == true) withContext(Dispatchers.IO) {
+            decodeDraftThumbnail(context, uri)
+        } else null
+    }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = colors.surfaceVariant,
+        modifier = Modifier.width(if (detail?.isImage == true) height else 152.dp).height(height)
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            val bitmap = thumbnail
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp))
+                )
+            } else {
+                Column(
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 9.dp, end = 32.dp, bottom = 7.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(if (detail?.isImage == true) Icons.Rounded.Image else Icons.Rounded.AttachFile,
+                        contentDescription = null, tint = colors.primary, modifier = Modifier.size(20.dp))
+                    Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            Surface(
+                color = colors.surface.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.align(Alignment.TopEnd).padding(2.dp).size(40.dp)
+            ) {
+                IconButton(onClick = onRemove) {
+                    Icon(Icons.Rounded.Close, contentDescription = if (isFa) "حذف $name" else "Remove $name", modifier = Modifier.size(18.dp))
                 }
             }
         }
