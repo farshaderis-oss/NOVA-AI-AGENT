@@ -13,6 +13,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.text.BasicTextField
@@ -49,7 +52,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.rounded.MoreVert
@@ -71,6 +73,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -108,12 +111,12 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -544,49 +547,55 @@ fun ChatScreen(
             }
         }
     ) {
+        val headerHeight = 64.dp
+        val headerLayoutDirection = LocalLayoutDirection.current
+        val chatListState = rememberLazyListState()
+        val hasScrolled by remember { derivedStateOf { chatListState.firstVisibleItemIndex > 0 || chatListState.firstVisibleItemScrollOffset > 0 } }
+        val logoTopPadding by animateDpAsState(if (hasScrolled) 0.dp else 3.dp, label = "floating logo position")
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                CenterAlignedTopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        scrolledContainerColor = MaterialTheme.colorScheme.background
-                    ),
-                    navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Rounded.Menu, contentDescription = if (isFa) "منو" else "Menu")
+                // No Surface or gesture handler on this header: the gaps stay transparent
+                // and the chat underneath receives taps and vertical swipes there.
+                Box(Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets).height(headerHeight)) {
+                    IconButton(modifier = Modifier.align(Alignment.CenterStart), onClick = { scope.launch { drawerState.open() } }) {
+                        Icon(Icons.Rounded.Menu, contentDescription = if (isFa) "منو" else "Menu")
+                    }
+                    NovaLogoMark(modifier = Modifier.align(Alignment.TopCenter).padding(top = logoTopPadding).clickable(onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView", onClick = onOpenWebView), animated = true, active = novaWorking, markSize = 58.dp, showWordmark = false)
+                    Box(Modifier.align(Alignment.CenterEnd)) {
+                        IconButton(onClick = { showTopMenu = true }) {
+                            Icon(Icons.Rounded.MoreVert, contentDescription = if (isFa) "گزینه‌ها" else "Options")
                         }
-                    },
-                    title = { NovaLogoMark(modifier = Modifier.clickable(onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView", onClick = onOpenWebView), animated = true, active = novaWorking, markSize = 58.dp, showWordmark = false) },
-                    actions = {
-                        Box {
-                            IconButton(onClick = { showTopMenu = true }) {
-                                Icon(Icons.Rounded.MoreVert, contentDescription = if (isFa) "گزینه‌ها" else "Options")
-                            }
-                            DropdownMenu(expanded = showTopMenu, onDismissRequest = { showTopMenu = false }) {
-                                DropdownMenuItem(text = { Text(if (isFa) "مرورگر داخلی" else "WebView") }, onClick = { showTopMenu = false; onOpenWebView() })
-                                DropdownMenuItem(text = { Text(if (isFa) "فضای Agent" else "Agent Work") }, onClick = { showTopMenu = false; onOpenAgent("") })
-                                DropdownMenuItem(text = { Text(if (isFa) "اتصالات" else "Connections") }, onClick = { showTopMenu = false; onOpenConnections() })
-                                DropdownMenuItem(text = { Text(if (isFa) "نقش Agent" else "Agent role") }, onClick = { showTopMenu = false; showRoleDialog = true })
-                                DropdownMenuItem(text = { Text(if (isFa) "تنظیمات" else "Settings") }, onClick = { showTopMenu = false; onOpenSettings() })
-                                HorizontalDivider()
-                                DropdownMenuItem(
-                                    text = { Text("${settings.selectedModel} • ${totalTokensUsed} tok") },
-                                    onClick = { showTopMenu = false; onOpenProviders() }
-                                )
-                                DropdownMenuItem(text = { Text(if (isFa) connectionStatus.labelFa else connectionStatus.labelEn) },
-                                    onClick = { showTopMenu = false; onOpenProviders() })
-                            }
+                        DropdownMenu(expanded = showTopMenu, onDismissRequest = { showTopMenu = false }) {
+                            DropdownMenuItem(text = { Text(if (isFa) "مرورگر داخلی" else "WebView") }, onClick = { showTopMenu = false; onOpenWebView() })
+                            DropdownMenuItem(text = { Text(if (isFa) "فضای Agent" else "Agent Work") }, onClick = { showTopMenu = false; onOpenAgent("") })
+                            DropdownMenuItem(text = { Text(if (isFa) "اتصالات" else "Connections") }, onClick = { showTopMenu = false; onOpenConnections() })
+                            DropdownMenuItem(text = { Text(if (isFa) "نقش Agent" else "Agent role") }, onClick = { showTopMenu = false; showRoleDialog = true })
+                            DropdownMenuItem(text = { Text(if (isFa) "تنظیمات" else "Settings") }, onClick = { showTopMenu = false; onOpenSettings() })
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = { Text("${settings.selectedModel} • ${totalTokensUsed} tok") },
+                                onClick = { showTopMenu = false; onOpenProviders() }
+                            )
+                            DropdownMenuItem(text = { Text(if (isFa) connectionStatus.labelFa else connectionStatus.labelEn) },
+                                onClick = { showTopMenu = false; onOpenProviders() })
                         }
                     }
-                )
+                }
             }
         ) { padding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background)
-                    .padding(padding)
+                    // Reserve only safe system insets in the viewport. The header space
+                    // belongs to the scrolling list, not to an opaque fixed band.
+                    .padding(PaddingValues(
+                        start = padding.calculateStartPadding(headerLayoutDirection),
+                        end = padding.calculateEndPadding(headerLayoutDirection),
+                        top = (padding.calculateTopPadding() - headerHeight).coerceAtLeast(0.dp),
+                        bottom = padding.calculateBottomPadding()
+                    ))
                     .consumeWindowInsets(padding)
                     .imePadding()
                     .navigationBarsPadding()
@@ -604,8 +613,9 @@ fun ChatScreen(
                     }
                 }) {
                 LazyColumn(
+                    state = chatListState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = if (showLiveStatus) 52.dp else 16.dp, bottom = 16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerHeight + (if (showLiveStatus) 52.dp else 16.dp), bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (messages.none { it.id != "msg-welcome" }) {
@@ -881,7 +891,7 @@ fun ChatScreen(
                         previewExpanded = showLivePreview && !keyboardVisible,
                         onToggle = { showLivePreview = !showLivePreview },
                         onDetails = { stateHolder.toggleLiveMonitorExpanded() },
-                        modifier = Modifier.align(Alignment.TopCenter).padding(top = 5.dp)
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = headerHeight + 5.dp)
                     )
                 }
                 }
