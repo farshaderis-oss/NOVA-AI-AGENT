@@ -8,6 +8,15 @@ import com.example.novaaiagent.core.ai.AnthropicApiProvider
 import com.example.novaaiagent.core.ai.CatalogOpenAiCompatibleProvider
 import com.example.novaaiagent.core.ai.ProviderCatalog
 import com.example.novaaiagent.core.ai.LocalInferenceProvider
+import com.example.novaaiagent.core.ai.NovaCoreEngine
+import com.example.novaaiagent.core.ai.ProcessingPowerPolicy
+import com.example.novaaiagent.core.security.SafeUpdateVerifier
+import com.example.novaaiagent.core.security.SecurityGuard
+import com.example.novaaiagent.core.security.UpdatePackage
+import com.example.novaaiagent.core.security.UpdateVerificationResult
+import com.example.novaaiagent.data.local.DatabaseMigrationGuard
+import com.example.novaaiagent.data.local.MigrationAuditResult
+import com.example.novaaiagent.data.local.MigrationStep
 import com.example.novaaiagent.core.ai.OpenAiCompatibleProvider
 import com.example.novaaiagent.core.ai.OpenRouterProvider
 import com.example.novaaiagent.core.ai.ProviderRegistry
@@ -42,6 +51,10 @@ class NovaApp : Application() {
         private set
     lateinit var toolRegistry: ToolRegistry
         private set
+    lateinit var securityGuard: SecurityGuard
+        private set
+    lateinit var processingPowerPolicy: ProcessingPowerPolicy
+        private set
 
     val providerBaseUrls: MutableMap<String, String> = ConcurrentHashMap()
 
@@ -60,16 +73,19 @@ class NovaApp : Application() {
         val localOpenAiProvider = OpenAiCompatibleProvider(
             baseUrlProvider = { providerBaseUrls["local_openai"] ?: currentLocalServerBaseUrl }
         )
-        val localMediaPipeProvider = LocalInferenceProvider(localInferenceEngine) { command, fa ->
-            val tool = when (command) {
-                "باتری", "وضعیت باتری", "battery", "battery status" -> BatteryStatusTool(this)
-                "دستگاه", "وضعیت دستگاه", "device info", "ram", "رم" -> DeviceInfoTool(this)
-                else -> null
-            }
-            if (tool != null) {
-                val result = tool.execute(com.example.novaaiagent.agent.ToolInput())
+        val batteryTool = BatteryStatusTool(this)
+        val deviceTool = DeviceInfoTool(this)
+        val memorySearchTool = MemorySearchTool(database.memoryDao())
+        val novaCoreEngine = NovaCoreEngine(
+            batteryStatus = { fa ->
+                val result = batteryTool.execute(com.example.novaaiagent.agent.ToolInput())
                 if (fa) result.summaryFa else result.summaryEn
-            } else if (command in setOf("شبکه", "وضعیت شبکه", "network", "network status")) {
+            },
+            deviceStatus = { fa ->
+                val result = deviceTool.execute(com.example.novaaiagent.agent.ToolInput())
+                if (fa) result.summaryFa else result.summaryEn
+            },
+            networkStatus = { fa ->
                 val manager = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
                 val caps = manager.getNetworkCapabilities(manager.activeNetwork)
                 val validated = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
@@ -81,7 +97,14 @@ class NovaApp : Application() {
                     else -> "Other"
                 }
                 if (fa) "اتصال دستگاه: $type؛ اینترنت تأییدشده: $validated" else "Device connection: $type; validated internet: $validated"
-            } else null
+            },
+            memoryLookup = { query, fa ->
+                val result = memorySearchTool.execute(com.example.novaaiagent.agent.ToolInput(query = query))
+                if (fa) result.summaryFa else result.summaryEn
+            }
+        )
+        val localMediaPipeProvider = LocalInferenceProvider(localInferenceEngine) { command, fa ->
+                  novaCoreEngine.handle(command, fa)
         }
 
         val nativeProviderIds = setOf("openrouter", "gemini", "anthropic", "local_mediapipe")
@@ -115,6 +138,14 @@ class NovaApp : Application() {
                 customProvider
             ) + catalogProviders
         )
+        processingPowerPolicy = ProcessingPowerPolicy()
+        check(
+            DatabaseMigrationGuard.validateChain(
+                fromVersion = 1,
+                targetVersion = 3,
+                steps = listOf(MigrationStep(1, 2), MigrationStep(2, 3))
+            ) is MigrationAuditResult.Valid
+        ) { "Room migration chain audit failed." }
 
         toolRegistry = ToolRegistry(
             listOf(
@@ -128,5 +159,14 @@ class NovaApp : Application() {
                 NotificationRoleStatusTool(this)
             )
         )
+        securityGuard = SecurityGuard(
+            allowlist = toolRegistry.all().associate { it.id to it.riskLevel }
+        )
     }
+
+    fun verifyUpdatePackage(
+        pkg: UpdatePackage,
+        currentVersionCode: Int,
+        availableStorageBytes: Long
+    ): UpdateVerificationResult = SafeUpdateVerifier.verify(pkg, currentVersionCode, availableStorageBytes)
 }

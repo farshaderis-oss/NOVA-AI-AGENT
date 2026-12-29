@@ -138,12 +138,13 @@ object ProviderSensitiveDataRedactor {
     private val querySecret = Regex("(?i)([?&](?:key|api_key|apikey|access_token|token)=)[^&\\s]+")
     private val bearerSecret = Regex("(?i)(Bearer\\s+)[A-Za-z0-9._~+/=-]+")
     private val apiKeyHeader = Regex("(?i)((?:x-api-key|x-goog-api-key)\\s*[:=]\\s*)[^,;\\s]+")
-
+    private val rawProviderToken = Regex("\\b(?:sk-[A-Za-z0-9._-]{12,}|AIza[0-9A-Za-z_-]{20,}|nvapi-[A-Za-z0-9._-]{12,}|gsk_[A-Za-z0-9._-]{12,})\\b")
     fun redact(value: String, submittedKey: String = ""): String = value
         .let { if (submittedKey.isBlank()) it else it.replace(submittedKey.trim(), "[REDACTED]") }
         .replace(querySecret) { it.groupValues[1] + "[REDACTED]" }
         .replace(bearerSecret) { it.groupValues[1] + "[REDACTED]" }
         .replace(apiKeyHeader) { it.groupValues[1] + "[REDACTED]" }
+            .replace(rawProviderToken, "[REDACTED]")
 }
 
 /**
