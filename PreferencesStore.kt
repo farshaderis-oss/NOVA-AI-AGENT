@@ -73,7 +73,7 @@ class PreferencesStore(context: Context) {
             isDarkTheme = prefs[KEY_DARK_THEME] ?: false,
             language = if (prefs[KEY_LANGUAGE] == AppLanguage.EN.code) AppLanguage.EN else AppLanguage.FA,
             aiProvider = prefs[KEY_PROVIDER] ?: "local_mediapipe",
-            selectedModel = prefs[KEY_MODEL] ?: "nova-core-basic",
+            selectedModel = prefs[KEY_MODEL] ?: "gemma3-1b-it-mediapipe",
             apiConfigured = prefs[KEY_API_CONFIGURED] ?: false,
             openRouterModel = prefs[KEY_OPENROUTER_MODEL] ?: "openrouter/free",
             localServerPreset = prefs[KEY_LOCAL_PRESET] ?: "ollama",
