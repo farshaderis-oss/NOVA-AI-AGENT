@@ -148,8 +148,8 @@ data class HistoryRecord(
 data class NovaSettingsState(
     val isDarkTheme: Boolean = false,
     val language: AppLanguage = AppLanguage.FA,
-    val aiProvider: String = "openrouter",
-    val selectedModel: String = "openrouter/free",
+    val aiProvider: String = "local_mediapipe",
+    val selectedModel: String = "gemma3-1b-it-mediapipe",
     val apiConfigured: Boolean = false,
     val openRouterModel: String = "openrouter/free",
     val localServerPreset: String = "ollama",
