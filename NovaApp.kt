@@ -60,7 +60,29 @@ class NovaApp : Application() {
         val localOpenAiProvider = OpenAiCompatibleProvider(
             baseUrlProvider = { providerBaseUrls["local_openai"] ?: currentLocalServerBaseUrl }
         )
-        val localMediaPipeProvider = LocalInferenceProvider(localInferenceEngine)
+        val localMediaPipeProvider = LocalInferenceProvider(localInferenceEngine) { command, fa ->
+            val tool = when (command) {
+                "باتری", "وضعیت باتری", "battery", "battery status" -> BatteryStatusTool(this)
+                "دستگاه", "وضعیت دستگاه", "device info", "ram", "رم" -> DeviceInfoTool(this)
+                else -> null
+            }
+            if (tool != null) {
+                val result = tool.execute(com.example.novaaiagent.agent.ToolInput())
+                if (fa) result.summaryFa else result.summaryEn
+            } else if (command in setOf("شبکه", "وضعیت شبکه", "network", "network status")) {
+                val manager = getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+                val caps = manager.getNetworkCapabilities(manager.activeNetwork)
+                val validated = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+                val type = when {
+                    caps == null -> "Offline"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+                    caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
+                    else -> "Other"
+                }
+                if (fa) "اتصال دستگاه: $type؛ اینترنت تأییدشده: $validated" else "Device connection: $type; validated internet: $validated"
+            } else null
+        }
 
         val nativeProviderIds = setOf("openrouter", "gemini", "anthropic", "local_mediapipe")
         val localProviderIds = setOf("ollama", "lm_studio", "freellmapi")

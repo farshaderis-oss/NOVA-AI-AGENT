@@ -70,7 +70,17 @@ fun LiveVoiceScreen(
 ) {
     val context = LocalContext.current
     val voice by stateHolder.voiceState.collectAsStateWithLifecycle()
+    val settings by stateHolder.settings.collectAsStateWithLifecycle()
+    val availability by stateHolder.voiceAvailability.collectAsStateWithLifecycle()
+    val localStatus by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
+    val liveAvailable = stateHolder.chatCapabilities(settings, localStatus.loadedModelName != null, availability).liveVoice
     val isFa = language == AppLanguage.FA
+    LaunchedEffect(liveAvailable) {
+        if (!liveAvailable) {
+            stateHolder.stopVoiceSession()
+            onBack()
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -83,7 +93,10 @@ fun LiveVoiceScreen(
         stateHolder.setVoicePermission(
             NovaPermissions.isGranted(context, Manifest.permission.RECORD_AUDIO)
         )
-        stateHolder.refreshVoiceDiagnostics()
+        while (true) {
+            stateHolder.refreshVoiceDiagnostics()
+            kotlinx.coroutines.delay(2000)
+        }
     }
 
     BackHandler {

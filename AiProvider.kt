@@ -61,3 +61,42 @@ interface AiProvider {
             messageEn = "Live model discovery is not supported by this provider."
         )
 }
+
+
+/** Capabilities reflect implemented request paths, not model marketing names. */
+data class ChatCapabilities(
+    val text: Boolean,
+    val dictation: Boolean,
+    val liveVoice: Boolean,
+    val imageInput: Boolean = false,
+    val fileInput: Boolean = false,
+    val imageGeneration: Boolean = false,
+    val videoGeneration: Boolean = false,
+    val audioGeneration: Boolean = false,
+    val advancedWork: Boolean = false
+) {
+    companion object {
+        fun resolve(
+            providerId: String,
+            configured: Boolean,
+            localModelLoaded: Boolean,
+            networkAvailable: Boolean,
+            internetAvailable: Boolean,
+            speechAvailable: Boolean,
+            ttsAvailable: Boolean
+        ): ChatCapabilities {
+            val onDevice = providerId == "local_mediapipe"
+            val lan = providerId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom")
+            val text = configured && (onDevice || lan || networkAvailable && internetAvailable)
+            // The currently implemented speech recognizer may use a remote service.
+            // Never enable it for offline/on-device or private LAN sessions.
+            val dictation = text && !onDevice && !lan && internetAvailable && speechAvailable
+            return ChatCapabilities(
+                text = text,
+                dictation = dictation,
+                liveVoice = dictation && ttsAvailable,
+                advancedWork = text && (!onDevice || localModelLoaded)
+            )
+        }
+    }
+}

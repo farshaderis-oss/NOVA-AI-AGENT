@@ -50,8 +50,8 @@ class PreferencesStore(context: Context) {
         NovaSettingsState(
             isDarkTheme = prefs[KEY_DARK_THEME] ?: false,
             language = if (prefs[KEY_LANGUAGE] == AppLanguage.EN.code) AppLanguage.EN else AppLanguage.FA,
-            aiProvider = prefs[KEY_PROVIDER] ?: "openrouter",
-            selectedModel = prefs[KEY_MODEL] ?: "openrouter/free",
+            aiProvider = prefs[KEY_PROVIDER] ?: "local_mediapipe",
+            selectedModel = prefs[KEY_MODEL] ?: "nova-core-basic",
             apiConfigured = prefs[KEY_API_CONFIGURED] ?: false,
             openRouterModel = prefs[KEY_OPENROUTER_MODEL] ?: "openrouter/free",
             localServerPreset = prefs[KEY_LOCAL_PRESET] ?: "ollama",
