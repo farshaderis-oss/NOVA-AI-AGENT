@@ -3,6 +3,7 @@ package com.example.novaaiagent.core.ai
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -38,11 +39,11 @@ class OpenAiCompatibleProvider(
 
     override suspend fun fetchModels(apiKey: String): AiResult<List<String>> = withContext(Dispatchers.IO) {
         val base = baseUrlProvider().trim().trimEnd('/')
-        if (base.isBlank()) {
+        if (!isValidBaseUrl(base)) {
             return@withContext AiResult.Failure(
                 code = 400,
-                messageFa = "آدرس سرور تنظیم نشده است.",
-                messageEn = "Provider base URL is empty."
+                messageFa = "آدرس سرور معتبر نیست.",
+                messageEn = "Invalid provider base URL."
             )
         }
         val builder = Request.Builder().url("$base/models").get()
@@ -91,11 +92,11 @@ class OpenAiCompatibleProvider(
         request: AiRequest
     ): AiResult<AiResponse> = withContext(Dispatchers.IO) {
         val base = baseUrlProvider().trim().trimEnd('/')
-        if (base.isEmpty()) {
+        if (!isValidBaseUrl(base)) {
             return@withContext AiResult.Failure(
                 code = 400,
-                messageFa = "آدرس سرور محلی تنظیم نشده است.",
-                messageEn = "Local server base URL is empty."
+                messageFa = "آدرس سرور محلی معتبر نیست.",
+                messageEn = "Invalid local server base URL."
             )
         }
         val messages = JSONArray()
@@ -193,6 +194,18 @@ class OpenAiCompatibleProvider(
     }
 
     companion object {
+        internal fun isValidBaseUrl(value: String): Boolean {
+            val raw = value.trim()
+            if (!raw.startsWith("https://", true) && !raw.startsWith("http://", true)) return false
+            val url = raw.toHttpUrlOrNull() ?: return false
+            return url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null
+        }
+
+        // A preview must not modify the endpoint used by an active conversation.
+        internal fun discoveryPreview(baseUrl: String): AiProvider =
+            ReliableAiProvider(OpenAiCompatibleProvider(baseUrlProvider = { baseUrl }))
+
+
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

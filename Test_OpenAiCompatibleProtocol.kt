@@ -12,6 +12,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class Test_OpenAiCompatibleProtocol {
+    @Test fun summaryRequiresExplicitGeminiEvenWhenAnotherProviderIsFirst() {
+        val local = OpenAiCompatibleProvider(baseUrlProvider = { "http://127.0.0.1:11434/v1" })
+        val gemini = com.example.novaaiagent.core.ai.GeminiApiProvider()
+        val registry = ProviderRegistry(listOf(local, gemini))
+        assertEquals("gemini", registry.geminiForSummary("gemini")?.id)
+        assertNull(registry.geminiForSummary("local_openai"))
+        assertNull(registry.geminiForSummary(null))
+        assertNull(ProviderRegistry(listOf(local)).geminiForSummary("gemini"))
+    }
+
+    @Test fun discoveryPreviewKeepsActiveServerIndependent() = runBlocking {
+        MockWebServer().use { active ->
+            MockWebServer().use { preview ->
+                active.enqueue(MockResponse().setBody("""{"data":[{"id":"active"}]}"""))
+                preview.enqueue(MockResponse().setBody("""{"data":[{"id":"preview"}]}"""))
+                val saved = OpenAiCompatibleProvider(baseUrlProvider = { active.url("/v1").toString() })
+                val draft = OpenAiCompatibleProvider.discoveryPreview(preview.url("/draft").toString())
+                assertEquals(listOf("preview"), (draft.fetchModels("") as AiResult.Success).data)
+                assertEquals(0, active.requestCount)
+                assertEquals(listOf("active"), (saved.fetchModels("") as AiResult.Success).data)
+                assertEquals("/draft/models", preview.takeRequest().path)
+                assertEquals("/v1/models", active.takeRequest().path)
+            }
+        }
+    }
+
+    @Test fun invalidEndpointsFailBeforeNetworkAccess() = runBlocking {
+        for (invalid in listOf("https://", "ftp://example.com", "https://user@example.com", "https://example.com/?key=example", "http://localhost/#frag")) {
+            val provider = OpenAiCompatibleProvider(baseUrlProvider = { invalid })
+            assertEquals(400, (provider.fetchModels("") as AiResult.Failure).code)
+            assertEquals(400, (provider.sendMessage("", AiRequest("model", "", emptyList(), "test")) as AiResult.Failure).code)
+        }
+    }
+
     @Test fun unknownProviderDoesNotSilentlyFallbackToLocalServer() {
         val local = OpenAiCompatibleProvider(baseUrlProvider = { "http://127.0.0.1:11434/v1" })
         val registry = ProviderRegistry(listOf(local))

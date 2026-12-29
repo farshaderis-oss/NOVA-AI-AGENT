@@ -14,6 +14,7 @@ import com.example.novaaiagent.core.ai.AiResult
 import com.example.novaaiagent.core.ai.FallbackModelEntry
 import com.example.novaaiagent.core.ai.LocalServerPreset
 import com.example.novaaiagent.core.ai.OpenRouterProvider
+import com.example.novaaiagent.core.ai.OpenAiCompatibleProvider
 import com.example.novaaiagent.core.ai.ProviderCatalog
 import com.example.novaaiagent.core.ai.ProviderRegistry
 import com.example.novaaiagent.core.ai.ProviderConnectionStatus
@@ -583,18 +584,18 @@ class NovaStateHolder(
             _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "ارائه‌دهنده ثبت نشده است." else "Provider is not registered."
             return
         }
-        if (!isNative && !(baseUrl.trim().startsWith("https://", true) || baseUrl.trim().startsWith("http://", true))) {
+        if (!isNative && !OpenAiCompatibleProvider.isValidBaseUrl(baseUrl)) {
             _connectionStatus.value = ConnectionStatus.ERROR
             _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "ابتدا یک آدرس HTTP یا HTTPS معتبر وارد کنید." else "Enter a valid HTTP or HTTPS base URL first."
             return
         }
-        if (!isNative) onProviderBaseUrlChanged?.invoke(providerId, baseUrl.trim())
+        val discovery = if (isNative) provider else OpenAiCompatibleProvider.discoveryPreview(baseUrl.trim())
         _modelFetchInProgress.value = providerId
         _connectionStatus.value = ConnectionStatus.TESTING
         _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "در حال دریافت مدل‌های موجود…" else "Fetching available models…"
         viewModelScope.launch {
             try {
-                when (val result = provider.fetchModels(apiKey.trim())) {
+                when (val result = discovery.fetchModels(apiKey.trim())) {
                     is AiResult.Success -> {
                         val models = result.data.distinct().filter { it.isNotBlank() }.sorted()
                         if (models.isEmpty()) {
@@ -623,6 +624,16 @@ class NovaStateHolder(
         modelId: String,
         apiKey: String
     ): Boolean {
+        val isEndpointProvider = providerId != "openrouter" && providerId != "gemini" && providerId != "anthropic" && providerId != "local_mediapipe"
+        if (isEndpointProvider && !OpenAiCompatibleProvider.isValidBaseUrl(baseUrl)) {
+            _connectionStatus.value = ConnectionStatus.ERROR
+            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) {
+                "آدرس معتبر HTTP یا HTTPS بدون اطلاعات ورود، پارامتر یا fragment وارد کنید."
+            } else {
+                "Enter an HTTP(S) URL without credentials, query or fragment."
+            }
+            return false
+        }
         val credentialSaved = if (apiKey.isNotBlank()) {
             credentialRepository?.save(providerId, apiKey) == true
         } else {
@@ -637,19 +648,10 @@ class NovaStateHolder(
             }
             return false
         }
-        val isEndpointProvider = providerId != "openrouter" && providerId != "gemini" && providerId != "anthropic" && providerId != "local_mediapipe"
-        if (isEndpointProvider && !(baseUrl.trim().startsWith("https://", ignoreCase = true) || baseUrl.trim().startsWith("http://", ignoreCase = true))) {
-            _connectionStatus.value = ConnectionStatus.ERROR
-            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) {
-                "آدرس سرور باید با http:// یا https:// شروع شود."
-            } else {
-                "Provider URL must start with http:// or https://."
-            }
-            return false
-        }
+        val isLocalServer = providerId in setOf("ollama", "lm_studio", "freellmapi", "local_openai", "custom")
         if (isEndpointProvider && baseUrl.isNotBlank()) {
             onProviderBaseUrlChanged?.invoke(providerId, baseUrl)
-            if (providerId in setOf("ollama", "lm_studio", "freellmapi", "local_openai", "custom")) {
+            if (isLocalServer) {
                 onLocalServerBaseUrlChanged?.invoke(baseUrl)
             }
         }
@@ -670,8 +672,8 @@ class NovaStateHolder(
             it.copy(
                 aiProvider = providerId,
                 selectedModel = normalizedModel,
-                localServerBaseUrl = if (baseUrl.isNotBlank() && providerId != "openrouter" && providerId != "gemini") baseUrl else it.localServerBaseUrl,
-                localServerModel = if (providerId != "openrouter" && providerId != "gemini") modelId else it.localServerModel,
+                localServerBaseUrl = if (isLocalServer) baseUrl.trim() else it.localServerBaseUrl,
+                localServerModel = if (isLocalServer) normalizedModel else it.localServerModel,
                 apiConfigured = effectiveConfigured
             )
         }
@@ -897,7 +899,7 @@ class NovaStateHolder(
 
             val activeProviderId = _settings.value.aiProvider
             val apiKey = activeKeyForProvider(activeProviderId)
-            val provider = providerRegistry?.get(activeProviderId) ?: providerRegistry?.defaultProvider()
+            val provider = providerRegistry?.get(activeProviderId)
             val canCallWithoutKey = activeProviderId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
             val replyText: String
             val usedTokens: Int
@@ -1003,7 +1005,8 @@ class NovaStateHolder(
                 userRequest = requestText,
                 language = _settings.value.language,
                 model = _settings.value.selectedModel,
-                requireApprovalForRisky = _settings.value.automationRequireApproval
+                requireApprovalForRisky = _settings.value.automationRequireApproval,
+                providerId = _settings.value.aiProvider
             )
             it.updateConnectionMeta(
                 providerLabel = providerLabel,

@@ -190,7 +190,7 @@ fun ProvidersScreen(
                                     Text(
                                         text = when {
                                             isCurrent -> if (isFa) "فعلی" else "Current"
-                                            hasKey -> if (isFa) "آماده" else "Ready"
+                                            hasKey -> if (isFa) "کلید ذخیره شده" else "Key saved"
                                             else -> if (isFa) "تنظیم" else "Set up"
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
@@ -232,6 +232,7 @@ fun ProvidersScreen(
                 ?: if (settings.aiProvider == entry.id) settings.selectedModel else entry.defaultModel
             mutableStateOf(saved)
         }
+        var showFeedback by remember(entry.id) { mutableStateOf(false) }
         var modelSearch by remember(entry.id) { mutableStateOf("") }
 
         ModalBottomSheet(
@@ -271,7 +272,10 @@ fun ProvidersScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedButton(
-                    onClick = { stateHolder.fetchProviderModels(entry.id, baseUrlInput.trim(), apiKeyInput.trim()) },
+                    onClick = {
+                        showFeedback = true
+                        stateHolder.fetchProviderModels(entry.id, baseUrlInput.trim(), apiKeyInput.trim())
+                    },
                     enabled = modelFetchInProgress != entry.id,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -349,7 +353,7 @@ fun ProvidersScreen(
                     style = MaterialTheme.typography.labelLarge,
                     color = if (liveStatus == ProviderConnectionStatus.CONNECTED) NovaGreen else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (connectionMessage.isNotBlank() && settings.aiProvider == entry.id) {
+                if (connectionMessage.isNotBlank() && (showFeedback || settings.aiProvider == entry.id)) {
                     Text(
                         text = connectionMessage,
                         style = MaterialTheme.typography.bodySmall,
@@ -363,6 +367,7 @@ fun ProvidersScreen(
                 ) {
                     OutlinedButton(
                         onClick = {
+                            showFeedback = true
                             if (stateHolder.configureAndSelectProvider(
                                 providerId = entry.id,
                                 baseUrl = baseUrlInput.trim(),
@@ -378,13 +383,13 @@ fun ProvidersScreen(
                     }
                     Button(
                         onClick = {
-                            stateHolder.configureAndSelectProvider(
+                            showFeedback = true
+                            if (stateHolder.configureAndSelectProvider(
                                 providerId = entry.id,
                                 baseUrl = baseUrlInput.trim(),
                                 modelId = modelInput.trim().ifEmpty { entry.defaultModel },
                                 apiKey = apiKeyInput.trim()
-                            )
-                            selectedEntry = null
+                            )) selectedEntry = null
                         },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -400,6 +405,7 @@ fun ProvidersScreen(
         var customUrl by remember { mutableStateOf("http://127.0.0.1:8080/v1") }
         var customModel by remember { mutableStateOf("gpt-4o-mini") }
         var customKey by remember { mutableStateOf("") }
+        var showCustomFeedback by remember { mutableStateOf(false) }
         var customModelSearch by remember { mutableStateOf("") }
 
         ModalBottomSheet(
@@ -433,7 +439,10 @@ fun ProvidersScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedButton(
-                    onClick = { stateHolder.fetchProviderModels("custom", customUrl.trim(), customKey.trim()) },
+                    onClick = {
+                        showCustomFeedback = true
+                        stateHolder.fetchProviderModels("custom", customUrl.trim(), customKey.trim())
+                    },
                     enabled = modelFetchInProgress != "custom",
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -478,21 +487,24 @@ fun ProvidersScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (showCustomFeedback && connectionMessage.isNotBlank()) {
+                    Text(connectionMessage, style = MaterialTheme.typography.bodySmall)
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { showAddCustom = false }) {
                         Text(if (isFa) "انصراف" else "Cancel")
                     }
                     Spacer(Modifier.width(8.dp))
                     Button(onClick = {
-                        stateHolder.configureAndSelectProvider(
+                        showCustomFeedback = true
+                        if (stateHolder.configureAndSelectProvider(
                             providerId = "custom",
                             baseUrl = customUrl.trim(),
                             modelId = customModel.trim().ifEmpty { "default" },
                             apiKey = customKey.trim()
-                        )
-                        showAddCustom = false
+                        )) showAddCustom = false
                     }) {
-                        Text(if (isFa) "ذخیره و اتصال" else "Save & Connect")
+                        Text(if (isFa) "ذخیره و فعال‌سازی" else "Save & Use")
                     }
                 }
             }

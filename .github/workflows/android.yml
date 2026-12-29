@@ -96,12 +96,10 @@ jobs:
           cp OpenRouterProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/OpenRouterProvider.kt
           cp OpenAiCompatibleProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/OpenAiCompatibleProvider.kt
           cp CatalogOpenAiCompatibleProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/CatalogOpenAiCompatibleProvider.kt
-          cp AnthropicApiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/AnthropicApiProvider.kt
           cp ProviderCredentialRepository.kt app/src/main/java/com/example/novaaiagent/data/ProviderCredentialRepository.kt
           cp NovaPageIntro.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaPageIntro.kt
           cp LocalInferenceProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/LocalInferenceProvider.kt
           cp SecureStorageManager.kt app/src/main/java/com/example/novaaiagent/core/security/SecureStorageManager.kt
-          cp ProviderCredentialRepository.kt app/src/main/java/com/example/novaaiagent/data/ProviderCredentialRepository.kt
           cp NovaEntities.kt app/src/main/java/com/example/novaaiagent/data/local/NovaEntities.kt
           cp NovaDaos.kt app/src/main/java/com/example/novaaiagent/data/local/NovaDaos.kt
           cp NovaDatabase.kt app/src/main/java/com/example/novaaiagent/data/local/NovaDatabase.kt
@@ -155,8 +153,15 @@ jobs:
       - name: Run unit tests
         run: gradle testDebugUnitTest --no-daemon --stacktrace
 
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-AI-Agent-unit-tests
+          path: app/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: error
+
       - name: Run Android Lint
-        continue-on-error: true
         run: gradle lintDebug --no-daemon
 
       - name: Upload Lint report
