@@ -3,6 +3,7 @@ package com.example.novaaiagent.platform.tools
 import com.example.novaaiagent.agent.ToolContract
 import com.example.novaaiagent.agent.ToolInput
 import com.example.novaaiagent.agent.ToolOutput
+import com.example.novaaiagent.core.ai.ProviderSensitiveDataRedactor
 import com.example.novaaiagent.data.local.MemoryDao
 import com.example.novaaiagent.data.local.MemoryEntity
 import com.example.novaaiagent.domain.model.MemoryScope
@@ -53,8 +54,8 @@ class MemorySaveTool(private val memoryDao: MemoryDao) : ToolContract {
     override val supportsCancel = true
 
     override suspend fun execute(input: ToolInput): ToolOutput {
-        val title = input.params["title"]?.trim().orEmpty().ifEmpty { "یادداشت Agent" }
-        val content = input.params["content"]?.trim().orEmpty().ifEmpty { input.query.trim() }
+        val title =ProviderSensitiveDataRedactor.redact( input.params["title"]?.trim().orEmpty().ifEmpty { "یادداشت Agent" }).take(80)
+        val content = ProviderSensitiveDataRedactor.redact(input.params["content"]?.trim().orEmpty().ifEmpty { input.query.trim() }).take(1_200)
         if (content.isBlank()) {
             return ToolOutput(
                 toolId = id,
