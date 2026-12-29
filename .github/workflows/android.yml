@@ -86,6 +86,9 @@ jobs:
           cp ToolRegistry.kt app/src/main/java/com/example/novaaiagent/agent/ToolRegistry.kt
           cp RiskPolicyEngine.kt app/src/main/java/com/example/novaaiagent/agent/RiskPolicyEngine.kt
           cp AgentOrchestrator.kt app/src/main/java/com/example/novaaiagent/agent/AgentOrchestrator.kt
+          cp ControlledLearningPolicy.kt app/src/main/java/com/example/novaaiagent/agent/ControlledLearningPolicy.kt
+          cp RecoveryCoordinator.kt app/src/main/java/com/example/novaaiagent/agent/RecoveryCoordinator.kt
+          cp MultiAgentRouter.kt app/src/main/java/com/example/novaaiagent/agent/MultiAgentRouter.kt
           cp AiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/AiProvider.kt
           cp ProviderReliability.kt app/src/main/java/com/example/novaaiagent/core/ai/ProviderReliability.kt
           cp ProviderCatalog.kt app/src/main/java/com/example/novaaiagent/core/ai/ProviderCatalog.kt
@@ -99,14 +102,21 @@ jobs:
           cp ProviderCredentialRepository.kt app/src/main/java/com/example/novaaiagent/data/ProviderCredentialRepository.kt
           cp NovaPageIntro.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaPageIntro.kt
           cp LocalInferenceProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/LocalInferenceProvider.kt
+          cp NovaCoreEngine.kt app/src/main/java/com/example/novaaiagent/core/ai/NovaCoreEngine.kt
+          cp DynamicCapabilitiesResolver.kt app/src/main/java/com/example/novaaiagent/core/ai/DynamicCapabilitiesResolver.kt
+          cp ProcessingPowerPolicy.kt app/src/main/java/com/example/novaaiagent/core/ai/ProcessingPowerPolicy.kt
           cp SecureStorageManager.kt app/src/main/java/com/example/novaaiagent/core/security/SecureStorageManager.kt
+          cp SecurityGuard.kt app/src/main/java/com/example/novaaiagent/core/security/SecurityGuard.kt
+          cp SafeUpdateVerifier.kt app/src/main/java/com/example/novaaiagent/core/security/SafeUpdateVerifier.kt
           cp NovaEntities.kt app/src/main/java/com/example/novaaiagent/data/local/NovaEntities.kt
           cp NovaDaos.kt app/src/main/java/com/example/novaaiagent/data/local/NovaDaos.kt
           cp NovaDatabase.kt app/src/main/java/com/example/novaaiagent/data/local/NovaDatabase.kt
+          cp DatabaseMigrationGuard.kt app/src/main/java/com/example/novaaiagent/data/local/DatabaseMigrationGuard.kt
           cp PreferencesStore.kt app/src/main/java/com/example/novaaiagent/data/preferences/PreferencesStore.kt
           cp NovaModels.kt app/src/main/java/com/example/novaaiagent/domain/model/NovaModels.kt
           cp NovaPermissions.kt app/src/main/java/com/example/novaaiagent/platform/NovaPermissions.kt
           cp SystemControlTools.kt app/src/main/java/com/example/novaaiagent/platform/tools/SystemControlTools.kt
+          cp SafeDiagnosticsContract.kt app/src/main/java/com/example/novaaiagent/platform/tools/SafeDiagnosticsContract.kt
           cp MemoryTools.kt app/src/main/java/com/example/novaaiagent/platform/tools/MemoryTools.kt
           cp WebTools.kt app/src/main/java/com/example/novaaiagent/platform/tools/WebTools.kt
           cp VoiceNotificationTools.kt app/src/main/java/com/example/novaaiagent/platform/tools/VoiceNotificationTools.kt
@@ -116,6 +126,7 @@ jobs:
           cp NovaNotificationListenerService.kt app/src/main/java/com/example/novaaiagent/platform/notifications/NovaNotificationListenerService.kt
           cp LocalInferenceEngine.kt app/src/main/java/com/example/novaaiagent/platform/localai/LocalInferenceEngine.kt
           cp ResourceGovernor.kt app/src/main/java/com/example/novaaiagent/platform/localai/ResourceGovernor.kt
+          cp AdaptiveResourcePolicy.kt app/src/main/java/com/example/novaaiagent/platform/localai/AdaptiveResourcePolicy.kt
           cp NovaBackgroundWorker.kt app/src/main/java/com/example/novaaiagent/worker/NovaBackgroundWorker.kt
           cp BackgroundTaskScheduler.kt app/src/main/java/com/example/novaaiagent/worker/BackgroundTaskScheduler.kt
           cp NovaStateHolder.kt app/src/main/java/com/example/novaaiagent/data/NovaStateHolder.kt
@@ -150,6 +161,17 @@ jobs:
           cp Test_OpenRouterFailover.kt app/src/test/java/com/example/novaaiagent/Test_OpenRouterFailover.kt
           cp Test_LiveMonitorBackNav.kt app/src/test/java/com/example/novaaiagent/Test_LiveMonitorBackNav.kt
           cp Test_NovaWebView.kt app/src/test/java/com/example/novaaiagent/Test_NovaWebView.kt
+          cp Test_NovaCoreEngine.kt app/src/test/java/com/example/novaaiagent/Test_NovaCoreEngine.kt
+          cp Test_AdaptiveResourcePolicy.kt app/src/test/java/com/example/novaaiagent/Test_AdaptiveResourcePolicy.kt
+          cp Test_ControlledLearningPolicy.kt app/src/test/java/com/example/novaaiagent/Test_ControlledLearningPolicy.kt
+          cp Test_RecoveryCoordinator.kt app/src/test/java/com/example/novaaiagent/Test_RecoveryCoordinator.kt
+          cp Test_SecurityGuard.kt app/src/test/java/com/example/novaaiagent/Test_SecurityGuard.kt
+          cp Test_SafeDiagnosticsContract.kt app/src/test/java/com/example/novaaiagent/Test_SafeDiagnosticsContract.kt
+          cp Test_DynamicCapabilitiesResolver.kt app/src/test/java/com/example/novaaiagent/Test_DynamicCapabilitiesResolver.kt
+          cp Test_ProcessingPowerPolicy.kt app/src/test/java/com/example/novaaiagent/Test_ProcessingPowerPolicy.kt
+          cp Test_MultiAgentRouter.kt app/src/test/java/com/example/novaaiagent/Test_MultiAgentRouter.kt
+          cp Test_SafeUpdateVerifier.kt app/src/test/java/com/example/novaaiagent/Test_SafeUpdateVerifier.kt
+          cp Test_DatabaseMigrationGuard.kt app/src/test/java/com/example/novaaiagent/Test_DatabaseMigrationGuard.kt
 
           echo "NOVA AI Agent v0.8.0-Pro structure assembled successfully."
 
