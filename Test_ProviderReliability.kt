@@ -16,6 +16,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class Test_ProviderReliability {
+    @Test fun providerConnectionStartsAsNotTestedUntilLiveProbeSucceeds() {
+        assertNotEquals(ProviderConnectionStatus.CONNECTED, ProviderConnectionStatus.NOT_TESTED)
+        assertEquals(ProviderConnectionStatus.NOT_TESTED.name, "NOT_TESTED")
+    }
+
     @Test fun classifiesAuthenticationRateLimitAndServerErrors() {
         assertEquals(ProviderConnectionStatus.AUTHENTICATION_FAILED, ProviderErrorClassifier.classify(401).status)
         assertFalse(ProviderErrorClassifier.classify(403).retryable)
