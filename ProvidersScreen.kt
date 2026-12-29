@@ -363,13 +363,14 @@ fun ProvidersScreen(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            stateHolder.configureAndSelectProvider(
+                            if (stateHolder.configureAndSelectProvider(
                                 providerId = entry.id,
                                 baseUrl = baseUrlInput.trim(),
                                 modelId = modelInput.trim().ifEmpty { entry.defaultModel },
                                 apiKey = apiKeyInput.trim()
-                            )
-                            stateHolder.testApiConnection()
+                            )) {
+                                stateHolder.testApiConnection()
+                            }
                         },
                         modifier = Modifier.weight(1f)
                     ) {
