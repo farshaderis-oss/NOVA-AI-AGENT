@@ -72,6 +72,16 @@ fun LocalModelsScreen(
     BackHandler { onBack() }
     val isFa = language == AppLanguage.FA
     val context = LocalContext.current
+    fun openPage(url: String) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+            .onFailure {
+                android.widget.Toast.makeText(
+                    context,
+                    if (isFa) "باز کردن لینک ممکن نشد. مرورگر را بررسی کنید." else "Could not open link. Check your browser.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+    }
     val status by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
     val poolModels by stateHolder.localModelCatalog.collectAsStateWithLifecycle()
     val scannedFiles by stateHolder.localModels.collectAsStateWithLifecycle()
@@ -346,36 +356,51 @@ fun LocalModelsScreen(
                             color = if (model.isMediaPipeDirect) NovaGreen else NovaBlue
                         )
                         Spacer(Modifier.height(2.dp))
+                        val gatedFile = model.downloadUrl.substringAfter("/blob/main/", "")
                         val modelKey = model.id.substringBefore('-').lowercase()
                         val localMatch = scannedFiles.firstOrNull { file ->
-                            file.name.lowercase().contains(modelKey) && file.isMediaPipeCompatible
+                            file.isMediaPipeCompatible && if (gatedFile.isNotEmpty()) {
+                                matchesBundle(file.name, gatedFile)
+                            } else file.name.lowercase().contains(modelKey)
                         }
                         val usablePath = model.localPath ?: localMatch?.path
                         val loadedPath = status.loadedModelPath
-                        val isThisModelLoaded = loadedPath != null &&
-                            (loadedPath == usablePath ||
-                                loadedPath.substringAfterLast('/').lowercase().contains(modelKey))
+                        val isThisModelLoaded = loadedPath != null && (loadedPath == usablePath ||
+                            if (gatedFile.isNotEmpty()) matchesBundle(loadedPath.substringAfterLast('/'), gatedFile)
+                            else loadedPath.substringAfterLast('/').lowercase().contains(modelKey))
+                        if (gatedFile.isNotEmpty()) {
+                            Text(
+                                if (isFa) "در مرورگر وارد حساب شوید و در صورت موافقت، مجوز را بپذیرید. سپس صفحهٔ فایل را باز کنید، Download را بزنید و فایل را اینجا وارد کنید."
+                                else "Sign in and review the terms in your browser. Once granted access, open the file page, choose Download and import the saved file here.",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                            Text(gatedFile, style = MaterialTheme.typography.labelMedium)
+                            OutlinedButton(
+                                onClick = { openPage(model.downloadUrl.substringBefore("/blob/main/")) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (isFa) "۱. ورود و بررسی مجوز" else "1. Sign in and review terms") }
+                        }
+                        Button(
+                            onClick = { openPage(model.downloadUrl) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (gatedFile.isNotEmpty()) {
+                                if (isFa) "۲. صفحهٔ دانلود فایل" else "2. Open download page"
+                            } else if (isFa) "مشاهدهٔ مخزن" else "View repository")
+                        }
+                        if (gatedFile.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = { filePicker.launch(arrayOf("*/*")) },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text(if (isFa) "۳. وارد کردن فایل" else "3. Import file") }
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Button(
-                                onClick = {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(model.downloadUrl))
-                                    runCatching { context.startActivity(intent) }
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.onSurface
-                                ),
-                                shape = RoundedCornerShape(999.dp),
-                                modifier = Modifier.weight(1.35f)
-                            ) {
-                                Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(3.dp))
-                                Text(if (isFa) "دانلود" else "Download", maxLines = 1)
-                            }
                             OutlinedButton(
                                 onClick = { usablePath?.let(stateHolder::loadLocalModel) },
                                 enabled = usablePath != null && !isThisModelLoaded && model.isMediaPipeDirect,
@@ -399,16 +424,6 @@ fun LocalModelsScreen(
                                 Spacer(Modifier.width(2.dp))
                                 Text(if (isFa) "توقف" else "Stop", maxLines = 1)
                             }
-                        }
-                        if (model.id == "gemma3-1b-it-mediapipe") {
-                            Text(
-                                text = if (isFa)
-                                    "برای دریافت فایل ۵۵۵ مگابایتی، ابتدا در Hugging Face وارد شو و مجوز Gemma را بپذیر؛ سپس فایل .task دانلود می‌شود."
-                                else
-                                    "The 555 MB .task file requires Hugging Face sign-in and acceptance of the Gemma terms.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 }
@@ -447,4 +462,13 @@ private fun StatusInfoRow(
         Text(text = label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium)
         Text(text = value, style = MaterialTheme.typography.bodyMedium, color = valueColor)
     }
+}
+
+
+internal fun matchesBundle(name: String, expected: String): Boolean {
+    if (expected.isBlank()) return false
+    val stem = Regex.escape(expected.substringBeforeLast('.'))
+    val extension = Regex.escape(expected.substringAfterLast('.'))
+    // Android's importer sanitizes " (1)" to "__1_".
+    return Regex("$stem(?:__\\d+_| \\(\\d+\\))?\\.$extension", RegexOption.IGNORE_CASE).matches(name)
 }

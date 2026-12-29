@@ -385,12 +385,12 @@ private fun SettingsSectionDialog(
                                 },
                                 style = MaterialTheme.typography.bodySmall
                             )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { stateHolder.refreshOpenRouterFreeModels() }) {
+                            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Button(modifier = Modifier.fillMaxWidth(), onClick = { stateHolder.refreshOpenRouterFreeModels() }) {
                                     Text(if (isFa) "به‌روزرسانی رایگان‌ها" else "Refresh Free")
                                 }
-                                TextButton(onClick = { stateHolder.resetFallbackCooldowns() }) {
-                                    Text(if (isFa) "ریست Cooldown" else "Reset Cooldown")
+                                TextButton(modifier = Modifier.fillMaxWidth(), onClick = { stateHolder.resetFallbackCooldowns() }) {
+                                    Text(if (isFa) "بازنشانی زمان انتظار" else "Reset Cooldown")
                                 }
                             }
                             fallbackEntries.forEach { entry ->

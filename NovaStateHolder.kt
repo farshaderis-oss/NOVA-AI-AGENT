@@ -1347,9 +1347,9 @@ class NovaStateHolder(
             contextLabel = "2,048 token context",
             formatBadge = "MediaPipe .task",
             isMediaPipeDirect = true,
-            downloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.task?download=true",
-            notesFa = "مستقیماً سازگار با موتور آفلاین MediaPipe در NOVA",
-            notesEn = "Direct MediaPipe tasks-genai compatible"
+            downloadUrl = "https://huggingface.co/litert-community/Gemma3-1B-IT/blob/main/gemma3-1b-it-int4.task",
+            notesFa = "بستهٔ MediaPipe برای اجرای آفلاین",
+            notesEn = "MediaPipe bundle for offline use"
         ),
         LocalModelEntity(
             id = "qwen3-4b-litert",
@@ -1367,13 +1367,13 @@ class NovaStateHolder(
             id = "gemma-2b-it-mediapipe",
             name = "Gemma 2B IT (MediaPipe)",
             parametersLabel = "2B parameters",
-            sizeLabel = "1.5 GB",
+            sizeLabel = "1.35 GB",
             contextLabel = "2,048 token context",
             formatBadge = "MediaPipe .bin",
             isMediaPipeDirect = true,
-            downloadUrl = "https://huggingface.co/xianbao/mediapipe-gemma-2b-it",
-            notesFa = "نسخه تبدیل‌شده برای MediaPipe",
-            notesEn = "Converted MediaPipe build"
+            downloadUrl = "https://huggingface.co/google/gemma-2b-it-tflite/blob/main/gemma-2b-it-cpu-int4.bin",
+            notesFa = "نسخهٔ گوگل برای پردازندهٔ اصلی (INT4)",
+            notesEn = "Google CPU build (INT4)"
         ),
         LocalModelEntity(
             id = "gemma-2b-it-official",
