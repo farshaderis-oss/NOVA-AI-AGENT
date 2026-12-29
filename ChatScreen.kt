@@ -557,7 +557,16 @@ fun ChatScreen(
                             Icon(Icons.Rounded.Menu, contentDescription = if (isFa) "منو" else "Menu")
                         }
                     },
-                    title = { NovaLogoMark(modifier = Modifier.clickable(onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView", onClick = onOpenWebView), animated = true, active = novaWorking, markSize = 58.dp, showWordmark = false) },
+                    title = {
+                        NovaLogoMark(
+                            animated = true,
+                            active = novaWorking,
+                            markSize = 58.dp,
+                            showWordmark = false,
+                            onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView",
+                            onClick = onOpenWebView
+                        )
+                    },
                     actions = {
                         Box {
                             IconButton(onClick = { showTopMenu = true }) {
@@ -618,11 +627,13 @@ fun ChatScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 if (!showLiveStatus) NovaLogoMark(
-                                    modifier = Modifier.clickable(onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView", onClick = onOpenWebView).padding(12.dp),
+                                    modifier = Modifier.padding(12.dp),
                                     animated = true,
                                     active = novaWorking,
                                     markSize = 104.dp,
-                                    showWordmark = false
+                                    showWordmark = false,
+                                    onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView",
+                                    onClick = onOpenWebView
                                 )
                                 Text(
                                     text = if (novaWorking) (if (isFa) "نوا در حال فعالیت است" else "NOVA is working") else (if (isFa) "دستیار هوشمند شما آماده‌به‌کار است" else "Your personal AI agent is standing by"),
