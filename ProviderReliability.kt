@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 enum class ProviderConnectionStatus {
+    NOT_TESTED,
     NOT_CONFIGURED,
     CONNECTING,
     CONNECTED,
