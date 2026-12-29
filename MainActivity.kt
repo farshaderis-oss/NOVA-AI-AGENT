@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
                     openRouterProvider = novaApp.openRouterProvider,
                     localInferenceEngine = novaApp.localInferenceEngine,
                     voiceEngine = novaApp.voiceEngine,
+                    securityGuard = novaApp.securityGuard,
                     onLocalServerBaseUrlChanged = { novaApp.currentLocalServerBaseUrl = it },
                     onProviderBaseUrlChanged = { providerId, url -> novaApp.providerBaseUrls[providerId] = url }
                 )
