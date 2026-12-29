@@ -16,6 +16,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,7 +39,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -127,7 +134,9 @@ fun ChatScreen(
     onOpenTools: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenHistory: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenWebView: () -> Unit,
+    onOpenConnections: () -> Unit
 ) {
     val messages by stateHolder.messages.collectAsStateWithLifecycle()
     val conversations by stateHolder.conversations.collectAsStateWithLifecycle()
@@ -170,8 +179,10 @@ fun ChatScreen(
             ).show()
         }
     }
-    var inputText by remember { mutableStateOf("") }
-    var pendingAttachment by remember { mutableStateOf<String?>(null) }
+    var inputText by rememberSaveable { mutableStateOf("") }
+    var showQuickTools by rememberSaveable { mutableStateOf(false) }
+    var showTopMenu by remember { mutableStateOf(false) }
+    var pendingAttachment by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
@@ -196,6 +207,7 @@ fun ChatScreen(
 
     BackHandler(enabled = true) {
         when {
+            showQuickTools -> showQuickTools = false
             drawerState.isOpen -> {
                 scope.launch { drawerState.close() }
             }
@@ -316,6 +328,7 @@ fun ChatScreen(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        gesturesEnabled = drawerState.isOpen,
         drawerContent = {
             ModalDrawerSheet(
                 modifier = Modifier.widthIn(max = 320.dp),
@@ -415,6 +428,18 @@ fun ChatScreen(
                         }
                     )
                     NavigationDrawerItem(
+                        label = { Text(if (isFa) "مرورگر داخلی" else "WebView") },
+                        icon = { Icon(Icons.Rounded.Language, contentDescription = null) },
+                        selected = false,
+                        onClick = { scope.launch { drawerState.close() }; onOpenWebView() }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text(if (isFa) "اتصالات" else "Connections") },
+                        icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                        selected = false,
+                        onClick = { scope.launch { drawerState.close() }; onOpenConnections() }
+                    )
+                    NavigationDrawerItem(
                         label = { Text(if (isFa) "تنظیمات" else "Settings") },
                         icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
                         selected = false,
@@ -447,39 +472,36 @@ fun ChatScreen(
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                TopAppBar(
+                CenterAlignedTopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background,
                         scrolledContainerColor = MaterialTheme.colorScheme.background
                     ),
                     navigationIcon = {
                         IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Rounded.Menu, contentDescription = "Menu")
+                            Icon(Icons.Rounded.Menu, contentDescription = if (isFa) "منو" else "Menu")
                         }
                     },
-                    title = {
-                        Column {
-                            NovaLogoMark()
-                            Text(
-                                text = "${settings.selectedModel} • ${totalTokensUsed} tok",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1
-                            )
-                        }
-                    },
+                    title = { NovaLogoMark(modifier = Modifier.clickable(onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView", onClick = onOpenWebView), animated = true) },
                     actions = {
-                        StatusPill(
-                            text = if (isFa) connectionStatus.labelFa else connectionStatus.labelEn,
-                            containerColor = if (settings.apiConfigured) {
-                                NovaTeal.copy(alpha = 0.16f)
-                            } else {
-                                NovaAmber.copy(alpha = 0.18f)
-                            },
-                            contentColor = if (settings.apiConfigured) NovaTeal else NovaAmber
-                        )
-                        IconButton(onClick = onOpenSettings) {
-                            Icon(Icons.Rounded.Settings, contentDescription = "Settings")
+                        Box {
+                            IconButton(onClick = { showTopMenu = true }) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = if (isFa) "گزینه‌ها" else "Options")
+                            }
+                            DropdownMenu(expanded = showTopMenu, onDismissRequest = { showTopMenu = false }) {
+                                DropdownMenuItem(text = { Text(if (isFa) "مرورگر داخلی" else "WebView") }, onClick = { showTopMenu = false; onOpenWebView() })
+                                DropdownMenuItem(text = { Text(if (isFa) "فضای Agent" else "Agent Work") }, onClick = { showTopMenu = false; onOpenAgent("") })
+                                DropdownMenuItem(text = { Text(if (isFa) "اتصالات" else "Connections") }, onClick = { showTopMenu = false; onOpenConnections() })
+                                DropdownMenuItem(text = { Text(if (isFa) "نقش Agent" else "Agent role") }, onClick = { showTopMenu = false; showRoleDialog = true })
+                                DropdownMenuItem(text = { Text(if (isFa) "تنظیمات" else "Settings") }, onClick = { showTopMenu = false; onOpenSettings() })
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("${settings.selectedModel} • ${totalTokensUsed} tok") },
+                                    onClick = { showTopMenu = false; onOpenProviders() }
+                                )
+                                DropdownMenuItem(text = { Text(if (isFa) connectionStatus.labelFa else connectionStatus.labelEn) },
+                                    onClick = { showTopMenu = false; onOpenProviders() })
+                            }
                         }
                     }
                 )
@@ -493,7 +515,18 @@ fun ChatScreen(
                     .imePadding()
                     .navigationBarsPadding()
             ) {
-                Box(modifier = Modifier.weight(1f)) {
+                Box(modifier = Modifier.weight(1f).pointerInput(drawerState.isOpen, liveMonitor.isExpanded, showQuickTools) {
+                    var distance = 0f
+                    val threshold = 96.dp.toPx()
+                    if (!drawerState.isOpen && !liveMonitor.isExpanded && !showQuickTools) {
+                        detectHorizontalDragGestures(
+                            onDragStart = { distance = 0f },
+                            onDragCancel = { distance = 0f },
+                            onDragEnd = { if (distance >= threshold) onOpenWebView() },
+                            onHorizontalDrag = { change, amount -> change.consume(); distance += amount }
+                        )
+                    }
+                }) {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(16.dp),
@@ -508,21 +541,9 @@ fun ChatScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Surface(
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    shape = RoundedCornerShape(28.dp)
-                                ) {
-                                    Icon(
-                                        Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(22.dp).size(48.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "NOVA AI",
-                                    style = MaterialTheme.typography.headlineLarge,
-                                    color = MaterialTheme.colorScheme.onBackground
+                                NovaLogoMark(
+                                    modifier = Modifier.clickable(onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView", onClick = onOpenWebView).padding(12.dp),
+                                    animated = true
                                 )
                                 Text(
                                     text = if (isFa) "دستیار هوشمند شما آماده‌به‌کار است" else "Your personal AI agent is standing by",
@@ -808,18 +829,22 @@ fun ChatScreen(
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
+                            IconButton(onClick = { showQuickTools = true }) {
+                                Icon(Icons.Rounded.Add, contentDescription = if (isFa) "افزودن ابزار" else "Add tools", tint = MaterialTheme.colorScheme.primary)
+                            }
                             OutlinedTextField(
                                 value = inputText,
                                 onValueChange = { inputText = it },
-                                placeholder = {
-                                    Text(if (isFa) "پیام خود را بنویسید…" else "Ask NOVA anything…")
-                                },
+                                placeholder = { Text(if (isFa) "پیام بنویسید…" else "Message NOVA…", maxLines = 1) },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(24.dp),
                                 maxLines = 4
                             )
+                            IconButton(onClick = onOpenVoice) {
+                                Icon(Icons.Rounded.Mic, contentDescription = if (isFa) "صدا" else "Voice")
+                            }
                             androidx.compose.material3.FilledIconButton(
                                 onClick = {
                                     if (inputText.isNotBlank() || pendingAttachment != null) {
@@ -830,50 +855,7 @@ fun ChatScreen(
                                 },
                                 enabled = inputText.isNotBlank() || pendingAttachment != null
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = if (isFa) "ارسال پیام" else "Send message"
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row {
-                                IconButton(onClick = { imagePicker.launch("image/*") }) {
-                                    Icon(Icons.Rounded.Image, contentDescription = "Pick image")
-                                }
-                                IconButton(onClick = {
-                                    val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-                                    if (granted) {
-                                        val uri = MediaHelper.createCameraCaptureUri(context)
-                                        pendingCameraUri = uri
-                                        cameraLauncher.launch(uri)
-                                    } else {
-                                        cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
-                                    }
-                                }) {
-                                    Icon(Icons.Rounded.PhotoCamera, contentDescription = "Camera")
-                                }
-                                IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
-                                    Icon(Icons.Rounded.AttachFile, contentDescription = "Attach file")
-                                }
-                            }
-                            Row {
-                                IconButton(onClick = onOpenVoice) {
-                                    Icon(Icons.Rounded.Mic, contentDescription = "Voice")
-                                }
-                                IconButton(onClick = { onOpenAgent(inputText) }) {
-                                    Icon(
-                                        Icons.Rounded.Psychology,
-                                        contentDescription = "Launch Agent",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
+                                Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = if (isFa) "ارسال پیام" else "Send message")
                             }
                         }
                         }
@@ -881,6 +863,41 @@ fun ChatScreen(
                 }
             }
         }
+    }
+
+    if (showQuickTools) {
+        fun mediaNotice() {
+            showQuickTools = false
+            Toast.makeText(context, if (isFa) "تولید رسانه هنوز به سرویس اختصاصی نیاز دارد." else "Media generation requires a dedicated integration.", Toast.LENGTH_LONG).show()
+            onOpenProviders()
+        }
+        NovaQuickTools(
+            isFa = isFa, memoryEnabled = settings.memoryEnabled,
+            onDismiss = { showQuickTools = false },
+            onPhoto = { showQuickTools = false; imagePicker.launch("image/*") },
+            onCamera = {
+                showQuickTools = false
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    val uri = MediaHelper.createCameraCaptureUri(context)
+                    pendingCameraUri = uri
+                    cameraLauncher.launch(uri)
+                } else cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            },
+            onFile = { showQuickTools = false; filePicker.launch(arrayOf("*/*")) },
+            onImage = { mediaNotice() },
+            onVideo = { mediaNotice() },
+            onMusic = { mediaNotice() },
+            onWorkspace = { showQuickTools = false; stateHolder.setAgentRole(AgentRolePreset.CODING); onOpenAgent("") },
+            onResearch = { showQuickTools = false; stateHolder.setAgentRole(AgentRolePreset.ANALYST); onOpenAgent(inputText) },
+            onLearning = {
+                showQuickTools = false
+                if (inputText.isBlank()) inputText = if (isFa) "گام‌به‌گام به من آموزش بده: " else "Teach me step by step: "
+            },
+            onMemory = { stateHolder.toggleMemoryEnabled() },
+            onAgent = { showQuickTools = false; onOpenAgent(inputText) },
+            onConnections = { showQuickTools = false; onOpenConnections() },
+            onTools = { showQuickTools = false; onOpenTools() }
+        )
     }
 
     if (showRoleDialog) {

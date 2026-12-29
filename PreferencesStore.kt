@@ -48,7 +48,7 @@ class PreferencesStore(context: Context) {
 
     val settingsFlow: Flow<NovaSettingsState> = dataStore.data.map { prefs ->
         NovaSettingsState(
-            isDarkTheme = prefs[KEY_DARK_THEME] ?: true,
+            isDarkTheme = prefs[KEY_DARK_THEME] ?: false,
             language = if (prefs[KEY_LANGUAGE] == AppLanguage.EN.code) AppLanguage.EN else AppLanguage.FA,
             aiProvider = prefs[KEY_PROVIDER] ?: "openrouter",
             selectedModel = prefs[KEY_MODEL] ?: "openrouter/free",
