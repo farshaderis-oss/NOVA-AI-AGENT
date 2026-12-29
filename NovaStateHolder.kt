@@ -16,6 +16,8 @@ import com.example.novaaiagent.core.ai.LocalServerPreset
 import com.example.novaaiagent.core.ai.OpenRouterProvider
 import com.example.novaaiagent.core.ai.ProviderCatalog
 import com.example.novaaiagent.core.ai.ProviderRegistry
+import com.example.novaaiagent.core.ai.ProviderConnectionStatus
+import com.example.novaaiagent.core.ai.ProviderErrorClassifier
 import com.example.novaaiagent.data.local.LocalModelEntity
 import com.example.novaaiagent.platform.localai.LocalEngineStatus
 import com.example.novaaiagent.platform.localai.LocalInferenceEngine
@@ -58,6 +60,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.io.IOException
 import java.util.UUID
 
 class NovaStateHolder(
@@ -119,6 +122,16 @@ class NovaStateHolder(
     private val _connectionMessage = MutableStateFlow("")
     val connectionMessage: StateFlow<String> = _connectionMessage.asStateFlow()
 
+    // A saved credential is configuration, not proof of a live connection.
+    private val _providerConnectionStatuses =
+        MutableStateFlow<Map<String, ProviderConnectionStatus>>(emptyMap())
+    val providerConnectionStatuses: StateFlow<Map<String, ProviderConnectionStatus>> =
+        _providerConnectionStatuses.asStateFlow()
+
+    private fun setProviderConnectionStatus(providerId: String, status: ProviderConnectionStatus) {
+        _providerConnectionStatuses.update { it + (providerId to status) }
+    }
+
     private val _totalTokensUsed = MutableStateFlow(0)
     val totalTokensUsed: StateFlow<Int> = _totalTokensUsed.asStateFlow()
 
@@ -170,10 +183,7 @@ class NovaStateHolder(
     private var messageObserverJob: Job? = null
 
     init {
-        if (hasAnyConfiguredProvider()) {
-            _settings.update { it.copy(apiConfigured = true) }
-            _connectionStatus.value = ConnectionStatus.CONNECTED
-        }
+        // Never restore CONNECTED from persisted credentials. A live test is required.
         observePersistentData()
         observeVoiceEngine()
         orchestrator?.let { engine ->
@@ -389,6 +399,12 @@ class NovaStateHolder(
                 selectedModel = nextModel,
                 apiConfigured = isProviderConfigured(providerId)
             )
+        }
+        _connectionStatus.value = ConnectionStatus.OFFLINE
+        _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) {
+            "اتصال این ارائه‌دهنده هنوز آزمایش نشده است."
+        } else {
+            "This provider connection has not been tested yet."
         }
         persistSettings()
     }
@@ -643,6 +659,8 @@ class NovaStateHolder(
             "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName != null
             else -> credentialRepository?.has(providerId) == true
         }
+        setProviderConnectionStatus(providerId, ProviderConnectionStatus.NOT_TESTED)
+        _connectionStatus.value = ConnectionStatus.OFFLINE
         _settings.update {
             it.copy(
                 aiProvider = providerId,
@@ -733,36 +751,60 @@ class NovaStateHolder(
     }
 
     fun testApiConnection() {
-        val providerId = _settings.value.aiProvider
+        val snapshot = _settings.value
+        val providerId = snapshot.aiProvider
         val provider = providerRegistry?.get(providerId)
         val key = activeKeyForProvider(providerId)
-        val isFa = _settings.value.language == AppLanguage.FA
+        val isFa = snapshot.language == AppLanguage.FA
         if (provider == null) {
+            setProviderConnectionStatus(providerId, ProviderConnectionStatus.CONFIGURATION_ERROR)
             _connectionStatus.value = ConnectionStatus.ERROR
-            _connectionMessage.value = if (isFa) "هیچ Provider فعالی ثبت نشده است." else "No AI provider registered."
+            _connectionMessage.value = if (isFa) "ارائه‌دهنده انتخاب‌شده در فهرست اتصال ثبت نشده است." else "The selected provider is not registered."
             return
         }
-        if ((providerId == "openrouter" || providerId == "gemini") && key.isBlank()) {
+        val isLocalWithoutCredential = providerId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
+        if (!isLocalWithoutCredential && key.isBlank()) {
+            setProviderConnectionStatus(providerId, ProviderConnectionStatus.NOT_CONFIGURED)
             _connectionStatus.value = ConnectionStatus.ERROR
-            _connectionMessage.value = if (isFa) "ابتدا کلید API مربوط به این سرویس را ذخیره کنید." else "Save an API key for this provider first."
+            _connectionMessage.value = if (isFa) "کلید API این ارائه‌دهنده ذخیره نشده است." else "No API key is configured for this provider."
             return
         }
+        setProviderConnectionStatus(providerId, ProviderConnectionStatus.CONNECTING)
         _connectionStatus.value = ConnectionStatus.TESTING
-        _connectionMessage.value = if (isFa) "در حال ارسال درخواست تست…" else "Testing connection…"
+        _connectionMessage.value = if (isFa) "در حال آزمایش اتصال واقعی به سرویس…" else "Testing the live provider connection…"
         viewModelScope.launch {
-            when (val res = provider.testConnection(key, _settings.value.selectedModel)) {
-                is AiResult.Success -> {
-                    _connectionStatus.value = ConnectionStatus.CONNECTED
-                    _connectionMessage.value = if (isFa) {
-                        "اتصال موفق! مصرف تست: ${res.data.totalTokens} توکن."
-                    } else {
-                        "Connected! Ping used ${res.data.totalTokens} tokens."
+            try {
+                when (val res = provider.testConnection(key, snapshot.selectedModel)) {
+                    is AiResult.Success -> {
+                        setProviderConnectionStatus(providerId, ProviderConnectionStatus.CONNECTED)
+                        _connectionStatus.value = ConnectionStatus.CONNECTED
+                        _connectionMessage.value = if (isFa) {
+                            "اتصال واقعی موفق بود؛ مصرف تست: ${res.data.totalTokens} توکن."
+                        } else {
+                            "Live connection succeeded; test used ${res.data.totalTokens} tokens."
+                        }
+                    }
+                    is AiResult.Failure -> {
+                        val classification = ProviderErrorClassifier.classify(res.code)
+                        setProviderConnectionStatus(providerId, classification.status)
+                        _connectionStatus.value = ConnectionStatus.ERROR
+                        val providerMessage = if (isFa) res.messageFa else res.messageEn
+                        _connectionMessage.value = if (res.code != null) {
+                            classification.messageFa.takeIf { isFa } ?: classification.messageEn
+                        } else {
+                            providerMessage
+                        }
                     }
                 }
-                is AiResult.Failure -> {
-                    _connectionStatus.value = ConnectionStatus.ERROR
-                    _connectionMessage.value = if (isFa) res.messageFa else res.messageEn
-                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val classification = ProviderErrorClassifier.classify(
+                    networkUnavailable = error is IOException
+                )
+                setProviderConnectionStatus(providerId, classification.status)
+                _connectionStatus.value = ConnectionStatus.ERROR
+                _connectionMessage.value = if (isFa) classification.messageFa else classification.messageEn
             }
         }
     }
