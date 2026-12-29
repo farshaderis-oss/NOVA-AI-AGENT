@@ -11,11 +11,67 @@ import com.example.novaaiagent.core.ai.ProviderErrorClassifier
 import com.example.novaaiagent.core.ai.ProviderRetryExecutor
 import com.example.novaaiagent.core.ai.ProviderRetryPolicy
 import com.example.novaaiagent.core.ai.ProviderSensitiveDataRedactor
+import com.example.novaaiagent.core.ai.ProviderConnectionProbe
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class Test_ProviderReliability {
+
+    @Test fun remoteConnectionProbeUsesModelDiscoveryInsteadOfBillableGeneration() = runBlocking {
+        var modelFetchCalls = 0
+        var generationProbeCalls = 0
+        val provider = object : AiProvider {
+            override val id = "test-remote"
+            override val displayName = "Test Remote"
+            override val supportedModels = listOf("model")
+            override suspend fun fetchModels(apiKey: String): AiResult<List<String>> {
+                modelFetchCalls++
+                return AiResult.Success(listOf("model-a", "model-b"))
+            }
+            override suspend fun sendMessage(apiKey: String, request: AiRequest): AiResult<AiResponse> =
+                error("Connection probe must not generate a chat completion")
+            override suspend fun testConnection(apiKey: String, model: String): AiResult<AiUsage> {
+                generationProbeCalls++
+                return AiResult.Success(AiUsage(1, 1, 2))
+            }
+        }
+
+        val result = ProviderConnectionProbe.check(provider, "secret", "model-a")
+
+        assertTrue(result is AiResult.Success)
+        assertEquals(listOf("model-a", "model-b"), (result as AiResult.Success).data)
+        assertEquals(1, modelFetchCalls)
+        assertEquals(0, generationProbeCalls)
+    }
+
+    @Test fun onDeviceConnectionProbeUsesLocalModelReadinessCheck() = runBlocking {
+        var modelFetchCalls = 0
+        var localProbeCalls = 0
+        val provider = object : AiProvider {
+            override val id = "local_mediapipe"
+            override val displayName = "On-device"
+            override val supportedModels = listOf("local-task")
+            override suspend fun fetchModels(apiKey: String): AiResult<List<String>> {
+                modelFetchCalls++
+                return AiResult.Failure(501, "not supported", "not supported")
+            }
+            override suspend fun sendMessage(apiKey: String, request: AiRequest): AiResult<AiResponse> =
+                error("Not used by readiness probe")
+            override suspend fun testConnection(apiKey: String, model: String): AiResult<AiUsage> {
+                localProbeCalls++
+                return AiResult.Success(AiUsage(0, 0, 0))
+            }
+        }
+
+        val result = ProviderConnectionProbe.check(provider, "", "local-task")
+
+        assertTrue(result is AiResult.Success)
+        assertEquals(listOf("local-task"), (result as AiResult.Success).data)
+        assertEquals(0, modelFetchCalls)
+        assertEquals(1, localProbeCalls)
+    }
+
     @Test fun providerConnectionStartsAsNotTestedUntilLiveProbeSucceeds() {
         assertNotEquals(ProviderConnectionStatus.CONNECTED, ProviderConnectionStatus.NOT_TESTED)
         assertEquals(ProviderConnectionStatus.NOT_TESTED.name, "NOT_TESTED")
