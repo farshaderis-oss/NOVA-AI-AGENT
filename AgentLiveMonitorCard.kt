@@ -96,6 +96,78 @@ import com.example.novaaiagent.ui.theme.NovaRed
 import com.example.novaaiagent.ui.theme.NovaYellow
 import kotlinx.coroutines.delay
 
+/** Show real retrieved visuals when available, otherwise the recorded operation feed. */
+@Composable
+fun NovaLiveMonitorContent(
+    monitor: LiveMonitorState,
+    isFa: Boolean,
+    modifier: Modifier = Modifier,
+    maxOperations: Int = 3
+) {
+    if (monitor.hasVisualPreview) {
+        NovaReportPreview(monitor.previewHtml, monitor.previewImage, isFa, modifier)
+        return
+    }
+
+    val operations = monitor.recentOperations(maxOperations)
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            text = if (isFa) monitor.statusFa else monitor.statusEn,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        operations.forEachIndexed { index, event ->
+            val accent = when (event.kind) {
+                AgentActionKind.ERROR -> NovaRed
+                AgentActionKind.COMPLETED -> NovaGreen
+                AgentActionKind.WAITING_APPROVAL -> NovaYellow
+                else -> if (index == 0) NovaPurple else MaterialTheme.colorScheme.onSurfaceVariant
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = when (event.kind) {
+                        AgentActionKind.BROWSING -> Icons.Rounded.Language
+                        AgentActionKind.ERROR -> Icons.Rounded.HighlightOff
+                        else -> Icons.Rounded.Terminal
+                    },
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = if (isFa) event.titleFa else event.titleEn,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (index == 0) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        if (operations.isEmpty()) {
+            val summary = if (isFa) monitor.thinkingSummaryFa else monitor.thinkingSummaryEn
+            if (summary.isNotBlank()) {
+                Text(summary, style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
 @Composable
 fun AgentLiveMonitorCard(
     monitor: LiveMonitorState,
@@ -164,13 +236,12 @@ fun AgentLiveMonitorCard(
                 )
             }
 
-            NovaReportPreview(
-                html = monitor.previewHtml,
-                imageBytes = monitor.previewImage,
+            NovaLiveMonitorContent(
+                monitor = monitor,
                 isFa = isFa,
-                modifier = Modifier.fillMaxWidth().height(if (monitor.previewImage != null || monitor.previewHtml != null) 118.dp else 58.dp)
+                modifier = Modifier.fillMaxWidth().height(118.dp)
             )
-            Text(
+            if (monitor.hasVisualPreview) Text(
                 text = if (isFa) monitor.statusFa else monitor.statusEn,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -311,7 +382,7 @@ fun ExpandedLiveViewOverlay(
                     contentPadding = PaddingValues(bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    if (monitor.previewImage != null || monitor.previewHtml != null) {
+                    if (monitor.hasVisualPreview) {
                         item(key = "latest-real-preview") {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(if (isFa) "آخرین پیش‌نمایش دریافت‌شده" else "Latest retrieved preview", style = MaterialTheme.typography.labelMedium)
@@ -587,7 +658,7 @@ fun NovaFloatingActivityPanel(
             }
             if (previewExpanded) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
-                    NovaReportPreview(monitor.previewHtml, monitor.previewImage, isFa, Modifier.fillMaxWidth().height(124.dp))
+                    NovaLiveMonitorContent(monitor, isFa, Modifier.fillMaxWidth().height(124.dp))
                     TextButton(onClick = onDetails, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                         Text(if (isFa) "جزئیات فعالیت" else "Activity details")
                     }

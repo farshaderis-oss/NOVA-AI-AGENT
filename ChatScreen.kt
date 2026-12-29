@@ -61,7 +61,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.rounded.MoreVert
@@ -120,8 +120,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -149,7 +147,7 @@ import com.example.novaaiagent.domain.model.ChatMessage
 import com.example.novaaiagent.domain.model.NovaSettingsState
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.platform.LocalContext
-import com.example.novaaiagent.ui.components.NovaReportPreview
+import com.example.novaaiagent.ui.components.NovaLiveMonitorContent
 import com.example.novaaiagent.domain.model.LiveMonitorState
 import com.example.novaaiagent.ui.components.NovaFinalReportCard
 import android.Manifest
@@ -270,7 +268,13 @@ fun ChatScreen(
     var showQuickTools by rememberSaveable { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
-    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val headerHeight by animateDpAsState(if (keyboardVisible) 48.dp else 64.dp, tween(220), label = "chatHeaderHeight")
+    // Ordinary chat requests do not emit tool events; report only the real sending state.
+    val displayedMonitor = if (isSending && !showLiveStatus) LiveMonitorState(
+        isVisible = true,
+        statusFa = "در حال پردازش پیام…",
+        statusEn = "Processing message…"
+    ) else liveMonitor
     var pendingAttachmentUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     fun addAttachments(uris: List<Uri>) {
@@ -566,18 +570,17 @@ fun ChatScreen(
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
-                CenterAlignedTopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        scrolledContainerColor = MaterialTheme.colorScheme.background
-                    ),
-                    navigationIcon = {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                            Icon(Icons.Rounded.Menu, contentDescription = if (isFa) "منو" else "Menu")
-                        }
-                    },
-                    title = {},
-                    actions = {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.background)
+                        .statusBarsPadding()
+                        .height(headerHeight),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                        Icon(Icons.Rounded.Menu, contentDescription = if (isFa) "منو" else "Menu")
+                    }
                         Box {
                             IconButton(onClick = { showTopMenu = true }) {
                                 Icon(Icons.Rounded.MoreVert, contentDescription = if (isFa) "گزینه‌ها" else "Options")
@@ -597,8 +600,7 @@ fun ChatScreen(
                                     onClick = { showTopMenu = false; onOpenProviders() })
                             }
                         }
-                    }
-                )
+                }
             }
         ) { padding ->
             Column(
@@ -612,17 +614,13 @@ fun ChatScreen(
             ) {
                 // Fixed outside the scrolling chat, with one crystal and a separate disclosure arrow.
                 NovaChatLiveMonitor(
-                    monitor = liveMonitor,
+                    monitor = displayedMonitor,
                     isFa = isFa,
                     active = novaWorking,
-                    showArrow = showLiveStatus || novaWorking || showLivePreview,
-                    previewExpanded = showLivePreview && !keyboardVisible,
-                    onToggle = {
-                        if (keyboardVisible) {
-                            focusManager.clearFocus()
-                            showLivePreview = true
-                        } else showLivePreview = !showLivePreview
-                    },
+                    showArrow = showLiveStatus || novaWorking || showLivePreview || displayedMonitor.events.isNotEmpty(),
+                    previewExpanded = showLivePreview,
+                    keyboardVisible = keyboardVisible,
+                    onToggle = { showLivePreview = !showLivePreview },
                     onExpand = { showFullMonitor = true }
                 )
                 Box(modifier = Modifier.weight(1f).pointerInput(drawerState.isOpen, fullMonitorVisible, showQuickTools) {
@@ -1020,7 +1018,7 @@ fun ChatScreen(
     }
 
     ExpandedLiveViewOverlay(
-        monitor = liveMonitor.copy(isExpanded = fullMonitorVisible),
+        monitor = displayedMonitor.copy(isExpanded = fullMonitorVisible),
         language = settings.language,
         onClose = { closeFullMonitor() },
         onCancelAgent = { stateHolder.cancelAgent() }
@@ -1034,10 +1032,13 @@ private fun NovaChatLiveMonitor(
     active: Boolean,
     showArrow: Boolean,
     previewExpanded: Boolean,
+    keyboardVisible: Boolean,
     onToggle: () -> Unit,
     onExpand: () -> Unit
 ) {
     val currentExpand by androidx.compose.runtime.rememberUpdatedState(onExpand)
+    val crystalSize by animateDpAsState(if (keyboardVisible) 48.dp else 68.dp, tween(220), label = "crystalSize")
+    val previewHeight by animateDpAsState(if (keyboardVisible) 84.dp else 116.dp, tween(220), label = "previewHeight")
     val toggleLabel = if (previewExpanded) {
         if (isFa) "جمع کردن مانیتور" else "Collapse monitor"
     } else {
@@ -1048,11 +1049,12 @@ private fun NovaChatLiveMonitor(
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         NovaLogoMark(
-            modifier = Modifier.clickable(onClickLabel = toggleLabel, onClick = onToggle),
             animated = true,
             active = active,
-            markSize = 68.dp,
-            showWordmark = false
+            markSize = crystalSize,
+            showWordmark = false,
+            onClickLabel = toggleLabel,
+            onClick = onToggle
         )
         AnimatedVisibility(
             visible = previewExpanded,
@@ -1083,8 +1085,11 @@ private fun NovaChatLiveMonitor(
                 shadowElevation = 4.dp
             ) {
                 Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    NovaReportPreview(monitor.previewHtml, monitor.previewImage, isFa, Modifier.fillMaxWidth().height(116.dp))
-                    Text(
+                    NovaLiveMonitorContent(
+                        monitor, isFa, Modifier.fillMaxWidth().height(previewHeight),
+                        maxOperations = if (keyboardVisible) 2 else 3
+                    )
+                    if (monitor.hasVisualPreview) Text(
                         text = if (isFa) monitor.statusFa else monitor.statusEn,
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,

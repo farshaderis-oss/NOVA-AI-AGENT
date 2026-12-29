@@ -45,4 +45,28 @@ class Test_LiveMonitorBackNav {
         assertEquals(AgentActionKind.BROWSING, event.kind)
         assertEquals("https://openrouter.ai/models", event.url)
     }
+
+    @Test
+    fun visualPreviewRequiresActualContent() {
+        assertFalse(LiveMonitorState(previewHtml = " ", previewImage = byteArrayOf()).hasVisualPreview)
+        assertTrue(LiveMonitorState(previewHtml = "<p>report</p>").hasVisualPreview)
+        assertTrue(LiveMonitorState(previewImage = byteArrayOf(1)).hasVisualPreview)
+    }
+
+    @Test
+    fun compactOperationFeedUsesOnlyRecordedEventsNewestFirst() {
+        val events = (1..5).map { number ->
+            AgentActionEvent(
+                id = "event-$number",
+                kind = AgentActionKind.TOOL_CALL,
+                titleFa = "عملیات $number",
+                titleEn = "Operation $number"
+            )
+        }
+        val state = LiveMonitorState(events = events)
+        assertEquals(listOf("event-5", "event-4", "event-3"), state.recentOperations(3).map { it.id })
+        assertEquals(events.size, state.events.size)
+        assertTrue(state.recentOperations(0).isEmpty())
+        assertTrue(LiveMonitorState().recentOperations(3).isEmpty())
+    }
 }

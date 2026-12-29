@@ -236,7 +236,14 @@ data class LiveMonitorState(
     val failoverPath: String? = null,
     val previewImage: ByteArray? = null,
     val previewHtml: String? = null
-)
+) {
+    val hasVisualPreview: Boolean
+        get() = !previewHtml.isNullOrBlank() || previewImage?.isNotEmpty() == true
+
+    /** Latest real operation events first, bounded for the compact monitor. */
+    fun recentOperations(limit: Int): List<AgentActionEvent> =
+        events.takeLast(limit.coerceAtLeast(0)).asReversed()
+}
 
 enum class AgentRolePreset(
     val id: String,

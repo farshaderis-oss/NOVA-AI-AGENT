@@ -220,6 +220,7 @@ class AgentOrchestrator(
                     detail = lastRequest.take(80),
                     url = stepUrl,
                     toolName = tool.id,
+                    clearPreview = true,
                     pointerX = (0.28f + (i * 0.18f)).coerceAtMost(0.78f),
                     pointerY = if (i % 2 == 0) 0.36f else 0.58f,
                     isTyping = true
@@ -244,7 +245,12 @@ class AgentOrchestrator(
                         reportHtml = validated.previewHtml
                         reportImage = validated.previewImage
                     }
-                    _liveMonitor.update { it.copy(previewImage = reportImage, previewHtml = reportHtml) }
+                    _liveMonitor.update {
+                        it.copy(
+                            previewImage = if (validated.success) validated.previewImage else null,
+                            previewHtml = if (validated.success) validated.previewHtml else null
+                        )
+                    }
                 }
                 collectedOutputs.add(validated.copy(previewImage = null, previewHtml = null))
                 _events.tryEmit(AgentEvent.ToolCompleted(tool.id, validated.copy(previewImage = null, previewHtml = null)))
@@ -419,7 +425,8 @@ class AgentOrchestrator(
         pointerX: Float? = null,
         pointerY: Float? = null,
         isTyping: Boolean = false,
-        newMetrics: Map<String, String> = emptyMap()
+        newMetrics: Map<String, String> = emptyMap(),
+        clearPreview: Boolean = false
     ) {
         val event = AgentActionEvent(
             id = "ev-${UUID.randomUUID()}",
@@ -444,6 +451,8 @@ class AgentOrchestrator(
                 pointerYFraction = pointerY ?: current.pointerYFraction,
                 isTyping = isTyping,
                 events = (current.events + event).takeLast(40),
+                previewImage = if (clearPreview) null else current.previewImage,
+                previewHtml = if (clearPreview) null else current.previewHtml,
                 metrics = if (newMetrics.isEmpty()) current.metrics else current.metrics + newMetrics
             )
         }
