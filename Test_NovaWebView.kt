@@ -1,6 +1,8 @@
 package com.example.novaaiagent
 
 import com.example.novaaiagent.feature.chat.safeNovaWebUrl
+import com.example.novaaiagent.platform.tools.WebFetchPreviewTool
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -18,4 +20,20 @@ class Test_NovaWebView {
             assertNull(it, safeNovaWebUrl(it))
         }
     }
+    @Test fun previewPrefersSameOriginMetadataImage() {
+        val page = "https://example.com/articles/read".toHttpUrl()
+        val html = """<img src="/fallback.png"><meta content="/hero.jpg" property="og:image">"""
+        assertEquals("https://example.com/hero.jpg", WebFetchPreviewTool.findPreviewImage(page, html)?.toString())
+    }
+
+    @Test fun previewRejectsUnsafeOrCrossOriginImages() {
+        val page = "https://example.com/".toHttpUrl()
+        listOf("https://other.example/hero.jpg", "http://example.com/photo.png",
+            "https://user:pass@example.com/hero.jpg", "https://example.com:8443/photo.png",
+            "data:image/png;base64,abc", "file:///test.png").forEach { url ->
+            assertNull(WebFetchPreviewTool.findPreviewImage(page, """<img src="$url">"""))
+        }
+        assertEquals("https://example.com/p.png", WebFetchPreviewTool.findPreviewImage(page, """<img src="/p.png">""")?.toString())
+    }
+
 }

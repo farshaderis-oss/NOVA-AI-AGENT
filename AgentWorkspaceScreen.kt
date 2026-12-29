@@ -3,6 +3,8 @@ package com.example.novaaiagent.feature.agent
 import androidx.activity.compose.BackHandler
 import com.example.novaaiagent.ui.components.AgentGraphStatusCard
 import com.example.novaaiagent.ui.components.AgentLiveMonitorCard
+import com.example.novaaiagent.ui.components.NovaLogoMark
+import com.example.novaaiagent.ui.components.ExpandedLiveViewOverlay
 import com.example.novaaiagent.ui.components.DeviceStatusGaugesCard
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -137,6 +139,13 @@ fun AgentWorkspaceScreen(
                 item {
                     DeviceStatusGaugesCard(language = language)
                     Spacer(Modifier.height(12.dp))
+                    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        NovaLogoMark(
+                            animated = true,
+                            active = state.lifecycle in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING, AgentLifecycleState.RETRYING),
+                            markSize = 84.dp,
+                            showWordmark = false
+                        )
                     AgentLiveMonitorCard(
                         monitor = liveMonitor,
                         language = language,
@@ -146,6 +155,7 @@ fun AgentWorkspaceScreen(
                         onCancelAgent = { stateHolder.cancelAgent() },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    }
                 }
             }
             item {
@@ -341,4 +351,10 @@ fun AgentWorkspaceScreen(
             }
         }
     }
+    ExpandedLiveViewOverlay(
+        monitor = liveMonitor,
+        language = language,
+        onClose = { stateHolder.collapseLiveMonitor() },
+        onCancelAgent = { stateHolder.cancelAgent() }
+    )
 }
