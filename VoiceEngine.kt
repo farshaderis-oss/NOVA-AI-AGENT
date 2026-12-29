@@ -17,12 +17,22 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
 import java.util.UUID
 
+data class VoiceAvailability(
+    val network: Boolean = false,
+    val internet: Boolean = false,
+    val speech: Boolean = false,
+    val tts: Boolean = false
+)
+
 class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady: Boolean = false
+
+    private val _availability = MutableStateFlow(VoiceAvailability())
+    val availability: StateFlow<VoiceAvailability> = _availability.asStateFlow()
 
     private val _isListening = MutableStateFlow(false)
     val isListening: StateFlow<Boolean> = _isListening.asStateFlow()
@@ -79,6 +89,14 @@ class VoiceEngine(context: Context) : TextToSpeech.OnInitListener {
         val locale = if (language == AppLanguage.FA) Locale("fa", "IR") else Locale.US
         val ttsLangCode = if (ttsReady) tts?.isLanguageAvailable(locale) ?: TextToSpeech.LANG_MISSING_DATA else TextToSpeech.LANG_MISSING_DATA
         val ttsOk = ttsLangCode >= TextToSpeech.LANG_AVAILABLE
+        val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        _availability.value = VoiceAvailability(
+            network = caps != null,
+            internet = caps?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
+            speech = sttOk,
+            tts = ttsOk
+        )
 
         _diagnosticFa.value = buildString {
             if (!sttOk) append("سرویس SpeechRecognizer روی این دستگاه در دسترس نیست (سرویس صوتی گوگل را نصب/فعال کنید).")

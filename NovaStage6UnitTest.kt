@@ -38,3 +38,29 @@ class GemmaBundleTest {
         assertFalse(matchesBundle("$task.importing", task))
     }
 }
+
+
+class ChatCapabilitiesTest {
+    private fun caps(id: String, configured: Boolean = true, loaded: Boolean = false, internet: Boolean = true, stt: Boolean = true, tts: Boolean = true) =
+        com.example.novaaiagent.core.ai.ChatCapabilities.resolve(id, configured, loaded, internet, internet, stt, tts)
+
+    @Test fun offlineCoreSupportsOnlyImplementedFeatures() {
+        val c = caps("local_mediapipe", internet = false)
+        assertTrue(c.text)
+        assertFalse(c.liveVoice)
+        assertFalse(c.advancedWork)
+        assertFalse(c.imageInput)
+        assertFalse(c.fileInput)
+        assertFalse(c.imageGeneration)
+        assertTrue(caps("local_mediapipe", loaded = true, internet = false).advancedWork)
+    }
+    @Test fun liveVoiceRequiresConfiguredTextAndBothSpeechEngines() {
+        assertTrue(caps("gemini").liveVoice)
+        assertFalse(caps("gemini", tts = false).liveVoice)
+        assertTrue(caps("gemini", tts = false).dictation)
+        assertFalse(caps("gemini", stt = false).dictation)
+        assertFalse(caps("gemini", configured = false).text)
+        assertFalse(caps("gemini", internet = false).text)
+        assertFalse(caps("ollama").liveVoice)
+    }
+}

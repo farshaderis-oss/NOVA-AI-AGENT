@@ -62,7 +62,7 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                     }
                     navController.navigateSingleTop(NovaRoutes.AGENT_WORKSPACE)
                 },
-                onOpenVoice = { navController.navigateSingleTop(NovaRoutes.LIVE_VOICE) },
+                onOpenVoice = { if (stateHolder.chatCapabilities().liveVoice) navController.navigateSingleTop(NovaRoutes.LIVE_VOICE) },
                 onOpenLocalModels = { navController.navigateSingleTop(NovaRoutes.LOCAL_MODELS) },
                 onOpenProviders = { navController.navigateSingleTop(NovaRoutes.PROVIDERS) },
                 onOpenTools = { navController.navigateSingleTop(NovaRoutes.TOOLS) },

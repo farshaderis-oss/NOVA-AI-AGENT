@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 fun NovaQuickTools(
     isFa: Boolean,
     memoryEnabled: Boolean,
+    capabilities: com.example.novaaiagent.core.ai.ChatCapabilities,
     onDismiss: () -> Unit,
     onPhoto: () -> Unit,
     onCamera: () -> Unit,
@@ -43,20 +44,20 @@ fun NovaQuickTools(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(if (isFa) "افزودن به گفتگو" else "Add to chat", style = MaterialTheme.typography.titleLarge)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuickTile(Modifier.weight(1f), Icons.Rounded.Image, if (isFa) "تصاویر" else "Photos", onPhoto)
-                QuickTile(Modifier.weight(1f), Icons.Rounded.PhotoCamera, if (isFa) "دوربین" else "Camera", onCamera)
-                QuickTile(Modifier.weight(1f), Icons.Rounded.AttachFile, if (isFa) "فایل‌ها" else "Files", onFile)
+            if (capabilities.imageInput || capabilities.fileInput) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (capabilities.imageInput) QuickTile(Modifier.weight(1f), Icons.Rounded.Image, if (isFa) "تصاویر" else "Photos", onPhoto)
+                if (capabilities.imageInput) QuickTile(Modifier.weight(1f), Icons.Rounded.PhotoCamera, if (isFa) "دوربین" else "Camera", onCamera)
+                if (capabilities.fileInput) QuickTile(Modifier.weight(1f), Icons.Rounded.AttachFile, if (isFa) "فایل‌ها" else "Files", onFile)
             }
-            Text(if (isFa) "ساخت محتوا" else "Create", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            QuickRow(Icons.Rounded.Image, if (isFa) "ساخت تصویر" else "Create images", if (isFa) "نیازمند سرویس تصویری" else "Requires a media provider", onImage)
-            QuickRow(Icons.Rounded.Videocam, if (isFa) "ساخت ویدیو" else "Create videos", if (isFa) "نیازمند سرویس ویدیو" else "Requires a video provider", onVideo)
-            QuickRow(Icons.Rounded.MusicNote, if (isFa) "ساخت موسیقی" else "Create music", if (isFa) "نیازمند سرویس صوتی" else "Requires an audio provider", onMusic)
+            if (capabilities.imageGeneration || capabilities.videoGeneration || capabilities.audioGeneration) Text(if (isFa) "ساخت محتوا" else "Create", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            if (capabilities.imageGeneration) QuickRow(Icons.Rounded.Image, if (isFa) "ساخت تصویر" else "Create images", if (isFa) "نیازمند سرویس تصویری" else "Requires a media provider", onImage)
+            if (capabilities.videoGeneration) QuickRow(Icons.Rounded.Videocam, if (isFa) "ساخت ویدیو" else "Create videos", if (isFa) "نیازمند سرویس ویدیو" else "Requires a video provider", onVideo)
+            if (capabilities.audioGeneration) QuickRow(Icons.Rounded.MusicNote, if (isFa) "ساخت موسیقی" else "Create music", if (isFa) "نیازمند سرویس صوتی" else "Requires an audio provider", onMusic)
             HorizontalDivider()
             Text(if (isFa) "کار و یادگیری" else "Work & research", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            QuickRow(Icons.Rounded.Edit, if (isFa) "محیط کاری" else "Workspace", if (isFa) "نوشتن و کدنویسی" else "Write and code", onWorkspace)
-            QuickRow(Icons.Rounded.Search, if (isFa) "تحقیقات عمیق" else "Deep research", if (isFa) "حالت تحلیلگر" else "Analyst mode", onResearch)
-            QuickRow(Icons.Rounded.School, if (isFa) "یادگیری هدایت‌شده" else "Guided learning", if (isFa) "راهنمای گام‌به‌گام" else "Step-by-step chat", onLearning)
+            if (capabilities.advancedWork) QuickRow(Icons.Rounded.Edit, if (isFa) "محیط کاری" else "Workspace", if (isFa) "نوشتن و کدنویسی" else "Write and code", onWorkspace)
+            if (capabilities.advancedWork) QuickRow(Icons.Rounded.Search, if (isFa) "تحقیقات عمیق" else "Deep research", if (isFa) "حالت تحلیلگر" else "Analyst mode", onResearch)
+            if (capabilities.advancedWork) QuickRow(Icons.Rounded.School, if (isFa) "یادگیری هدایت‌شده" else "Guided learning", if (isFa) "راهنمای گام‌به‌گام" else "Step-by-step chat", onLearning)
             HorizontalDivider()
             Text(if (isFa) "نووای شما" else "Your NOVA", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

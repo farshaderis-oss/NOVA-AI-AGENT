@@ -97,7 +97,7 @@ class NovaStateHolder(
 
     fun getProviderConfig(providerId: String) = _providerConfigs.value[providerId]
 
-    private val _settings = MutableStateFlow(NovaSettingsState(aiProvider = "openrouter", selectedModel = "openrouter/free"))
+    private val _settings = MutableStateFlow(NovaSettingsState(aiProvider = "local_mediapipe", selectedModel = "nova-core-basic"))
     val settings: StateFlow<NovaSettingsState> = _settings.asStateFlow()
 
     private val _emptyFallback = MutableStateFlow<List<FallbackModelEntry>>(emptyList())
@@ -166,6 +166,7 @@ class NovaStateHolder(
     val liveMonitor: StateFlow<LiveMonitorState>
         get() = orchestrator?.liveMonitor ?: _fallbackMonitor
 
+    private val emptyVoiceAvailability = MutableStateFlow(com.example.novaaiagent.platform.voice.VoiceAvailability())
     private val _voiceState = MutableStateFlow(VoiceSessionState())
     val voiceState: StateFlow<VoiceSessionState> = _voiceState.asStateFlow()
 
@@ -378,7 +379,7 @@ class NovaStateHolder(
             "openrouter" -> secureStorage?.hasOpenRouterKey() == true
             "gemini" -> secureStorage?.hasApiKey() == true
             "local_openai" -> _settings.value.localServerBaseUrl.isNotBlank()
-            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelPath != null
+            "local_mediapipe" -> providerRegistry?.get(providerId) != null
             "ollama", "lm_studio", "freellmapi", "custom" ->
                 _settings.value.localServerBaseUrl.isNotBlank()
             else -> secureStorage?.hasProviderKey(providerId) == true
@@ -395,11 +396,13 @@ class NovaStateHolder(
     }
 
     fun updateProvider(providerId: String) {
+        voiceEngine?.stopListening()
+        voiceEngine?.stopSpeaking()
         val nextModel = when (providerId) {
             "openrouter" -> _settings.value.openRouterModel
             "gemini" -> if (_settings.value.selectedModel.startsWith("gemini")) _settings.value.selectedModel else "gemini-2.5-flash"
             "local_openai" -> _settings.value.localServerModel
-            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName ?: "on-device-mediapipe"
+            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName ?: "nova-core-basic"
             else -> _settings.value.selectedModel
         }
         _settings.update {
@@ -670,7 +673,7 @@ class NovaStateHolder(
         }
         val effectiveConfigured = when (providerId) {
             "ollama", "lm_studio", "freellmapi", "local_openai", "custom" -> true
-            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName != null
+            "local_mediapipe" -> providerRegistry?.get(providerId) != null
             else -> credentialRepository?.has(providerId) == true
         }
         setProviderConnectionStatus(providerId, ProviderConnectionStatus.NOT_TESTED)
@@ -863,6 +866,8 @@ class NovaStateHolder(
     }
 
     fun sendUserMessage(text: String, attachmentLabel: String? = null, speakReplyOverride: Boolean = false) {
+        if (_isSendingMessage.value || attachmentLabel != null) return
+        val requestSettings = _settings.value
         val trimmed = text.trim()
         if (trimmed.isEmpty() && attachmentLabel == null) return
         val content = if (trimmed.isEmpty()) "پیوست ارسال شد" else trimmed
@@ -904,7 +909,7 @@ class NovaStateHolder(
             )
             database.messageDao().upsert(userEntity)
 
-            val activeProviderId = _settings.value.aiProvider
+            val activeProviderId = requestSettings.aiProvider
             val apiKey = activeKeyForProvider(activeProviderId)
             val provider = providerRegistry?.get(activeProviderId)
             val canCallWithoutKey = activeProviderId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
@@ -914,12 +919,12 @@ class NovaStateHolder(
             var failoverCount = 0
 
             if (provider != null && (apiKey.isNotBlank() || canCallWithoutKey)) {
-                val role = _settings.value.activeRole
+                val role = requestSettings.activeRole
                 val sysPrompt = if (isFa) "${role.systemPromptFa} پاسخ باید صددرصد به زبان فارسی معیار و روان باشد." else role.systemPromptEn
                 when (val result = provider.sendMessage(
                     apiKey = apiKey,
                     request = AiRequest(
-                        model = _settings.value.selectedModel,
+                        model = requestSettings.selectedModel,
                         systemInstruction = sysPrompt,
                         history = historySnapshot,
                         userPrompt = content
@@ -938,7 +943,7 @@ class NovaStateHolder(
                         _voiceState.update { it.copy(lastReply = replyText.take(280)) }
                         if (speakReplyOverride || _settings.value.voiceAutoSpeak) {
                             if (speakReplyOverride) {
-                                voiceEngine?.speak(replyText, _voiceState.value.selectedLanguage)
+                                if (_settings.value.aiProvider == activeProviderId && chatCapabilities().liveVoice) voiceEngine?.speak(replyText, _voiceState.value.selectedLanguage)
                             }
                         }
                     }
@@ -1356,7 +1361,7 @@ class NovaStateHolder(
             engine.finalTranscript.collect { finalText ->
                 if (!finalText.isNullOrBlank()) {
                     engine.consumeFinalTranscript()
-                    sendUserMessage(text = finalText, speakReplyOverride = true)
+                    if (chatCapabilities().liveVoice) sendUserMessage(text = finalText, speakReplyOverride = true)
                 }
             }
         }
@@ -1367,8 +1372,32 @@ class NovaStateHolder(
         persistSettings()
     }
 
+    val voiceAvailability: StateFlow<com.example.novaaiagent.platform.voice.VoiceAvailability>
+        get() = voiceEngine?.availability ?: emptyVoiceAvailability
+
+    fun chatCapabilities(
+        snapshot: NovaSettingsState = _settings.value,
+        loaded: Boolean = localEngineStatus.value.loadedModelName != null,
+        availability: com.example.novaaiagent.platform.voice.VoiceAvailability = voiceAvailability.value
+    ): com.example.novaaiagent.core.ai.ChatCapabilities =
+        com.example.novaaiagent.core.ai.ChatCapabilities.resolve(
+            providerId = snapshot.aiProvider,
+            configured = providerRegistry?.get(snapshot.aiProvider) != null &&
+                (snapshot.aiProvider == "local_mediapipe" || snapshot.apiConfigured),
+            localModelLoaded = loaded,
+            networkAvailable = availability.network,
+            internetAvailable = availability.internet,
+            speechAvailable = availability.speech,
+            ttsAvailable = availability.tts
+        )
+
     fun refreshVoiceDiagnostics() {
         voiceEngine?.refreshDiagnostics(_voiceState.value.selectedLanguage)
+    }
+
+    fun stopVoiceSession() {
+        voiceEngine?.stopListening()
+        voiceEngine?.stopSpeaking()
     }
 
     fun stopVoiceSpeaking() {
@@ -1505,7 +1534,7 @@ class NovaStateHolder(
             "openrouter" -> maskApiKey(secureStorage?.getOpenRouterKey())
             "gemini" -> maskApiKey(secureStorage?.getApiKey())
             "local_openai", "ollama", "lm_studio", "freellmapi", "custom" -> s.localServerBaseUrl.ifBlank { "LAN Server" }
-            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName ?: "No Model"
+            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName ?: "nova-core-basic"
             else -> maskApiKey(secureStorage?.getProviderKey(s.aiProvider))
         }
         return Triple(providerLabel, maskedKey, s.selectedModel)
@@ -1532,7 +1561,7 @@ class NovaStateHolder(
         }
         if (_voiceState.value.isListening) {
             engine.stopListening()
-        } else {
+        } else if (chatCapabilities().liveVoice) {
             engine.startListening(lang)
         }
     }

@@ -182,6 +182,15 @@ fun ChatScreen(
     val totalTokensUsed by stateHolder.totalTokensUsed.collectAsStateWithLifecycle()
     val liveMonitor by stateHolder.liveMonitor.collectAsStateWithLifecycle()
     val isSending by stateHolder.isSendingMessage.collectAsStateWithLifecycle()
+    val localStatus by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
+    val voiceAvailability by stateHolder.voiceAvailability.collectAsStateWithLifecycle()
+    val capabilities = stateHolder.chatCapabilities(settings, localStatus.loadedModelName != null, voiceAvailability)
+    LaunchedEffect(settings.aiProvider, settings.language) {
+        while (true) {
+            stateHolder.refreshVoiceDiagnostics()
+            kotlinx.coroutines.delay(2000)
+        }
+    }
     val novaWorking = isSending || agentState.lifecycle in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING, AgentLifecycleState.RETRYING)
     val showLiveStatus = liveMonitor.isVisible && agentState.lifecycle in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING, AgentLifecycleState.RETRYING, AgentLifecycleState.WAITING_APPROVAL, AgentLifecycleState.WAITING_USER, AgentLifecycleState.PAUSED)
     var showLivePreview by rememberSaveable { mutableStateOf(false) }
@@ -451,7 +460,7 @@ fun ChatScreen(
                             onOpenAgent(inputText)
                         }
                     )
-                    NavigationDrawerItem(
+                    if (capabilities.liveVoice) NavigationDrawerItem(
                         label = { Text(if (isFa) "مکالمه صوتی زنده" else "Live Voice") },
                         icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
                         selected = false,
@@ -896,6 +905,18 @@ fun ChatScreen(
                 }
                 }
 
+                if (!capabilities.text || (settings.aiProvider == "local_mediapipe" && localStatus.loadedModelName == null)) {
+                    Text(
+                        text = if (!capabilities.text) {
+                            if (isFa) "ایجنت انتخاب‌شده آماده نیست؛ تنظیمات اتصال را بررسی کنید." else "Selected agent unavailable; check connection settings."
+                        } else {
+                            if (isFa) "نوا کور آفلاین • حالت پایه: باتری، دستگاه، شبکه" else "Offline NOVA Core • Basic: battery, device, network"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp)
+                    )
+                }
                 NovaChatComposer(
                     inputText = inputText,
                     onInputChange = { inputText = it },
@@ -903,6 +924,9 @@ fun ChatScreen(
                     attachmentUris = pendingAttachmentUris,
                     attachments = attachmentDetails,
                     attachmentsReady = attachmentsReady,
+                    textEnabled = capabilities.text && !isSending,
+                    dictationEnabled = capabilities.dictation,
+                    liveVoiceEnabled = capabilities.liveVoice && !isSending,
                     isFa = isFa,
                     onAdd = { showQuickTools = true },
                     onRemove = { uri ->
@@ -911,7 +935,7 @@ fun ChatScreen(
                     onDictation = { openDictation() },
                     onLiveVoice = onOpenVoice,
                     onSend = {
-                        if (attachmentsReady && (inputText.isNotBlank() || pendingAttachmentUris.isNotEmpty())) {
+                        if (capabilities.text && !isSending && attachmentsReady && inputText.isNotBlank() && pendingAttachmentUris.isEmpty()) {
                             val label = attachmentDetails.takeIf { it.isNotEmpty() }?.joinToString(" • ") { it.name }
                             stateHolder.sendUserMessage(inputText, label)
                             inputText = ""
@@ -930,7 +954,7 @@ fun ChatScreen(
             onOpenProviders()
         }
         NovaQuickTools(
-            isFa = isFa, memoryEnabled = settings.memoryEnabled,
+            isFa = isFa, memoryEnabled = settings.memoryEnabled, capabilities = capabilities,
             onDismiss = { showQuickTools = false },
             onPhoto = { showQuickTools = false; imagePicker.launch(arrayOf("image/*")) },
             onCamera = {
@@ -1145,6 +1169,9 @@ private fun NovaChatComposer(
     attachmentUris: List<String>,
     attachments: List<DraftAttachment>,
     attachmentsReady: Boolean,
+    textEnabled: Boolean,
+    dictationEnabled: Boolean,
+    liveVoiceEnabled: Boolean,
     isFa: Boolean,
     onAdd: () -> Unit,
     onRemove: (String) -> Unit,
@@ -1157,7 +1184,7 @@ private fun NovaChatComposer(
     val radius by animateDpAsState(if (attachmentUris.isNotEmpty()) 20.dp else 26.dp, label = "composerShape")
     val colors = MaterialTheme.colorScheme
     val hasDraft = inputText.isNotBlank() || attachmentUris.isNotEmpty()
-    val canSend = attachmentsReady && hasDraft
+    val canSend = textEnabled && attachmentsReady && inputText.isNotBlank() && attachmentUris.isEmpty()
     val textLayoutDirection = if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr
     Surface(
         color = colors.background,
@@ -1189,7 +1216,7 @@ private fun NovaChatComposer(
                         }
                     }
                     Text(
-                        text = if (isFa) "پیش‌نمایش محلی است؛ فعلاً محتوای فایل به مدل ارسال نمی‌شود." else "Local preview; file contents are not sent to the model yet.",
+                        text = if (isFa) "پیوست پشتیبانی نمی‌شود؛ برای ارسال متن، پیوست را بردارید." else "Attachments are unsupported; remove them to send text.",
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
@@ -1232,16 +1259,16 @@ private fun NovaChatComposer(
                                 }
                             )
                         }
-                        IconButton(onClick = onDictation) {
+                        if (dictationEnabled) IconButton(onClick = onDictation) {
                             Icon(Icons.Rounded.Mic, contentDescription = if (isFa) "تبدیل گفتار به متن" else "Dictate message")
                         }
                         androidx.compose.material3.FilledIconButton(
-                            onClick = if (hasDraft) onSend else onLiveVoice,
-                            enabled = !hasDraft || canSend
+                            onClick = if (hasDraft || !liveVoiceEnabled) onSend else onLiveVoice,
+                            enabled = if (hasDraft || !liveVoiceEnabled) canSend else true
                         ) {
                             Icon(
-                                if (hasDraft) Icons.Rounded.ArrowUpward else Icons.Rounded.GraphicEq,
-                                contentDescription = if (hasDraft) {
+                                if (hasDraft || !liveVoiceEnabled) Icons.Rounded.ArrowUpward else Icons.Rounded.GraphicEq,
+                                contentDescription = if (hasDraft || !liveVoiceEnabled) {
                                     if (isFa) "ارسال پیام" else "Send message"
                                 } else {
                                     if (isFa) "مکالمه صوتی زنده" else "Live voice"
