@@ -144,6 +144,7 @@ import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.ChatMessage
 import com.example.novaaiagent.domain.model.NovaSettingsState
+import com.example.novaaiagent.domain.model.OfflineResponseProfile
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.platform.LocalContext
 import com.example.novaaiagent.ui.components.NovaLiveMonitorContent
@@ -189,6 +190,7 @@ fun ChatScreen(
     val totalTokensUsed by stateHolder.totalTokensUsed.collectAsStateWithLifecycle()
     val liveMonitor by stateHolder.liveMonitor.collectAsStateWithLifecycle()
     val isSending by stateHolder.isSendingMessage.collectAsStateWithLifecycle()
+    val localEngineStatus by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
     val novaWorking = isSending || agentState.lifecycle in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING, AgentLifecycleState.RETRYING)
     val showLiveStatus = liveMonitor.isVisible && agentState.lifecycle in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING, AgentLifecycleState.RETRYING, AgentLifecycleState.WAITING_APPROVAL, AgentLifecycleState.WAITING_USER, AgentLifecycleState.PAUSED)
     var showLivePreview by rememberSaveable { mutableStateOf(false) }
@@ -265,6 +267,7 @@ fun ChatScreen(
         }
     }
     var showQuickTools by rememberSaveable { mutableStateOf(false) }
+    var quickToolsActivitiesOnly by rememberSaveable { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val logoTopPadding by animateDpAsState(if (keyboardVisible) 1.dp else 6.dp, tween(220), label = "floatingLogoTop")
@@ -905,7 +908,11 @@ fun ChatScreen(
                     attachments = attachmentDetails,
                     attachmentsReady = attachmentsReady,
                     isFa = isFa,
-                    onAdd = { showQuickTools = true },
+                    offlineProfile = settings.offlineResponseProfile.takeIf { OfflineResponseProfile.appliesTo(settings.aiProvider) },
+                    offlineModelLabel = if (settings.aiProvider == "local_mediapipe") localEngineStatus.loadedModelName ?: (if (isFa) "مدلی بارگذاری نشده" else "No model loaded") else settings.selectedModel,
+                    onProfileChange = stateHolder::setOfflineResponseProfile,
+                    onActivities = { quickToolsActivitiesOnly = true; showQuickTools = true },
+                    onAdd = { quickToolsActivitiesOnly = false; showQuickTools = true },
                     onRemove = { uri ->
                         pendingAttachmentUris = ArrayList(pendingAttachmentUris.filterNot { it == uri })
                     },
@@ -932,6 +939,9 @@ fun ChatScreen(
         }
         NovaQuickTools(
             isFa = isFa, memoryEnabled = settings.memoryEnabled,
+            activitiesOnly = quickToolsActivitiesOnly,
+            onVoice = { showQuickTools = false; onOpenVoice() },
+            onChat = { showQuickTools = false; stateHolder.setAgentRole(AgentRolePreset.ALL_MODELS) },
             onDismiss = { showQuickTools = false },
             onPhoto = { showQuickTools = false; imagePicker.launch(arrayOf("image/*")) },
             onCamera = {
@@ -1237,6 +1247,10 @@ private fun NovaChatComposer(
     attachments: List<DraftAttachment>,
     attachmentsReady: Boolean,
     isFa: Boolean,
+    offlineProfile: OfflineResponseProfile?,
+    offlineModelLabel: String,
+    onProfileChange: (OfflineResponseProfile) -> Unit,
+    onActivities: () -> Unit,
     onAdd: () -> Unit,
     onRemove: (String) -> Unit,
     onDictation: () -> Unit,
@@ -1250,6 +1264,7 @@ private fun NovaChatComposer(
     val hasDraft = inputText.isNotBlank() || attachmentUris.isNotEmpty()
     val canSend = attachmentsReady && hasDraft
     val textLayoutDirection = if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr
+    var showProfileMenu by remember { mutableStateOf(false) }
     Surface(
         color = colors.background,
         modifier = Modifier.fillMaxWidth()
@@ -1339,6 +1354,64 @@ private fun NovaChatComposer(
                                 }
                             )
                         }
+                    }
+                }
+                // Independent compact controls; do not alter the crystal or live monitor.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (offlineProfile != null) {
+                        Box(modifier = Modifier.weight(1f, fill = false)) {
+                            TextButton(
+                                onClick = { showProfileMenu = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = if (isFa) "مدل محلی · ${offlineProfile.labelFa}" else "Local · ${offlineProfile.labelEn}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                            DropdownMenu(expanded = showProfileMenu, onDismissRequest = { showProfileMenu = false }) {
+                                Text(offlineModelLabel, modifier = Modifier.widthIn(max = 240.dp).padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                HorizontalDivider()
+                                OfflineResponseProfile.entries.forEach { profile ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    if (isFa) profile.labelFa else profile.labelEn,
+                                                    color = if (profile == offlineProfile) colors.primary else colors.onSurface
+                                                )
+                                                Text(
+                                                    if (isFa) profile.detailFa else profile.detailEn,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = colors.onSurfaceVariant
+                                                )
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            RadioButton(selected = profile == offlineProfile, onClick = null)
+                                        },
+                                        onClick = { onProfileChange(profile); showProfileMenu = false }
+                                    )
+                                }
+                            }
+                        }
+                    } else Spacer(Modifier.weight(1f))
+                    TextButton(
+                        onClick = onActivities,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(if (isFa) "فعالیت‌ها" else "Activities", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

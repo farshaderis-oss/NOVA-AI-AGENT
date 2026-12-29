@@ -31,7 +31,10 @@ fun NovaQuickTools(
     onMemory: () -> Unit,
     onAgent: () -> Unit,
     onConnections: () -> Unit,
-    onTools: () -> Unit
+    onTools: () -> Unit,
+    activitiesOnly: Boolean = false,
+    onVoice: (() -> Unit)? = null,
+    onChat: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState,
@@ -42,12 +45,14 @@ fun NovaQuickTools(
                 .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(if (isFa) "افزودن به گفتگو" else "Add to chat", style = MaterialTheme.typography.titleLarge)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(if (activitiesOnly) (if (isFa) "فعالیت‌ها" else "Activities") else (if (isFa) "افزودن به گفتگو" else "Add to chat"), style = MaterialTheme.typography.titleLarge)
+            if (!activitiesOnly) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 QuickTile(Modifier.weight(1f), Icons.Rounded.Image, if (isFa) "تصاویر" else "Photos", onPhoto)
                 QuickTile(Modifier.weight(1f), Icons.Rounded.PhotoCamera, if (isFa) "دوربین" else "Camera", onCamera)
                 QuickTile(Modifier.weight(1f), Icons.Rounded.AttachFile, if (isFa) "فایل‌ها" else "Files", onFile)
             }
+            if (onChat != null) QuickRow(Icons.Rounded.ChatBubbleOutline, if (isFa) "گفتگوی عادی" else "Chat", if (isFa) "پرسش و پاسخ روزمره" else "Everyday conversation", onChat)
+            if (onVoice != null) QuickRow(Icons.Rounded.GraphicEq, if (isFa) "مکالمه صوتی" else "Voice conversation", if (isFa) "گفتگوی زنده" else "Live voice", onVoice)
             Text(if (isFa) "ساخت محتوا" else "Create", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             QuickRow(Icons.Rounded.Image, if (isFa) "ساخت تصویر" else "Create images", if (isFa) "نیازمند سرویس تصویری" else "Requires a media provider", onImage)
             QuickRow(Icons.Rounded.Videocam, if (isFa) "ساخت ویدیو" else "Create videos", if (isFa) "نیازمند سرویس ویدیو" else "Requires a video provider", onVideo)

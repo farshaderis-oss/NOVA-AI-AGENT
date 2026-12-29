@@ -11,6 +11,7 @@ import com.example.novaaiagent.agent.ToolRegistry
 import com.example.novaaiagent.core.ai.AiMessage
 import android.net.Uri
 import com.example.novaaiagent.core.ai.AiRequest
+import com.example.novaaiagent.core.ai.withOfflineResponseProfile
 import com.example.novaaiagent.core.ai.AiResult
 import com.example.novaaiagent.core.ai.FallbackModelEntry
 import com.example.novaaiagent.core.ai.LocalServerPreset
@@ -49,6 +50,7 @@ import com.example.novaaiagent.domain.model.LiveMonitorState
 import com.example.novaaiagent.domain.model.MemoryEntry
 import com.example.novaaiagent.domain.model.MemoryScope
 import com.example.novaaiagent.domain.model.NovaSettingsState
+import com.example.novaaiagent.domain.model.OfflineResponseProfile
 import com.example.novaaiagent.domain.model.NovaToolItem
 import com.example.novaaiagent.domain.model.RiskLevel
 import com.example.novaaiagent.domain.model.ToolCategory
@@ -484,6 +486,11 @@ class NovaStateHolder(
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
         _connectionStatus.value = ConnectionStatus.OFFLINE
         _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "کلید OpenRouter پاک شد." else "OpenRouter key removed."
+        persistSettings()
+    }
+
+    fun setOfflineResponseProfile(profile: OfflineResponseProfile) {
+        _settings.update { it.copy(offlineResponseProfile = profile) }
         persistSettings()
     }
 
@@ -923,7 +930,11 @@ class NovaStateHolder(
                         systemInstruction = sysPrompt,
                         history = historySnapshot,
                         userPrompt = content
-                    )
+                    ).let { request ->
+                        if (OfflineResponseProfile.appliesTo(activeProviderId)) {
+                            request.withOfflineResponseProfile(_settings.value.offlineResponseProfile, isFa, activeProviderId == "local_mediapipe")
+                        } else request
+                    }
                 )) {
                     is AiResult.Success -> {
                         replyText = result.data.text

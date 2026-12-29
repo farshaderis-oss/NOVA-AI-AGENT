@@ -145,6 +145,32 @@ data class HistoryRecord(
     val timestamp: String
 )
 
+/** Portable local response profiles; not a claim of native reasoning support. */
+enum class OfflineResponseProfile(
+    val id: String,
+    val labelFa: String,
+    val labelEn: String,
+    val detailFa: String,
+    val detailEn: String,
+    val historyMessages: Int,
+    val deviceHistoryChars: Int,
+    val serverOutputTokens: Int
+) {
+    VERY_LOW("very_low", "خیلی کم", "Very low", "گفتگوی سریع و پاسخ بسیار کوتاه", "Quick chat and very short replies", 2, 250, 128),
+    LOW("low", "کم", "Low", "گفتگوی روزمره و پاسخ کوتاه", "Everyday chat and short replies", 4, 450, 256),
+    MEDIUM("medium", "متوسط", "Medium", "پاسخ متعادل", "Balanced replies", 6, 700, 512),
+    HIGH("high", "زیاد", "High", "تحلیل با جزئیات بیشتر", "More detailed analysis", 8, 1000, 1024),
+    VERY_HIGH("very_high", "خیلی زیاد", "Very high", "بررسی دقیق‌تر در حد توان مدل", "Thorough review within model limits", 10, 1400, 2048);
+
+    companion object {
+        fun fromId(id: String?): OfflineResponseProfile = entries.firstOrNull { it.id == id } ?: MEDIUM
+
+        fun appliesTo(providerId: String): Boolean = providerId in setOf(
+            "local_mediapipe", "local_openai", "ollama", "lm_studio", "freellmapi", "custom"
+        )
+    }
+}
+
 data class NovaSettingsState(
     val isDarkTheme: Boolean = false,
     val language: AppLanguage = AppLanguage.FA,
@@ -161,7 +187,8 @@ data class NovaSettingsState(
     val backgroundTasksEnabled: Boolean = true,
     val automationRequireApproval: Boolean = true,
     val privacyRedactionEnabled: Boolean = true,
-    val activeRole: AgentRolePreset = AgentRolePreset.ALL_MODELS
+    val activeRole: AgentRolePreset = AgentRolePreset.ALL_MODELS,
+    val offlineResponseProfile: OfflineResponseProfile = OfflineResponseProfile.MEDIUM
 )
 
 enum class SettingsSection(
