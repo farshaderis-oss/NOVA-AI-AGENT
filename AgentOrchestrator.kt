@@ -60,7 +60,8 @@ class AgentOrchestrator(
     private val agentDao: AgentDao? = null,
     private val providerRegistry: ProviderRegistry? = null,
     private val secureStorage: SecureStorageManager? = null,
-    private val securityGuard: SecurityGuard = SecurityGuard(toolRegistry.all().associate { it.id to it.riskLevel })
+    private val securityGuard: SecurityGuard = SecurityGuard(toolRegistry.all().associate { it.id to it.riskLevel }),
+    private val isToolEnabled: (ToolContract) -> Boolean = { true }
 ) {
     private val _state = MutableStateFlow(AgentTaskState())
     val state: StateFlow<AgentTaskState> = _state.asStateFlow()
@@ -167,9 +168,10 @@ class AgentOrchestrator(
 
                 // Stage 4 & 5: Policy & User Approval Gate
                 val policy = RiskPolicyEngine.evaluate(tool.riskLevel, requireApprovalForRisky, promptContext = lastRequest)
+                val enabledBeforeApproval = isToolEnabled(tool)
                 val initialGuardDecision = securityGuard.evaluateAction(tool.id, requireApprovalForRisky = requireApprovalForRisky)
                 var stepApproved = false
-                if (initialGuardDecision != GuardDecision.DENY &&
+                if (enabledBeforeApproval && initialGuardDecision != GuardDecision.DENY &&
                     (policy != PolicyDecision.ALLOW || initialGuardDecision == GuardDecision.REQUIRE_APPROVAL)) {
                     currentSteps = updateStep(currentSteps, stepNum, AgentLifecycleState.WAITING_APPROVAL, null)
                     _state.update {
@@ -242,8 +244,11 @@ class AgentOrchestrator(
                 val denied = initialGuardDecision == GuardDecision.DENY ||
                     guardDecision == GuardDecision.DENY ||
                     (guardDecision == GuardDecision.REQUIRE_APPROVAL && !stepApproved)
-                val circuitOpen = !denied && !breaker.allowRequest()
-                val rawOutput = if (denied) {
+                val disabled = !enabledBeforeApproval || !isToolEnabled(tool)
+                val circuitOpen = !disabled && !denied && !breaker.allowRequest()
+                val rawOutput = if (disabled) {
+                    ToolOutput(tool.id, false, "این ابزار در تنظیمات غیرفعال است.", "This tool is disabled in settings.", errorCode = "TOOL_DISABLED")
+                } else if (denied) {
                     ToolOutput(
                         toolId = tool.id,
                         success = false,
@@ -271,7 +276,7 @@ class AgentOrchestrator(
 
                 val stepDurationMs = (System.currentTimeMillis() - stepStartMs).coerceAtLeast(1L)
                 val validated = ResultValidator.validate(tool, rawOutput)
-                if (!denied && !circuitOpen) {
+                if (!disabled && !denied && !circuitOpen) {
                     if (validated.success) breaker.recordSuccess() else breaker.recordFailure()
                 }
                 // The monitor retains a bounded visual result locally; do not pass it into history or provider summaries.

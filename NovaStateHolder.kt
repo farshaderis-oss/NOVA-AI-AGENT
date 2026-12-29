@@ -91,7 +91,8 @@ class NovaStateHolder(
             agentDao = database?.agentDao(),
             providerRegistry = providerRegistry,
             secureStorage = secureStorage,
-            securityGuard = securityGuard ?: SecurityGuard(it.all().associate { tool -> tool.id to tool.riskLevel })
+            securityGuard = securityGuard ?: SecurityGuard(it.all().associate { tool -> tool.id to tool.riskLevel }),
+            isToolEnabled = { tool -> isAgentToolEnabled(tool.category) }
         )
     }
 
@@ -177,6 +178,10 @@ class NovaStateHolder(
 
     private val _tools = MutableStateFlow(defaultTools())
     val tools: StateFlow<List<NovaToolItem>> = _tools.asStateFlow()
+
+    private fun isAgentToolEnabled(category: ToolCategory): Boolean =
+        _tools.value.any { it.category == category && it.isEnabled } &&
+            (category != ToolCategory.MEMORY || _settings.value.memoryEnabled)
 
     private val _memories = MutableStateFlow<List<MemoryEntry>>(emptyList())
     val memories: StateFlow<List<MemoryEntry>> = _memories.asStateFlow()

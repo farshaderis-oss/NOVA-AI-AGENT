@@ -2,6 +2,7 @@ package com.example.novaaiagent
 
 import android.app.Application
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.first
 import com.example.novaaiagent.agent.ToolRegistry
 import com.example.novaaiagent.core.ai.GeminiApiProvider
 import com.example.novaaiagent.core.ai.AnthropicApiProvider
@@ -108,7 +109,18 @@ class NovaApp : Application() {
             }
         )
         val localMediaPipeProvider = LocalInferenceProvider(localInferenceEngine) { command, fa ->
-                  novaCoreEngine.handle(command, fa)
+            val intent = NovaCoreEngine.classify(command).intent
+            val group = when (intent) {
+                NovaCoreEngine.OfflineIntent.BATTERY, NovaCoreEngine.OfflineIntent.DEVICE, NovaCoreEngine.OfflineIntent.NETWORK -> "sys"
+                NovaCoreEngine.OfflineIntent.MEMORY -> "mem"
+                else -> null
+            }
+            if (group != null && (group !in preferencesStore.enabledToolsFlow.first() ||
+                    (group == "mem" && !preferencesStore.settingsFlow.first().memoryEnabled))) {
+                if (fa) "این ابزار در تنظیمات غیرفعال است." else "This tool is disabled in settings."
+            } else {
+                novaCoreEngine.handle(command, fa)
+            }
         }
 
         val nativeProviderIds = setOf("openrouter", "gemini", "anthropic", "local_mediapipe")
