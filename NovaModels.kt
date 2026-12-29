@@ -230,7 +230,8 @@ data class LiveMonitorState(
     val metrics: Map<String, String> = emptyMap(),
     val providerLabel: String = "",
     val activeModelLabel: String = "",
-    val failoverPath: String? = null
+    val failoverPath: String? = null,
+    val previewImage: ByteArray? = null
 )
 
 enum class AgentRolePreset(

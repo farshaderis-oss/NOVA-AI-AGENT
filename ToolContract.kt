@@ -14,7 +14,9 @@ data class ToolOutput(
     val summaryFa: String,
     val summaryEn: String,
     val data: Map<String, String> = emptyMap(),
-    val errorCode: String? = null
+    val errorCode: String? = null,
+    // Ephemeral visual result; deliberately separate from data sent to providers or logs.
+    val previewImage: ByteArray? = null
 )
 
 interface ToolContract {

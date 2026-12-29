@@ -230,8 +230,12 @@ class AgentOrchestrator(
 
                 val stepDurationMs = (System.currentTimeMillis() - stepStartMs).coerceAtLeast(1L)
                 val validated = ResultValidator.validate(tool, rawOutput)
-                collectedOutputs.add(validated)
-                _events.tryEmit(AgentEvent.ToolCompleted(tool.id, validated))
+                // The monitor retains a bounded visual result locally; do not pass it into history or provider summaries.
+                if (tool.id == "web_fetch_preview") {
+                    _liveMonitor.update { it.copy(previewImage = validated.previewImage.takeIf { validated.success }) }
+                }
+                collectedOutputs.add(validated.copy(previewImage = null))
+                _events.tryEmit(AgentEvent.ToolCompleted(tool.id, validated.copy(previewImage = null)))
 
                 val stepFinalState = if (validated.success) AgentLifecycleState.COMPLETED else AgentLifecycleState.FAILED
                 currentSteps = updateStep(

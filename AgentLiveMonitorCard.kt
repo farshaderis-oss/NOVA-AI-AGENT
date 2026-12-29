@@ -1,8 +1,13 @@
 package com.example.novaaiagent.ui.components
 
-import android.annotation.SuppressLint
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -66,7 +71,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.example.novaaiagent.domain.model.AgentActionEvent
 import com.example.novaaiagent.domain.model.AgentActionKind
 import com.example.novaaiagent.domain.model.AppLanguage
@@ -89,14 +93,6 @@ fun AgentLiveMonitorCard(
     modifier: Modifier = Modifier
 ) {
     val isFa = language == AppLanguage.FA
-    val pulse = rememberInfiniteTransition(label = "novaPiPPulse")
-    val cursorProgress by pulse.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2400, easing = LinearEasing), RepeatMode.Reverse),
-        label = "cursor"
-    )
-
     if (!monitor.isVisible) return
 
     val statusColor = when (monitor.activeKind) {
@@ -154,33 +150,18 @@ fun AgentLiveMonitorCard(
                 )
             }
 
-            // Mini live viewport thumbnail inside PiP card
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(68.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)),
-                contentAlignment = Alignment.Center
-            ) {
-                MiniToolPreviewCanvas(
-                    cursorProgress = cursorProgress,
-                    accentColor = statusColor,
-                    isActive = monitor.activeKind != AgentActionKind.COMPLETED && monitor.activeKind != AgentActionKind.ERROR
-                )
-                Text(
-                    text = monitor.activeToolName
-                        ?: (if (isFa) monitor.statusFa else monitor.statusEn),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                )
-            }
+            NovaActivityImage(
+                imageBytes = monitor.previewImage,
+                isFa = isFa,
+                modifier = Modifier.fillMaxWidth().height(if (monitor.previewImage != null) 118.dp else 58.dp)
+            )
+            Text(
+                text = if (isFa) monitor.statusFa else monitor.statusEn,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -315,6 +296,14 @@ fun ExpandedLiveViewOverlay(
                     contentPadding = PaddingValues(bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
+                    if (monitor.previewImage != null) {
+                        item(key = "latest-real-preview") {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(if (isFa) "آخرین تصویر دریافت‌شده" else "Latest retrieved image", style = MaterialTheme.typography.labelMedium)
+                                NovaActivityImage(monitor.previewImage, isFa, Modifier.fillMaxWidth().height(180.dp))
+                            }
+                        }
+                    }
                     itemsIndexed(eventsToShow, key = { _, e -> e.id }) { idx, event ->
                         val isWeb = !event.url.isNullOrBlank() || event.kind == AgentActionKind.BROWSING
                         val isReplaying = replayingEventId == event.id
@@ -322,7 +311,7 @@ fun ExpandedLiveViewOverlay(
                             event = event,
                             isWeb = isWeb,
                             isFa = isFa,
-                            isLatest = idx == 0,
+                            isLatest = idx == eventsToShow.lastIndex,
                             isReplaying = isReplaying,
                             replayPhase = if (isReplaying) replayIndex else 0,
                             onReplay = { replayingEventId = event.id },
@@ -361,13 +350,6 @@ private fun LiveActivityCard21838(
         AgentActionKind.BROWSING -> NovaBlue
         else -> NovaPurple
     }
-    val pulse = rememberInfiniteTransition(label = "cardCursor")
-    val progress by pulse.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(2200, easing = LinearEasing), RepeatMode.Reverse),
-        label = "p"
-    )
 
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -406,29 +388,6 @@ private fun LiveActivityCard21838(
                         tint = NovaBlue,
                         modifier = Modifier.size(18.dp)
                     )
-                }
-            }
-
-            // Rounded live preview viewport (WebView for https:// URLs or animated preview canvas)
-            if (isWeb || isLatest || isReplaying) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(152.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
-                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
-                ) {
-                    val safeUrl = event.url?.takeIf { it.startsWith("https://") }
-                    if (safeUrl != null) {
-                        SafeLiveWebPreview(url = safeUrl, modifier = Modifier.fillMaxSize())
-                    } else {
-                        MiniToolPreviewCanvas(
-                            cursorProgress = if (isReplaying) (replayPhase / 3f).coerceIn(0f, 1f) else progress,
-                            accentColor = accent,
-                            isActive = isLatest || isReplaying
-                        )
-                    }
                 }
             }
 
@@ -486,59 +445,52 @@ private fun LiveActivityCard21838(
 }
 
 @Composable
-private fun MiniToolPreviewCanvas(
-    cursorProgress: Float,
-    accentColor: Color,
-    isActive: Boolean
+private fun NovaActivityImage(
+    imageBytes: ByteArray?,
+    isFa: Boolean,
+    modifier: Modifier = Modifier
 ) {
-    Canvas(modifier = Modifier.fillMaxSize()) {
-        val pad = 16.dp.toPx()
-        // Simulated clean skeleton document lines
-        val barWidths = listOf(0.55f, 0.85f, 0.70f, 0.45f)
-        barWidths.forEachIndexed { idx, wFrac ->
-            val y = pad + idx * 14.dp.toPx()
-            if (y < size.height - 20.dp.toPx()) {
-                drawLine(
-                    color = accentColor.copy(alpha = if (idx == 0) 0.35f else 0.16f),
-                    start = Offset(pad, y),
-                    end = Offset(pad + (size.width - pad * 2) * wFrac, y),
-                    strokeWidth = 6.dp.toPx()
+    val bitmap by produceState<Bitmap?>(null, imageBytes) {
+        value = withContext(Dispatchers.IO) {
+            val bytes = imageBytes ?: return@withContext null
+            runCatching {
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+                var sample = 1
+                while (bounds.outWidth / sample > 640 || bounds.outHeight / sample > 640) sample *= 2
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            }.getOrNull()
+        }
+    }
+    Box(
+        modifier = modifier.clip(RoundedCornerShape(14.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        val frame = bitmap
+        if (imageBytes != null && frame != null) {
+            Image(
+                bitmap = frame.asImageBitmap(),
+                contentDescription = if (isFa) "تصویر واقعی دریافت‌شده از صفحه" else "Actual retrieved page image",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(20.dp))
+                Text(
+                    if (imageBytes == null) {
+                        if (isFa) "هنوز تصویری دریافت نشده" else "No image received yet"
+                    } else {
+                        if (isFa) "در حال آماده‌سازی تصویر یا پیش‌نمایش ناموجود" else "Preparing image or preview unavailable"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2
                 )
             }
         }
-        // Virtual pointer + subtle click ripple
-        if (isActive) {
-            val px = pad + (size.width - pad * 2) * (0.2f + 0.6f * cursorProgress)
-            val py = pad + (size.height - pad * 2) * (0.3f + 0.4f * (1f - cursorProgress))
-            drawCircle(
-                color = accentColor.copy(alpha = 0.22f),
-                radius = 12.dp.toPx(),
-                center = Offset(px, py)
-            )
-            drawCircle(
-                color = accentColor,
-                radius = 4.dp.toPx(),
-                center = Offset(px, py)
-            )
-        }
     }
-}
-
-@SuppressLint("SetJavaScriptEnabled")
-@Composable
-private fun SafeLiveWebPreview(url: String, modifier: Modifier = Modifier) {
-    AndroidView(
-        modifier = modifier,
-        factory = { ctx ->
-            WebView(ctx).apply {
-                settings.javaScriptEnabled = false
-                settings.domStorageEnabled = false
-                webViewClient = WebViewClient()
-                loadUrl(url)
-            }
-        },
-        update = { wv ->
-            if (wv.url != url) wv.loadUrl(url)
-        }
-    )
 }
