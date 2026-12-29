@@ -12,6 +12,7 @@ import com.example.novaaiagent.core.ai.AiMessage
 import android.net.Uri
 import com.example.novaaiagent.core.ai.AiRequest
 import com.example.novaaiagent.core.ai.withOfflineResponseProfile
+import com.example.novaaiagent.core.ai.withCloudResponseProfile
 import com.example.novaaiagent.core.ai.AiResult
 import com.example.novaaiagent.core.ai.FallbackModelEntry
 import com.example.novaaiagent.core.ai.LocalServerPreset
@@ -489,10 +490,16 @@ class NovaStateHolder(
         persistSettings()
     }
 
-    fun setOfflineResponseProfile(profile: OfflineResponseProfile) {
-        _settings.update { it.copy(offlineResponseProfile = profile) }
+    private fun responseModelIdentity(settings: NovaSettingsState): String =
+        if (settings.aiProvider == "local_mediapipe") localInferenceEngine?.status?.value?.loadedModelPath ?: settings.selectedModel
+        else settings.selectedModel
+
+    fun setResponseProfile(profile: OfflineResponseProfile) {
+        _settings.update { it.withResponseProfile(profile, responseModelIdentity(it)) }
         persistSettings()
     }
+
+    fun setOfflineResponseProfile(profile: OfflineResponseProfile) = setResponseProfile(profile)
 
     fun updateLocalServerPreset(preset: LocalServerPreset) {
         onLocalServerBaseUrlChanged?.invoke(preset.defaultBaseUrl)
@@ -911,7 +918,9 @@ class NovaStateHolder(
             )
             database.messageDao().upsert(userEntity)
 
-            val activeProviderId = _settings.value.aiProvider
+            val requestSettings = _settings.value
+            val activeProviderId = requestSettings.aiProvider
+            val profile = requestSettings.responseProfileFor(responseModelIdentity(requestSettings))
             val apiKey = activeKeyForProvider(activeProviderId)
             val provider = providerRegistry?.get(activeProviderId)
             val canCallWithoutKey = activeProviderId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
@@ -921,19 +930,19 @@ class NovaStateHolder(
             var failoverCount = 0
 
             if (provider != null && (apiKey.isNotBlank() || canCallWithoutKey)) {
-                val role = _settings.value.activeRole
+                val role = requestSettings.activeRole
                 val sysPrompt = if (isFa) "${role.systemPromptFa} پاسخ باید صددرصد به زبان فارسی معیار و روان باشد." else role.systemPromptEn
                 when (val result = provider.sendMessage(
                     apiKey = apiKey,
                     request = AiRequest(
-                        model = _settings.value.selectedModel,
+                        model = requestSettings.selectedModel,
                         systemInstruction = sysPrompt,
                         history = historySnapshot,
                         userPrompt = content
                     ).let { request ->
                         if (OfflineResponseProfile.appliesTo(activeProviderId)) {
-                            request.withOfflineResponseProfile(_settings.value.offlineResponseProfile, isFa, activeProviderId == "local_mediapipe")
-                        } else request
+                            request.withOfflineResponseProfile(profile, isFa, activeProviderId == "local_mediapipe")
+                        } else request.withCloudResponseProfile(profile, isFa, activeProviderId in setOf("gemini", "anthropic", "openrouter"))
                     }
                 )) {
                     is AiResult.Success -> {
@@ -1054,7 +1063,8 @@ class NovaStateHolder(
                 model = _settings.value.selectedModel,
                 requireApprovalForRisky = _settings.value.automationRequireApproval,
                 providerId = _settings.value.aiProvider,
-                conversationId = activeConversationId
+                conversationId = activeConversationId,
+                responseProfile = _settings.value.let { settings -> settings.responseProfileFor(responseModelIdentity(settings)) }
             )
             it.updateConnectionMeta(
                 providerLabel = providerLabel,

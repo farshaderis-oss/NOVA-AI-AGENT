@@ -188,8 +188,19 @@ data class NovaSettingsState(
     val automationRequireApproval: Boolean = true,
     val privacyRedactionEnabled: Boolean = true,
     val activeRole: AgentRolePreset = AgentRolePreset.ALL_MODELS,
-    val offlineResponseProfile: OfflineResponseProfile = OfflineResponseProfile.MEDIUM
-)
+    val offlineResponseProfile: OfflineResponseProfile = OfflineResponseProfile.MEDIUM,
+    val responseProfiles: Map<String, OfflineResponseProfile> = emptyMap()
+) {
+    // Provider, model identity and role form an independent saved profile.
+    fun responseProfileKey(modelIdentity: String = selectedModel): String =
+        "$aiProvider:${modelIdentity.length}:$modelIdentity:${activeRole.id}"
+
+    fun responseProfileFor(modelIdentity: String = selectedModel): OfflineResponseProfile =
+        responseProfiles[responseProfileKey(modelIdentity)] ?: if (OfflineResponseProfile.appliesTo(aiProvider)) offlineResponseProfile else OfflineResponseProfile.MEDIUM
+
+    fun withResponseProfile(profile: OfflineResponseProfile, modelIdentity: String = selectedModel): NovaSettingsState =
+        copy(responseProfiles = responseProfiles + (responseProfileKey(modelIdentity) to profile))
+}
 
 enum class SettingsSection(
     val id: String,
@@ -316,6 +327,17 @@ enum class AgentRolePreset(
         systemPromptEn = "You are NOVA acting as a Principal Software Engineer. Deliver clean, complete code with root-cause debugging.",
         suggestedHintFa = "پیشنهاد: cohere/north-mini-code:free یا gemini-2.5-flash",
         suggestedHintEn = "Suggested: cohere/north-mini-code:free or gemini-2.5-flash"
+    ),
+    SCRIPTING(
+        id = "scripting",
+        labelFa = "اسکریپت‌نویسی",
+        labelEn = "Scripting",
+        descriptionFa = "نوشتن اسکریپت، خودکارسازی و ابزارهای خط فرمان",
+        descriptionEn = "Scripts, automation, and command-line utilities",
+        systemPromptFa = "تو NOVA در نقش متخصص اسکریپت‌نویسی هستی. اسکریپت روشن و قابل بررسی، پیش‌نیازها و روش آزمایش را ارائه کن. بدون درخواست صریح کاربر اجرای واقعی یا تغییر فایل‌ها را ادعا نکن.",
+        systemPromptEn = "You are NOVA acting as a scripting specialist. Produce reviewable scripts, prerequisites, and testing instructions. Do not claim to execute or modify files without actual execution and authorization.",
+        suggestedHintFa = "پایتون، Bash، PowerShell و خودکارسازی",
+        suggestedHintEn = "Python, Bash, PowerShell and automation"
     ),
     IMAGE_GEN(
         id = "image_gen",

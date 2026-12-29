@@ -34,7 +34,9 @@ fun NovaQuickTools(
     onTools: () -> Unit,
     activitiesOnly: Boolean = false,
     onVoice: (() -> Unit)? = null,
-    onChat: (() -> Unit)? = null
+    onChat: (() -> Unit)? = null,
+    onCoding: (() -> Unit)? = null,
+    onScripting: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState,
@@ -59,6 +61,8 @@ fun NovaQuickTools(
             QuickRow(Icons.Rounded.MusicNote, if (isFa) "ساخت موسیقی" else "Create music", if (isFa) "نیازمند سرویس صوتی" else "Requires an audio provider", onMusic)
             HorizontalDivider()
             Text(if (isFa) "کار و یادگیری" else "Work & research", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            if (onCoding != null) QuickRow(Icons.Rounded.Code, if (isFa) "برنامه‌نویسی" else "Programming", if (isFa) "طراحی، نوشتن کد و رفع خطا" else "Design, code and debug", onCoding)
+            if (onScripting != null) QuickRow(Icons.Rounded.Terminal, if (isFa) "اسکریپت‌نویسی" else "Scripting", if (isFa) "پایتون، Bash، PowerShell و اتوماسیون" else "Python, Bash, PowerShell and automation", onScripting)
             QuickRow(Icons.Rounded.Edit, if (isFa) "محیط کاری" else "Workspace", if (isFa) "نوشتن و کدنویسی" else "Write and code", onWorkspace)
             QuickRow(Icons.Rounded.Search, if (isFa) "تحقیقات عمیق" else "Deep research", if (isFa) "حالت تحلیلگر" else "Analyst mode", onResearch)
             QuickRow(Icons.Rounded.School, if (isFa) "یادگیری هدایت‌شده" else "Guided learning", if (isFa) "راهنمای گام‌به‌گام" else "Step-by-step chat", onLearning)

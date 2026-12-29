@@ -46,6 +46,22 @@ fun AiRequest.withOfflineResponseProfile(
     )
 }
 
+/** Cloud models share response styles, while only known adapters receive a token budget. */
+fun AiRequest.withCloudResponseProfile(
+    profile: OfflineResponseProfile,
+    isFa: Boolean,
+    supportsOutputBudget: Boolean
+): AiRequest {
+    val contextLimit = profile.historyMessages * 2
+    val style = if (isFa) "شیوهٔ پاسخ: ${profile.detailFa}." else "Response style: ${profile.detailEn}."
+    return copy(
+        systemInstruction = listOf(systemInstruction, style).filter { it.isNotBlank() }.joinToString("\n"),
+        history = history.takeLast(contextLimit),
+        historyLimit = contextLimit,
+        maxOutputTokens = if (supportsOutputBudget) profile.serverOutputTokens * 2 else null
+    )
+}
+
 data class AiUsage(
     val promptTokens: Int = 0,
     val candidateTokens: Int = 0,

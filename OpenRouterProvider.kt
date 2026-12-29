@@ -134,7 +134,7 @@ class OpenRouterProvider(
         if (request.systemInstruction.isNotBlank()) {
             messages.put(JSONObject().put("role", "system").put("content", request.systemInstruction))
         }
-        request.history.takeLast(12).forEach { msg ->
+        request.history.takeLast(request.historyLimit ?: 12).forEach { msg ->
             messages.put(
                 JSONObject()
                     .put("role", if (msg.isUser) "user" else "assistant")
@@ -160,6 +160,7 @@ class OpenRouterProvider(
         val payload = JSONObject()
             .put("model", modelId)
             .put("messages", messages)
+        request.maxOutputTokens?.let { payload.put("max_tokens", it) }
 
         val httpRequest = Request.Builder()
             .url(CHAT_COMPLETIONS_URL)

@@ -3,6 +3,9 @@ package com.example.novaaiagent
 import com.example.novaaiagent.core.ai.AiRequest
 import com.example.novaaiagent.core.ai.AiMessage
 import com.example.novaaiagent.core.ai.withOfflineResponseProfile
+import com.example.novaaiagent.core.ai.withCloudResponseProfile
+import com.example.novaaiagent.domain.model.NovaSettingsState
+import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.OfflineResponseProfile
 import com.example.novaaiagent.core.ai.CatalogOpenAiCompatibleProvider
 import com.example.novaaiagent.core.ai.AiResult
@@ -150,5 +153,32 @@ class Test_OpenAiCompatibleProtocol {
             assertEquals(1024, payload.getInt("max_tokens"))
             assertTrue(payload.getJSONArray("messages").getJSONObject(0).getString("content").contains("More detailed analysis"))
         }
+    }
+
+    @Test fun profilesAreIndependentForEachModelAndRole() {
+        val chat = NovaSettingsState(aiProvider = "local_mediapipe", selectedModel = "model-a")
+            .withResponseProfile(OfflineResponseProfile.LOW, "/local/model-a.task")
+        val code = chat.copy(activeRole = AgentRolePreset.CODING)
+            .withResponseProfile(OfflineResponseProfile.HIGH, "/local/model-a.task")
+        val script = code.copy(activeRole = AgentRolePreset.SCRIPTING)
+            .withResponseProfile(OfflineResponseProfile.VERY_HIGH, "/local/model-a.task")
+        val other = script.copy(activeRole = AgentRolePreset.ALL_MODELS)
+            .withResponseProfile(OfflineResponseProfile.VERY_LOW, "/local/model-b.task")
+        assertEquals(OfflineResponseProfile.LOW, other.responseProfileFor("/local/model-a.task"))
+        assertEquals(OfflineResponseProfile.HIGH, other.copy(activeRole = AgentRolePreset.CODING).responseProfileFor("/local/model-a.task"))
+        assertEquals(OfflineResponseProfile.VERY_HIGH, other.copy(activeRole = AgentRolePreset.SCRIPTING).responseProfileFor("/local/model-a.task"))
+        assertEquals(OfflineResponseProfile.VERY_LOW, other.responseProfileFor("/local/model-b.task"))
+        assertEquals(OfflineResponseProfile.MEDIUM, other.copy(aiProvider = "gemini").responseProfileFor("/local/model-a.task"))
+    }
+
+    @Test fun cloudProfilesDoNotSendUnsupportedOutputLimits() {
+        val request = AiRequest("cloud", "system", (1..25).map { AiMessage(true, "$it") }, "current request")
+        val low = request.withCloudResponseProfile(OfflineResponseProfile.VERY_LOW, false, false)
+        val high = request.withCloudResponseProfile(OfflineResponseProfile.VERY_HIGH, false, true)
+        assertNull(low.maxOutputTokens)
+        assertEquals(4096, high.maxOutputTokens)
+        assertEquals(4, low.history.size)
+        assertEquals(20, high.history.size)
+        assertEquals("current request", high.userPrompt)
     }
 }

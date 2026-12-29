@@ -96,7 +96,7 @@ class GeminiApiProvider(
                 )
             }
             val contents = JSONArray()
-            request.history.takeLast(12).forEach { msg ->
+            request.history.takeLast(request.historyLimit ?: 12).forEach { msg ->
                 contents.put(
                     JSONObject()
                         .put("role", if (msg.isUser) "user" else "model")
@@ -120,6 +120,7 @@ class GeminiApiProvider(
                     .put("parts", userParts)
             )
             put("contents", contents)
+            request.maxOutputTokens?.let { put("generationConfig", JSONObject().put("maxOutputTokens", it)) }
         }
 
         val endpoint = modelsEndpoint.toHttpUrl().newBuilder()

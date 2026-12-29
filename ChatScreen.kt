@@ -22,6 +22,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
@@ -140,6 +141,8 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Slider
+import kotlin.math.roundToInt
 import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.ChatMessage
@@ -908,9 +911,10 @@ fun ChatScreen(
                     attachments = attachmentDetails,
                     attachmentsReady = attachmentsReady,
                     isFa = isFa,
-                    offlineProfile = settings.offlineResponseProfile.takeIf { OfflineResponseProfile.appliesTo(settings.aiProvider) },
-                    offlineModelLabel = if (settings.aiProvider == "local_mediapipe") localEngineStatus.loadedModelName ?: (if (isFa) "مدلی بارگذاری نشده" else "No model loaded") else settings.selectedModel,
-                    onProfileChange = stateHolder::setOfflineResponseProfile,
+                    responseProfile = settings.responseProfileFor(if (settings.aiProvider == "local_mediapipe") localEngineStatus.loadedModelPath ?: settings.selectedModel else settings.selectedModel),
+                    responseModelLabel = if (settings.aiProvider == "local_mediapipe") localEngineStatus.loadedModelName ?: (if (isFa) "مدلی بارگذاری نشده" else "No model loaded") else settings.selectedModel,
+                    responseRoleLabel = if (isFa) settings.activeRole.labelFa else settings.activeRole.labelEn,
+                    onProfileChange = stateHolder::setResponseProfile,
                     onActivities = { quickToolsActivitiesOnly = true; showQuickTools = true },
                     onAdd = { quickToolsActivitiesOnly = false; showQuickTools = true },
                     onRemove = { uri ->
@@ -942,6 +946,8 @@ fun ChatScreen(
             activitiesOnly = quickToolsActivitiesOnly,
             onVoice = { showQuickTools = false; onOpenVoice() },
             onChat = { showQuickTools = false; stateHolder.setAgentRole(AgentRolePreset.ALL_MODELS) },
+            onCoding = { showQuickTools = false; stateHolder.setAgentRole(AgentRolePreset.CODING) },
+            onScripting = { showQuickTools = false; stateHolder.setAgentRole(AgentRolePreset.SCRIPTING) },
             onDismiss = { showQuickTools = false },
             onPhoto = { showQuickTools = false; imagePicker.launch(arrayOf("image/*")) },
             onCamera = {
@@ -1247,8 +1253,9 @@ private fun NovaChatComposer(
     attachments: List<DraftAttachment>,
     attachmentsReady: Boolean,
     isFa: Boolean,
-    offlineProfile: OfflineResponseProfile?,
-    offlineModelLabel: String,
+    responseProfile: OfflineResponseProfile,
+    responseModelLabel: String,
+    responseRoleLabel: String,
     onProfileChange: (OfflineResponseProfile) -> Unit,
     onActivities: () -> Unit,
     onAdd: () -> Unit,
@@ -1264,7 +1271,8 @@ private fun NovaChatComposer(
     val hasDraft = inputText.isNotBlank() || attachmentUris.isNotEmpty()
     val canSend = attachmentsReady && hasDraft
     val textLayoutDirection = if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr
-    var showProfileMenu by remember { mutableStateOf(false) }
+    var showProfileMenu by remember(responseModelLabel, responseRoleLabel) { mutableStateOf(false) }
+    var profileSlider by remember(responseProfile, responseModelLabel, responseRoleLabel) { mutableStateOf(responseProfile.ordinal.toFloat()) }
     Surface(
         color = colors.background,
         modifier = Modifier.fillMaxWidth()
@@ -1362,49 +1370,53 @@ private fun NovaChatComposer(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (offlineProfile != null) {
-                        Box(modifier = Modifier.weight(1f, fill = false)) {
-                            TextButton(
-                                onClick = { showProfileMenu = true },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    Box(modifier = Modifier.weight(1f, fill = false)) {
+                        TextButton(
+                            onClick = { profileSlider = responseProfile.ordinal.toFloat(); showProfileMenu = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (isFa) "سطح · ${responseProfile.labelFa}" else "Level · ${responseProfile.labelEn}",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        DropdownMenu(expanded = showProfileMenu, onDismissRequest = {
+                            showProfileMenu = false
+                            profileSlider = responseProfile.ordinal.toFloat()
+                        }) {
+                            val levels = OfflineResponseProfile.entries
+                            val selected = levels[profileSlider.roundToInt().coerceIn(0, levels.lastIndex)]
+                            Column(
+                                modifier = Modifier.widthIn(min = 240.dp, max = 300.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = if (isFa) "مدل محلی · ${offlineProfile.labelFa}" else "Local · ${offlineProfile.labelEn}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                            DropdownMenu(expanded = showProfileMenu, onDismissRequest = { showProfileMenu = false }) {
-                                Text(offlineModelLabel, modifier = Modifier.widthIn(max = 240.dp).padding(horizontal = 16.dp, vertical = 6.dp), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(responseModelLabel, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(responseRoleLabel, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                                 HorizontalDivider()
-                                OfflineResponseProfile.entries.forEach { profile ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column {
-                                                Text(
-                                                    if (isFa) profile.labelFa else profile.labelEn,
-                                                    color = if (profile == offlineProfile) colors.primary else colors.onSurface
-                                                )
-                                                Text(
-                                                    if (isFa) profile.detailFa else profile.detailEn,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = colors.onSurfaceVariant
-                                                )
-                                            }
-                                        },
-                                        leadingIcon = {
-                                            RadioButton(selected = profile == offlineProfile, onClick = null)
-                                        },
-                                        onClick = { onProfileChange(profile); showProfileMenu = false }
-                                    )
+                                Text(if (isFa) selected.labelFa else selected.labelEn, style = MaterialTheme.typography.titleMedium, color = colors.primary)
+                                Text(if (isFa) selected.detailFa else selected.detailEn, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                Slider(
+                                    value = profileSlider,
+                                    onValueChange = { profileSlider = it },
+                                    onValueChangeFinished = { onProfileChange(levels[profileSlider.roundToInt().coerceIn(0, levels.lastIndex)]) },
+                                    valueRange = 0f..levels.lastIndex.toFloat(),
+                                    steps = levels.size - 2,
+                                    modifier = Modifier.fillMaxWidth().semantics {
+                                        contentDescription = if (isFa) "سطح پردازش مدل" else "Model response level"
+                                    }
+                                )
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(if (isFa) "خیلی کم" else "Very low", style = MaterialTheme.typography.labelSmall)
+                                    Text(if (isFa) "خیلی زیاد" else "Very high", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
                         }
-                    } else Spacer(Modifier.weight(1f))
+                    }
                     TextButton(
                         onClick = onActivities,
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
