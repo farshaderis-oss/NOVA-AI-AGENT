@@ -13,6 +13,11 @@
   - `RiskPolicyEngine` enforces user approval on `MEDIUM`, `HIGH`, and `CRITICAL` actions with prompt-injection override checks.
 - **CI/CD**: Single authoritative workflow at `.github/workflows/android.yml` running `testDebugUnitTest`, `lintDebug`, `assembleDebug`, and generating a SHA-256 checksum.
 
+## Connections
+- The navigation drawer includes a bilingual Connections screen. Personal use does not require a NOVA account.
+- ChatGPT Web opens the official HTTPS page externally; sign-in and prompt/reply transfer remain manual. NOVA does not collect web-session credentials or claim an API connection.
+- API and LAN configuration remain in Providers. Shared-server user management is explicitly inactive until a backend, authentication and authorization are implemented.
+
 ## Known Limitations
 - The repository uses an intentional Root-flat source archive. `.github/workflows/android.yml` reconstructs the Android module layout before invoking Gradle; the flat filenames are not, by themselves, a project-structure defect.
 - Final Gradle compilation, Android Lint, and physical-device testing (including Xiaomi HyperOS) have not been executed in this review environment. The GitHub Actions workflow is the authoritative build path.

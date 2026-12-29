@@ -6,6 +6,7 @@ object NovaRoutes {
     const val LIVE_VOICE = "live_voice"
     const val LOCAL_MODELS = "local_models"
     const val PROVIDERS = "providers"
+    const val CONNECTIONS = "connections"
     const val TOOLS = "tools"
     const val MEMORY = "memory"
     const val HISTORY = "history"
