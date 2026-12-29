@@ -32,7 +32,8 @@ sealed class AiResult<out T> {
     data class Failure(
         val code: Int? = null,
         val messageFa: String,
-        val messageEn: String
+        val messageEn: String,
+        val retryAfterMillis: Long? = null
     ) : AiResult<Nothing>()
 }
 
@@ -50,4 +51,13 @@ interface AiProvider {
         apiKey: String,
         model: String
     ): AiResult<AiUsage>
+
+    /** Returns live model IDs when supported; native providers may expose their known models. */
+    suspend fun fetchModels(apiKey: String): AiResult<List<String>> =
+        if (supportedModels.isNotEmpty()) AiResult.Success(supportedModels)
+        else AiResult.Failure(
+            code = 501,
+            messageFa = "دریافت فهرست مدل‌ها برای این ارائه‌دهنده پشتیبانی نمی‌شود.",
+            messageEn = "Live model discovery is not supported by this provider."
+        )
 }

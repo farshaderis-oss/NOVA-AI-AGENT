@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,6 +34,53 @@ class AnthropicApiProvider(
         "claude-3-5-sonnet-20241022",
         "claude-3-5-haiku-20241022"
     )
+
+    override suspend fun fetchModels(apiKey: String): AiResult<List<String>> = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isBlank()) return@withContext AiResult.Failure(401, "کلید API آنتروپیک وارد نشده است.", "Anthropic API key is missing.")
+        val base = baseUrlProvider().trim().trimEnd('/')
+        if (base.isBlank()) return@withContext AiResult.Failure(400, "آدرس پایه API آنتروپیک تنظیم نشده است.", "Anthropic API base URL is empty.")
+        try {
+            val models = linkedSetOf<String>()
+            var afterId: String? = null
+            var pages = 0
+            do {
+                val urlBuilder = "$base/models".toHttpUrl().newBuilder().addQueryParameter("limit", "100")
+                afterId?.let { urlBuilder.addQueryParameter("after_id", it) }
+                val request = Request.Builder().url(urlBuilder.build()).get()
+                    .addHeader("x-api-key", key)
+                    .addHeader("anthropic-version", "2023-06-01")
+                    .build()
+                var nextAfterId: String? = null
+                client.newCall(request).execute().use { response ->
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) return@withContext AiResult.Failure(
+                        response.code,
+                        "دریافت مدل‌های آنتروپیک ناموفق بود (HTTP " + response.code + ").",
+                        "Anthropic model discovery failed (HTTP " + response.code + ").",
+                        retryAfterMillis = ProviderRetryPolicy.parseRetryAfterMillis(response.header("Retry-After"))
+                    )
+                    val json = JSONObject(body)
+                    val data = json.optJSONArray("data") ?: JSONArray()
+                    for (index in 0 until data.length()) {
+                        val id = data.optJSONObject(index)?.optString("id").orEmpty().trim()
+                        if (id.isNotBlank()) models.add(id)
+                    }
+                    if (json.optBoolean("has_more")) nextAfterId = json.optString("last_id").takeIf { it.isNotBlank() }
+                }
+                afterId = nextAfterId
+                pages++
+            } while (afterId != null && pages < 10)
+            if (models.isEmpty()) AiResult.Failure(502, "آنتروپیک فهرست مدل معتبری برنگرداند.", "Anthropic returned no valid model IDs.")
+            else AiResult.Success(models.sorted())
+        } catch (_: SocketTimeoutException) {
+            AiResult.Failure(504, "مهلت دریافت مدل‌های آنتروپیک تمام شد.", "Anthropic model discovery timed out.")
+        } catch (_: IOException) {
+            AiResult.Failure(503, "اتصال به سرویس آنتروپیک برقرار نشد.", "Could not reach Anthropic.")
+        } catch (_: Exception) {
+            AiResult.Failure(502, "پاسخ فهرست مدل‌های آنتروپیک قابل پردازش نیست.", "Could not parse Anthropic model list.")
+        }
+    }
 
     override suspend fun sendMessage(
         apiKey: String,
@@ -107,7 +155,7 @@ class AnthropicApiProvider(
                     val detail = runCatching {
                         JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
                     }.getOrDefault("")
-                    val safeDetail = detail.take(180)
+                    val safeDetail = ProviderSensitiveDataRedactor.redact(detail, key).take(180)
                     return@withContext AiResult.Failure(
                         code = response.code,
                         messageFa = "خطای API آنتروپیک (${response.code})${if (safeDetail.isNotBlank()) ": $safeDetail" else ""}",

@@ -72,13 +72,15 @@ class AgentOrchestrator(
     private var pauseGate: CompletableDeferred<Unit>? = null
     private var lastRequest: String = ""
     private var lastLanguage: AppLanguage = AppLanguage.FA
+    private var lastProviderId: String? = null
     private var lastModel: String = "gemini-2.5-flash"
 
     fun startTask(
         userRequest: String,
         language: AppLanguage,
         model: String,
-        requireApprovalForRisky: Boolean = true
+        requireApprovalForRisky: Boolean = true,
+        providerId: String? = null
     ) {
         cancelAll()
         lastRequest = userRequest.trim().ifEmpty {
@@ -86,6 +88,7 @@ class AgentOrchestrator(
         }
         lastLanguage = language
         lastModel = model
+        lastProviderId = providerId
         val runId = "run-${UUID.randomUUID()}"
         val startMillis = System.currentTimeMillis()
         val plannedTools = selectToolsForIntent(lastRequest)
@@ -258,7 +261,7 @@ class AgentOrchestrator(
             }
 
             // Stage 9–10: Final Response (Gemini if key set, else deterministic summary)
-            val finalNote = buildFinalSummary(collectedOutputs, language, model)
+            val finalNote = buildFinalSummary(collectedOutputs, language, model, providerId)
             val finalLifecycle = if (collectedOutputs.all { it.success }) {
                 AgentLifecycleState.COMPLETED
             } else {
@@ -326,7 +329,7 @@ class AgentOrchestrator(
 
     fun retryLast() {
         if (lastRequest.isNotBlank()) {
-            startTask(lastRequest, lastLanguage, lastModel)
+            startTask(lastRequest, lastLanguage, lastModel, providerId = lastProviderId)
         }
     }
 
@@ -508,12 +511,13 @@ class AgentOrchestrator(
     private suspend fun buildFinalSummary(
         outputs: List<ToolOutput>,
         language: AppLanguage,
-        model: String
+        model: String,
+        providerId: String?
     ): Pair<String, String> {
         val joinedFa = outputs.joinToString(" • ") { it.summaryFa }
         val joinedEn = outputs.joinToString(" • ") { it.summaryEn }
-        val key = secureStorage?.getApiKey().orEmpty()
-        val provider = providerRegistry?.defaultProvider()
+        val provider = providerRegistry?.geminiForSummary(providerId)
+        val key = if (provider != null) secureStorage?.getApiKey().orEmpty() else ""
         if (provider != null && key.isNotBlank()) {
             val res = provider.sendMessage(
                 apiKey = key,

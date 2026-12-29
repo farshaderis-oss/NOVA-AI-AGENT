@@ -87,6 +87,7 @@ jobs:
           cp RiskPolicyEngine.kt app/src/main/java/com/example/novaaiagent/agent/RiskPolicyEngine.kt
           cp AgentOrchestrator.kt app/src/main/java/com/example/novaaiagent/agent/AgentOrchestrator.kt
           cp AiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/AiProvider.kt
+          cp ProviderReliability.kt app/src/main/java/com/example/novaaiagent/core/ai/ProviderReliability.kt
           cp ProviderCatalog.kt app/src/main/java/com/example/novaaiagent/core/ai/ProviderCatalog.kt
           cp ProviderRegistry.kt app/src/main/java/com/example/novaaiagent/core/ai/ProviderRegistry.kt
           cp GeminiApiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/GeminiApiProvider.kt
@@ -94,12 +95,11 @@ jobs:
           cp FallbackChainManager.kt app/src/main/java/com/example/novaaiagent/core/ai/FallbackChainManager.kt
           cp OpenRouterProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/OpenRouterProvider.kt
           cp OpenAiCompatibleProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/OpenAiCompatibleProvider.kt
-          cp AnthropicApiProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/AnthropicApiProvider.kt
+          cp CatalogOpenAiCompatibleProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/CatalogOpenAiCompatibleProvider.kt
           cp ProviderCredentialRepository.kt app/src/main/java/com/example/novaaiagent/data/ProviderCredentialRepository.kt
           cp NovaPageIntro.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaPageIntro.kt
           cp LocalInferenceProvider.kt app/src/main/java/com/example/novaaiagent/core/ai/LocalInferenceProvider.kt
           cp SecureStorageManager.kt app/src/main/java/com/example/novaaiagent/core/security/SecureStorageManager.kt
-          cp ProviderCredentialRepository.kt app/src/main/java/com/example/novaaiagent/data/ProviderCredentialRepository.kt
           cp NovaEntities.kt app/src/main/java/com/example/novaaiagent/data/local/NovaEntities.kt
           cp NovaDaos.kt app/src/main/java/com/example/novaaiagent/data/local/NovaDaos.kt
           cp NovaDatabase.kt app/src/main/java/com/example/novaaiagent/data/local/NovaDatabase.kt
@@ -143,6 +143,7 @@ jobs:
           cp NovaStage6UnitTest.kt app/src/test/java/com/example/novaaiagent/NovaStage6UnitTest.kt
           cp Test_AnthropicProtocol.kt app/src/test/java/com/example/novaaiagent/Test_AnthropicProtocol.kt
           cp Test_OpenAiCompatibleProtocol.kt app/src/test/java/com/example/novaaiagent/Test_OpenAiCompatibleProtocol.kt
+          cp Test_ProviderReliability.kt app/src/test/java/com/example/novaaiagent/Test_ProviderReliability.kt
           cp Test_AgentOrchestrator.kt app/src/test/java/com/example/novaaiagent/Test_AgentOrchestrator.kt
           cp Test_OpenRouterFailover.kt app/src/test/java/com/example/novaaiagent/Test_OpenRouterFailover.kt
           cp Test_LiveMonitorBackNav.kt app/src/test/java/com/example/novaaiagent/Test_LiveMonitorBackNav.kt
@@ -152,8 +153,15 @@ jobs:
       - name: Run unit tests
         run: gradle testDebugUnitTest --no-daemon --stacktrace
 
+      - name: Upload unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-AI-Agent-unit-tests
+          path: app/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: error
+
       - name: Run Android Lint
-        continue-on-error: true
         run: gradle lintDebug --no-daemon
 
       - name: Upload Lint report

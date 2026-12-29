@@ -3,21 +3,17 @@ package com.example.novaaiagent.core.ai
 class ProviderRegistry(
     providers: List<AiProvider>
 ) {
-    private val map = providers.associateBy { it.id }.toMutableMap()
+    private val map = providers.associate { it.id to ReliableAiProvider(it) }.toMutableMap()
 
     fun register(provider: AiProvider) {
-        map[provider.id] = provider
+        map[provider.id] = ReliableAiProvider(provider)
     }
 
-    fun get(id: String): AiProvider? {
-        map[id]?.let { return it }
-        return when (id) {
-            "local_mediapipe" -> map["local_mediapipe"]
-            "gemini" -> map["gemini"]
-            "openrouter" -> map["openrouter"]
-            else -> map["local_openai"]
-        }
-    }
+    /** Returns only the explicitly registered provider; unknown IDs must never route to a different backend. */
+    fun get(id: String): AiProvider? = map[id]
+
+    internal fun geminiForSummary(selectedId: String?): AiProvider? =
+        if (selectedId == "gemini") get("gemini") else null
 
     fun listAll(): List<AiProvider> = map.values.toList()
 

@@ -1,9 +1,12 @@
 package com.example.novaaiagent
 
 import android.app.Application
+import java.util.concurrent.ConcurrentHashMap
 import com.example.novaaiagent.agent.ToolRegistry
 import com.example.novaaiagent.core.ai.GeminiApiProvider
 import com.example.novaaiagent.core.ai.AnthropicApiProvider
+import com.example.novaaiagent.core.ai.CatalogOpenAiCompatibleProvider
+import com.example.novaaiagent.core.ai.ProviderCatalog
 import com.example.novaaiagent.core.ai.LocalInferenceProvider
 import com.example.novaaiagent.core.ai.OpenAiCompatibleProvider
 import com.example.novaaiagent.core.ai.OpenRouterProvider
@@ -40,6 +43,8 @@ class NovaApp : Application() {
     lateinit var toolRegistry: ToolRegistry
         private set
 
+    val providerBaseUrls: MutableMap<String, String> = ConcurrentHashMap()
+
     @Volatile
     var currentLocalServerBaseUrl: String = "http://127.0.0.1:11434/v1"
 
@@ -53,9 +58,30 @@ class NovaApp : Application() {
         openRouterProvider = OpenRouterProvider()
 
         val localOpenAiProvider = OpenAiCompatibleProvider(
-            baseUrlProvider = { currentLocalServerBaseUrl }
+            baseUrlProvider = { providerBaseUrls["local_openai"] ?: currentLocalServerBaseUrl }
         )
         val localMediaPipeProvider = LocalInferenceProvider(localInferenceEngine)
+
+        val nativeProviderIds = setOf("openrouter", "gemini", "anthropic", "local_mediapipe")
+        val localProviderIds = setOf("ollama", "lm_studio", "freellmapi")
+        val catalogProviders = ProviderCatalog.entries
+            .filterNot { it.id in nativeProviderIds }
+            .map { entry ->
+                CatalogOpenAiCompatibleProvider(
+                    id = entry.id,
+                    displayName = entry.displayName,
+                    supportedModels = listOf(entry.defaultModel),
+                    baseUrlProvider = {
+                        providerBaseUrls[entry.id] ?: entry.defaultBaseUrl
+                    }
+                )
+            }
+        val customProvider = CatalogOpenAiCompatibleProvider(
+            id = "custom",
+            displayName = "Custom OpenAI-compatible",
+            supportedModels = listOf("default"),
+            baseUrlProvider = { providerBaseUrls["custom"] ?: currentLocalServerBaseUrl }
+        )
 
         providerRegistry = ProviderRegistry(
             listOf(
@@ -63,8 +89,9 @@ class NovaApp : Application() {
                 GeminiApiProvider(),
                 AnthropicApiProvider(baseUrlProvider = { "https://api.anthropic.com/v1" }),
                 localOpenAiProvider,
-                localMediaPipeProvider
-            )
+                localMediaPipeProvider,
+                customProvider
+            ) + catalogProviders
         )
 
         toolRegistry = ToolRegistry(

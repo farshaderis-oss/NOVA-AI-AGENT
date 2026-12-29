@@ -3,6 +3,7 @@ package com.example.novaaiagent.core.ai
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -36,16 +37,66 @@ class OpenAiCompatibleProvider(
     override val displayName: String = "Local / LAN Server (OpenAI-Compatible)"
     override val supportedModels: List<String> = listOf("llama3.2", "qwen2.5:3b", "gemma3:4b", "local-model")
 
+    override suspend fun fetchModels(apiKey: String): AiResult<List<String>> = withContext(Dispatchers.IO) {
+        val base = baseUrlProvider().trim().trimEnd('/')
+        if (!isValidBaseUrl(base)) {
+            return@withContext AiResult.Failure(
+                code = 400,
+                messageFa = "آدرس سرور معتبر نیست.",
+                messageEn = "Invalid provider base URL."
+            )
+        }
+        val builder = Request.Builder().url("$base/models").get()
+        if (apiKey.isNotBlank()) builder.addHeader("Authorization", "Bearer ${apiKey.trim()}")
+        try {
+            client.newCall(builder.build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return@withContext AiResult.Failure(
+                        code = response.code,
+                        messageFa = "دریافت مدل‌ها ناموفق بود (HTTP ${response.code}).",
+                        messageEn = "Model discovery failed (HTTP ${response.code}).",
+                        retryAfterMillis = ProviderRetryPolicy.parseRetryAfterMillis(response.header("Retry-After"))
+                    )
+                }
+                val json = JSONObject(response.body?.string().orEmpty())
+                val data = json.optJSONArray("data")
+                val models = buildList {
+                    if (data != null) {
+                        for (index in 0 until data.length()) {
+                            val id = data.optJSONObject(index)?.optString("id").orEmpty().trim()
+                            if (id.isNotBlank()) add(id)
+                        }
+                    }
+                }.distinct().sorted()
+                if (models.isEmpty()) {
+                    AiResult.Failure(
+                        code = 502,
+                        messageFa = "سرور پاسخ داد، اما فهرست مدل معتبری برنگرداند.",
+                        messageEn = "The server returned no valid model IDs."
+                    )
+                } else {
+                    AiResult.Success(models)
+                }
+            }
+        } catch (_: SocketTimeoutException) {
+            AiResult.Failure(504, "مهلت دریافت فهرست مدل‌ها به پایان رسید.", "Model discovery timed out.")
+        } catch (_: IOException) {
+            AiResult.Failure(503, "اتصال به سرویس برای دریافت مدل‌ها برقرار نشد.", "Could not reach provider to fetch models.")
+        } catch (_: Exception) {
+            AiResult.Failure(502, "پاسخ فهرست مدل‌ها قابل پردازش نیست.", "Could not parse the provider model list.")
+        }
+    }
+
     override suspend fun sendMessage(
         apiKey: String,
         request: AiRequest
     ): AiResult<AiResponse> = withContext(Dispatchers.IO) {
         val base = baseUrlProvider().trim().trimEnd('/')
-        if (base.isEmpty()) {
+        if (!isValidBaseUrl(base)) {
             return@withContext AiResult.Failure(
                 code = 400,
-                messageFa = "آدرس سرور محلی تنظیم نشده است.",
-                messageEn = "Local server base URL is empty."
+                messageFa = "آدرس سرور محلی معتبر نیست.",
+                messageEn = "Invalid local server base URL."
             )
         }
         val messages = JSONArray()
@@ -143,6 +194,18 @@ class OpenAiCompatibleProvider(
     }
 
     companion object {
+        internal fun isValidBaseUrl(value: String): Boolean {
+            val raw = value.trim()
+            if (!raw.startsWith("https://", true) && !raw.startsWith("http://", true)) return false
+            val url = raw.toHttpUrlOrNull() ?: return false
+            return url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null
+        }
+
+        // A preview must not modify the endpoint used by an active conversation.
+        internal fun discoveryPreview(baseUrl: String): AiProvider =
+            ReliableAiProvider(OpenAiCompatibleProvider(baseUrlProvider = { baseUrl }))
+
+
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 }

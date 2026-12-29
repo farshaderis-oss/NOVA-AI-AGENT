@@ -14,8 +14,12 @@ import com.example.novaaiagent.core.ai.AiResult
 import com.example.novaaiagent.core.ai.FallbackModelEntry
 import com.example.novaaiagent.core.ai.LocalServerPreset
 import com.example.novaaiagent.core.ai.OpenRouterProvider
+import com.example.novaaiagent.core.ai.OpenAiCompatibleProvider
 import com.example.novaaiagent.core.ai.ProviderCatalog
 import com.example.novaaiagent.core.ai.ProviderRegistry
+import com.example.novaaiagent.core.ai.ProviderConnectionStatus
+import com.example.novaaiagent.core.ai.ProviderErrorClassifier
+import com.example.novaaiagent.core.ai.ProviderConnectionProbe
 import com.example.novaaiagent.data.local.LocalModelEntity
 import com.example.novaaiagent.platform.localai.LocalEngineStatus
 import com.example.novaaiagent.platform.localai.LocalInferenceEngine
@@ -58,6 +62,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.io.IOException
 import java.util.UUID
 
 class NovaStateHolder(
@@ -69,6 +74,7 @@ class NovaStateHolder(
     private val openRouterProvider: OpenRouterProvider? = null,
     private val localInferenceEngine: LocalInferenceEngine? = null,
     private val onLocalServerBaseUrlChanged: ((String) -> Unit)? = null,
+    private val onProviderBaseUrlChanged: ((String, String) -> Unit)? = null,
     private val voiceEngine: VoiceEngine? = null
 ) : ViewModel() {
     private val credentialRepository: ProviderCredentialRepository? = secureStorage?.let(::ProviderCredentialRepository)
@@ -84,6 +90,11 @@ class NovaStateHolder(
     }
 
     private var activeConversationId: String = DEFAULT_CONVERSATION_ID
+
+    private val _providerConfigs = MutableStateFlow<Map<String, com.example.novaaiagent.data.preferences.ProviderConnectionConfig>>(emptyMap())
+    val providerConfigs: StateFlow<Map<String, com.example.novaaiagent.data.preferences.ProviderConnectionConfig>> = _providerConfigs.asStateFlow()
+
+    fun getProviderConfig(providerId: String) = _providerConfigs.value[providerId]
 
     private val _settings = MutableStateFlow(NovaSettingsState(aiProvider = "openrouter", selectedModel = "openrouter/free"))
     val settings: StateFlow<NovaSettingsState> = _settings.asStateFlow()
@@ -112,6 +123,16 @@ class NovaStateHolder(
 
     private val _connectionMessage = MutableStateFlow("")
     val connectionMessage: StateFlow<String> = _connectionMessage.asStateFlow()
+
+    // A saved credential is configuration, not proof of a live connection.
+    private val _providerConnectionStatuses =
+        MutableStateFlow<Map<String, ProviderConnectionStatus>>(emptyMap())
+    val providerConnectionStatuses: StateFlow<Map<String, ProviderConnectionStatus>> =
+        _providerConnectionStatuses.asStateFlow()
+
+    private fun setProviderConnectionStatus(providerId: String, status: ProviderConnectionStatus) {
+        _providerConnectionStatuses.update { it + (providerId to status) }
+    }
 
     private val _totalTokensUsed = MutableStateFlow(0)
     val totalTokensUsed: StateFlow<Int> = _totalTokensUsed.asStateFlow()
@@ -164,10 +185,7 @@ class NovaStateHolder(
     private var messageObserverJob: Job? = null
 
     init {
-        if (hasAnyConfiguredProvider()) {
-            _settings.update { it.copy(apiConfigured = true) }
-            _connectionStatus.value = ConnectionStatus.CONNECTED
-        }
+        // Never restore CONNECTED from persisted credentials. A live test is required.
         observePersistentData()
         observeVoiceEngine()
         orchestrator?.let { engine ->
@@ -182,6 +200,14 @@ class NovaStateHolder(
         val prefs = preferencesStore
 
         if (prefs != null) {
+            viewModelScope.launch {
+                prefs.providerConfigsFlow.collect { configs ->
+                    _providerConfigs.value = configs
+                    configs.forEach { (id, config) ->
+                        if (config.baseUrl.isNotBlank()) onProviderBaseUrlChanged?.invoke(id, config.baseUrl)
+                    }
+                }
+            }
             viewModelScope.launch {
                 prefs.settingsFlow.collect { saved ->
                     onLocalServerBaseUrlChanged?.invoke(saved.localServerBaseUrl)
@@ -376,6 +402,12 @@ class NovaStateHolder(
                 apiConfigured = isProviderConfigured(providerId)
             )
         }
+        _connectionStatus.value = ConnectionStatus.OFFLINE
+        _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) {
+            "اتصال این ارائه‌دهنده هنوز آزمایش نشده است."
+        } else {
+            "This provider connection has not been tested yet."
+        }
         persistSettings()
     }
 
@@ -396,6 +428,7 @@ class NovaStateHolder(
         val clean = rawKey.trim()
         val saved = credentialRepository?.saveGemini(clean) ?: clean.isBlank()
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
+        setProviderConnectionStatus("gemini", ProviderConnectionStatus.NOT_TESTED)
         _connectionStatus.value = ConnectionStatus.OFFLINE
         _connectionMessage.value = if (!saved) {
             if (_settings.value.language == AppLanguage.FA) "ذخیره کلید Gemini ناموفق بود؛ فضای امن را بررسی کنید." else "Gemini key could not be saved to secure storage."
@@ -412,6 +445,7 @@ class NovaStateHolder(
 
     fun clearApiKey() {
         secureStorage?.clearApiKey()
+        setProviderConnectionStatus("gemini", ProviderConnectionStatus.NOT_CONFIGURED)
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
         _connectionStatus.value = ConnectionStatus.OFFLINE
         _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "کلید Gemini پاک شد." else "Gemini key removed."
@@ -422,6 +456,7 @@ class NovaStateHolder(
         val clean = rawKey.trim()
         val saved = credentialRepository?.saveOpenRouter(clean) ?: clean.isBlank()
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
+        setProviderConnectionStatus("openrouter", ProviderConnectionStatus.NOT_TESTED)
         _connectionStatus.value = ConnectionStatus.OFFLINE
         _connectionMessage.value = if (!saved) {
             if (_settings.value.language == AppLanguage.FA) "ذخیره کلید OpenRouter ناموفق بود؛ فضای امن را بررسی کنید." else "OpenRouter key could not be saved to secure storage."
@@ -438,6 +473,7 @@ class NovaStateHolder(
 
     fun clearOpenRouterKey() {
         secureStorage?.clearOpenRouterKey()
+        setProviderConnectionStatus("openrouter", ProviderConnectionStatus.NOT_CONFIGURED)
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
         _connectionStatus.value = ConnectionStatus.OFFLINE
         _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "کلید OpenRouter پاک شد." else "OpenRouter key removed."
@@ -534,12 +570,70 @@ class NovaStateHolder(
 
     fun getProviderKey(providerId: String): String? = credentialRepository?.read(providerId)
 
+    private val _providerModels = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    val providerModels: StateFlow<Map<String, List<String>>> = _providerModels.asStateFlow()
+
+    private val _modelFetchInProgress = MutableStateFlow<String?>(null)
+    val modelFetchInProgress: StateFlow<String?> = _modelFetchInProgress.asStateFlow()
+
+    fun fetchProviderModels(providerId: String, baseUrl: String, apiKey: String) {
+        val provider = providerRegistry?.get(providerId)
+        val isNative = providerId in setOf("openrouter", "gemini", "anthropic", "local_mediapipe")
+        if (provider == null) {
+            _connectionStatus.value = ConnectionStatus.ERROR
+            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "ارائه‌دهنده ثبت نشده است." else "Provider is not registered."
+            return
+        }
+        if (!isNative && !OpenAiCompatibleProvider.isValidBaseUrl(baseUrl)) {
+            _connectionStatus.value = ConnectionStatus.ERROR
+            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "ابتدا یک آدرس HTTP یا HTTPS معتبر وارد کنید." else "Enter a valid HTTP or HTTPS base URL first."
+            return
+        }
+        val discovery = if (isNative) provider else OpenAiCompatibleProvider.discoveryPreview(baseUrl.trim())
+        _modelFetchInProgress.value = providerId
+        _connectionStatus.value = ConnectionStatus.TESTING
+        _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "در حال دریافت مدل‌های موجود…" else "Fetching available models…"
+        viewModelScope.launch {
+            try {
+                when (val result = discovery.fetchModels(apiKey.trim())) {
+                    is AiResult.Success -> {
+                        val models = result.data.distinct().filter { it.isNotBlank() }.sorted()
+                        if (models.isEmpty()) {
+                            _connectionStatus.value = ConnectionStatus.ERROR
+                            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "این سرویس مدل قابل انتخابی برنگرداند." else "The provider returned no selectable models."
+                        } else {
+                            _providerModels.update { it + (providerId to models) }
+                            _connectionStatus.value = ConnectionStatus.CONNECTED
+                            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "${models.size} مدل پیدا شد؛ برای انتخاب روی مدل بزنید." else "Found ${models.size} models. Tap one to select it."
+                        }
+                    }
+                    is AiResult.Failure -> {
+                        _connectionStatus.value = ConnectionStatus.ERROR
+                        _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) result.messageFa else result.messageEn
+                    }
+                }
+            } finally {
+                _modelFetchInProgress.value = null
+            }
+        }
+    }
+
     fun configureAndSelectProvider(
         providerId: String,
         baseUrl: String,
         modelId: String,
         apiKey: String
-    ) {
+    ): Boolean {
+        val isEndpointProvider = providerId != "openrouter" && providerId != "gemini" && providerId != "anthropic" && providerId != "local_mediapipe"
+        if (isEndpointProvider && !OpenAiCompatibleProvider.isValidBaseUrl(baseUrl)) {
+            _connectionStatus.value = ConnectionStatus.ERROR
+            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) {
+                "آدرس معتبر HTTP یا HTTPS بدون اطلاعات ورود، پارامتر یا fragment وارد کنید."
+            } else {
+                "Enter an HTTP(S) URL without credentials, query or fragment."
+            }
+            return false
+        }
         val credentialSaved = if (apiKey.isNotBlank()) {
             credentialRepository?.save(providerId, apiKey) == true
         } else {
@@ -552,22 +646,34 @@ class NovaStateHolder(
             } else {
                 "Could not securely persist the ${ProviderCatalog.findById(providerId)?.displayName ?: providerId} key; provider was not activated."
             }
-            return
+            return false
         }
-        if (baseUrl.isNotBlank() && providerId != "openrouter" && providerId != "gemini" && providerId != "local_mediapipe") {
-            onLocalServerBaseUrlChanged?.invoke(baseUrl)
+        val isLocalServer = providerId in setOf("ollama", "lm_studio", "freellmapi", "local_openai", "custom")
+        if (isEndpointProvider && baseUrl.isNotBlank()) {
+            onProviderBaseUrlChanged?.invoke(providerId, baseUrl)
+            if (isLocalServer) {
+                onLocalServerBaseUrlChanged?.invoke(baseUrl)
+            }
+        }
+        val normalizedModel = modelId.ifBlank { ProviderCatalog.findById(providerId)?.defaultModel ?: "default" }
+        if (isEndpointProvider && baseUrl.isNotBlank()) {
+            val config = com.example.novaaiagent.data.preferences.ProviderConnectionConfig(baseUrl.trim(), normalizedModel)
+            _providerConfigs.update { it + (providerId to config) }
+            viewModelScope.launch { preferencesStore?.saveProviderConfig(providerId, config) }
         }
         val effectiveConfigured = when (providerId) {
             "ollama", "lm_studio", "freellmapi", "local_openai", "custom" -> true
             "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName != null
             else -> credentialRepository?.has(providerId) == true
         }
+        setProviderConnectionStatus(providerId, ProviderConnectionStatus.NOT_TESTED)
+        _connectionStatus.value = ConnectionStatus.OFFLINE
         _settings.update {
             it.copy(
                 aiProvider = providerId,
-                selectedModel = modelId.ifBlank { it.selectedModel },
-                localServerBaseUrl = if (baseUrl.isNotBlank() && providerId != "openrouter" && providerId != "gemini") baseUrl else it.localServerBaseUrl,
-                localServerModel = if (providerId != "openrouter" && providerId != "gemini") modelId else it.localServerModel,
+                selectedModel = normalizedModel,
+                localServerBaseUrl = if (isLocalServer) baseUrl.trim() else it.localServerBaseUrl,
+                localServerModel = if (isLocalServer) normalizedModel else it.localServerModel,
                 apiConfigured = effectiveConfigured
             )
         }
@@ -578,6 +684,7 @@ class NovaStateHolder(
         } else {
             "Saved and activated ${ProviderCatalog.findById(providerId)?.displayName ?: providerId}."
         }
+        return true
     }
 
     fun scanDeviceForLocalModels() {
@@ -652,36 +759,68 @@ class NovaStateHolder(
     }
 
     fun testApiConnection() {
-        val providerId = _settings.value.aiProvider
-        val provider = providerRegistry?.get(providerId) ?: providerRegistry?.defaultProvider()
+        val snapshot = _settings.value
+        val providerId = snapshot.aiProvider
+        val provider = providerRegistry?.get(providerId)
         val key = activeKeyForProvider(providerId)
-        val isFa = _settings.value.language == AppLanguage.FA
+        val isFa = snapshot.language == AppLanguage.FA
         if (provider == null) {
+            setProviderConnectionStatus(providerId, ProviderConnectionStatus.CONFIGURATION_ERROR)
             _connectionStatus.value = ConnectionStatus.ERROR
-            _connectionMessage.value = if (isFa) "هیچ Provider فعالی ثبت نشده است." else "No AI provider registered."
+            _connectionMessage.value = if (isFa) "ارائه‌دهنده انتخاب‌شده در فهرست اتصال ثبت نشده است." else "The selected provider is not registered."
             return
         }
-        if ((providerId == "openrouter" || providerId == "gemini") && key.isBlank()) {
+        val isLocalWithoutCredential = providerId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
+        if (!isLocalWithoutCredential && key.isBlank()) {
+            setProviderConnectionStatus(providerId, ProviderConnectionStatus.NOT_CONFIGURED)
             _connectionStatus.value = ConnectionStatus.ERROR
-            _connectionMessage.value = if (isFa) "ابتدا کلید API مربوط به این سرویس را ذخیره کنید." else "Save an API key for this provider first."
+            _connectionMessage.value = if (isFa) "کلید API این ارائه‌دهنده ذخیره نشده است." else "No API key is configured for this provider."
             return
         }
+        setProviderConnectionStatus(providerId, ProviderConnectionStatus.CONNECTING)
         _connectionStatus.value = ConnectionStatus.TESTING
-        _connectionMessage.value = if (isFa) "در حال ارسال درخواست تست…" else "Testing connection…"
+        _connectionMessage.value = if (isFa) "در حال آزمایش اتصال واقعی به سرویس…" else "Testing the live provider connection…"
         viewModelScope.launch {
-            when (val res = provider.testConnection(key, _settings.value.selectedModel)) {
-                is AiResult.Success -> {
-                    _connectionStatus.value = ConnectionStatus.CONNECTED
-                    _connectionMessage.value = if (isFa) {
-                        "اتصال موفق! مصرف تست: ${res.data.totalTokens} توکن."
-                    } else {
-                        "Connected! Ping used ${res.data.totalTokens} tokens."
+            try {
+                when (val res = ProviderConnectionProbe.check(provider, key, snapshot.selectedModel)) {
+                    is AiResult.Success -> {
+                        setProviderConnectionStatus(providerId, ProviderConnectionStatus.CONNECTED)
+                        _connectionStatus.value = ConnectionStatus.CONNECTED
+                        _connectionMessage.value = if (isFa) {
+                            if (providerId == "local_mediapipe") {
+                                "مدل آفلاین در حافظه بارگذاری شده و آماده استفاده است."
+                            } else {
+                                "اتصال واقعی موفق بود؛ سرویس " + res.data.size + " مدل قابل دسترس گزارش کرد. هیچ درخواست تولید متنی ارسال نشد."
+                            }
+                        } else {
+                            if (providerId == "local_mediapipe") {
+                                "The on-device model is loaded and ready."
+                            } else {
+                                "Live connection succeeded; the provider returned " + res.data.size + " available models. No text-generation request was sent."
+                            }
+                        }
+                    }
+                    is AiResult.Failure -> {
+                        val classification = ProviderErrorClassifier.classify(res.code)
+                        setProviderConnectionStatus(providerId, classification.status)
+                        _connectionStatus.value = ConnectionStatus.ERROR
+                        val providerMessage = if (isFa) res.messageFa else res.messageEn
+                        _connectionMessage.value = if (res.code != null) {
+                            classification.messageFa.takeIf { isFa } ?: classification.messageEn
+                        } else {
+                            providerMessage
+                        }
                     }
                 }
-                is AiResult.Failure -> {
-                    _connectionStatus.value = ConnectionStatus.ERROR
-                    _connectionMessage.value = if (isFa) res.messageFa else res.messageEn
-                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                val classification = ProviderErrorClassifier.classify(
+                    networkUnavailable = error is IOException
+                )
+                setProviderConnectionStatus(providerId, classification.status)
+                _connectionStatus.value = ConnectionStatus.ERROR
+                _connectionMessage.value = if (isFa) classification.messageFa else classification.messageEn
             }
         }
     }
@@ -760,7 +899,7 @@ class NovaStateHolder(
 
             val activeProviderId = _settings.value.aiProvider
             val apiKey = activeKeyForProvider(activeProviderId)
-            val provider = providerRegistry?.get(activeProviderId) ?: providerRegistry?.defaultProvider()
+            val provider = providerRegistry?.get(activeProviderId)
             val canCallWithoutKey = activeProviderId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
             val replyText: String
             val usedTokens: Int
@@ -804,10 +943,16 @@ class NovaStateHolder(
                     }
                 }
             } else {
-                replyText = if (isFa) {
-                    "پیام شما در Room ذخیره شد. کلید OpenRouter (sk-or-v1-...) یا Gemini را در تنظیمات وارد کنید، یا از مدل آفلاین / سرور Ollama استفاده کنید."
+                replyText = if (provider == null) {
+                    if (isFa) {
+                        "پیام شما ذخیره شد، اما ارائه‌دهنده «${ProviderCatalog.findById(activeProviderId)?.displayName ?: activeProviderId}» در حال حاضر در موتور اتصال NOVA ثبت نشده است. لطفاً یک ارائه‌دهندهٔ پشتیبانی‌شده انتخاب کنید."
+                    } else {
+                        "Your message was saved, but provider '${ProviderCatalog.findById(activeProviderId)?.displayName ?: activeProviderId}' is not currently registered in NOVA. Please select a supported provider."
+                    }
+                } else if (isFa) {
+                    "پیام شما در Room ذخیره شد. کلید API ارائه‌دهندهٔ انتخاب‌شده را وارد کنید یا یک مدل آفلاین/سرور محلی فعال کنید."
                 } else {
-                    "Message saved to Room. Add an OpenRouter/Gemini key in Settings, or switch to Ollama / On-Device MediaPipe."
+                    "Message saved to Room. Add the selected provider's API key or activate an offline/local server model."
                 }
                 usedTokens = 0
             }
@@ -860,7 +1005,8 @@ class NovaStateHolder(
                 userRequest = requestText,
                 language = _settings.value.language,
                 model = _settings.value.selectedModel,
-                requireApprovalForRisky = _settings.value.automationRequireApproval
+                requireApprovalForRisky = _settings.value.automationRequireApproval,
+                providerId = _settings.value.aiProvider
             )
             it.updateConnectionMeta(
                 providerLabel = providerLabel,
@@ -1491,6 +1637,7 @@ class NovaStateHolder(
             openRouterProvider: OpenRouterProvider? = null,
             localInferenceEngine: LocalInferenceEngine? = null,
             onLocalServerBaseUrlChanged: ((String) -> Unit)? = null,
+            onProviderBaseUrlChanged: ((String, String) -> Unit)? = null,
             voiceEngine: VoiceEngine? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
@@ -1504,6 +1651,7 @@ class NovaStateHolder(
                     openRouterProvider = openRouterProvider,
                     localInferenceEngine = localInferenceEngine,
                     onLocalServerBaseUrlChanged = onLocalServerBaseUrlChanged,
+                    onProviderBaseUrlChanged = onProviderBaseUrlChanged,
                     voiceEngine = voiceEngine
                 ) as T
             }

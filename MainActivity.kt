@@ -31,7 +31,8 @@ class MainActivity : ComponentActivity() {
                     openRouterProvider = novaApp.openRouterProvider,
                     localInferenceEngine = novaApp.localInferenceEngine,
                     voiceEngine = novaApp.voiceEngine,
-                    onLocalServerBaseUrlChanged = { novaApp.currentLocalServerBaseUrl = it }
+                    onLocalServerBaseUrlChanged = { novaApp.currentLocalServerBaseUrl = it },
+                    onProviderBaseUrlChanged = { providerId, url -> novaApp.providerBaseUrls[providerId] = url }
                 )
             )
             val settings by stateHolder.settings.collectAsStateWithLifecycle()

@@ -20,13 +20,50 @@ class OpenRouterProvider(
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
-        .build()
+        .build(),
+    private val modelsEndpoint: String = "https://openrouter.ai/api/v1/models"
 ) : AiProvider {
 
     override val id: String = "openrouter"
     override val displayName: String = "OpenRouter (Auto-Failover)"
     override val supportedModels: List<String>
         get() = fallbackManager.entries.value.map { it.id }
+
+    override suspend fun fetchModels(apiKey: String): AiResult<List<String>> = withContext(Dispatchers.IO) {
+        val key = apiKey.trim()
+        if (key.isBlank()) return@withContext AiResult.Failure(401, "کلید API اوپن‌روتر وارد نشده است.", "OpenRouter API key is missing.")
+        val request = Request.Builder()
+            .url(modelsEndpoint)
+            .get()
+            .addHeader("Authorization", "Bearer " + key)
+            .build()
+        try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) return@withContext AiResult.Failure(
+                    response.code,
+                    "دریافت مدل‌های OpenRouter ناموفق بود (HTTP " + response.code + ").",
+                    "OpenRouter model discovery failed (HTTP " + response.code + ").",
+                    retryAfterMillis = ProviderRetryPolicy.parseRetryAfterMillis(response.header("Retry-After"))
+                )
+                val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
+                val models = buildList {
+                    for (index in 0 until data.length()) {
+                        val id = data.optJSONObject(index)?.optString("id").orEmpty().trim()
+                        if (id.isNotBlank()) add(id)
+                    }
+                }.distinct().sorted()
+                if (models.isEmpty()) AiResult.Failure(502, "OpenRouter مدل معتبری برنگرداند.", "OpenRouter returned no valid model IDs.")
+                else AiResult.Success(models)
+            }
+        } catch (_: SocketTimeoutException) {
+            AiResult.Failure(504, "مهلت دریافت مدل‌های OpenRouter تمام شد.", "OpenRouter model discovery timed out.")
+        } catch (_: IOException) {
+            AiResult.Failure(503, "اتصال به OpenRouter برقرار نشد.", "Could not reach OpenRouter.")
+        } catch (_: Exception) {
+            AiResult.Failure(502, "پاسخ فهرست مدل‌های OpenRouter قابل پردازش نیست.", "Could not parse OpenRouter model list.")
+        }
+    }
 
     override suspend fun sendMessage(
         apiKey: String,

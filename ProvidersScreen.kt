@@ -9,16 +9,20 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,6 +52,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.core.ai.ProviderAuthKind
 import com.example.novaaiagent.core.ai.ProviderCatalog
 import com.example.novaaiagent.core.ai.ProviderCatalogEntry
+import com.example.novaaiagent.core.ai.ProviderConnectionStatus
 import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.ui.theme.NovaGreen
@@ -64,6 +69,10 @@ fun ProvidersScreen(
     val isFa = language == AppLanguage.FA
     val settings by stateHolder.settings.collectAsStateWithLifecycle()
     val connectionMessage by stateHolder.connectionMessage.collectAsStateWithLifecycle()
+    val providerConnectionStatuses by stateHolder.providerConnectionStatuses.collectAsStateWithLifecycle()
+    val providerConfigs by stateHolder.providerConfigs.collectAsStateWithLifecycle()
+    val providerModels by stateHolder.providerModels.collectAsStateWithLifecycle()
+    val modelFetchInProgress by stateHolder.modelFetchInProgress.collectAsStateWithLifecycle()
 
     var selectedEntry by remember { mutableStateOf<ProviderCatalogEntry?>(null) }
     var showAddCustom by remember { mutableStateOf(false) }
@@ -181,7 +190,7 @@ fun ProvidersScreen(
                                     Text(
                                         text = when {
                                             isCurrent -> if (isFa) "فعلی" else "Current"
-                                            hasKey -> if (isFa) "آماده" else "Ready"
+                                            hasKey -> if (isFa) "کلید ذخیره شده" else "Key saved"
                                             else -> if (isFa) "تنظیم" else "Set up"
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
@@ -215,15 +224,16 @@ fun ProvidersScreen(
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var apiKeyInput by remember(entry.id) { mutableStateOf(stateHolder.getProviderKey(entry.id).orEmpty()) }
         var baseUrlInput by remember(entry.id) {
-            val saved = if (entry.id == "ollama" || entry.id == "lm_studio" || entry.id == "freellmapi") {
-                settings.localServerBaseUrl
-            } else entry.defaultBaseUrl
+            val saved = providerConfigs[entry.id]?.baseUrl ?: entry.defaultBaseUrl
             mutableStateOf(saved)
         }
         var modelInput by remember(entry.id) {
-            val saved = if (settings.aiProvider == entry.id) settings.selectedModel else entry.defaultModel
+            val saved = providerConfigs[entry.id]?.modelId
+                ?: if (settings.aiProvider == entry.id) settings.selectedModel else entry.defaultModel
             mutableStateOf(saved)
         }
+        var showFeedback by remember(entry.id) { mutableStateOf(false) }
+        var modelSearch by remember(entry.id) { mutableStateOf("") }
 
         ModalBottomSheet(
             onDismissRequest = { selectedEntry = null },
@@ -261,6 +271,53 @@ fun ProvidersScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedButton(
+                    onClick = {
+                        showFeedback = true
+                        stateHolder.fetchProviderModels(entry.id, baseUrlInput.trim(), apiKeyInput.trim())
+                    },
+                    enabled = modelFetchInProgress != entry.id,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (modelFetchInProgress == entry.id) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(when { entry.id == "local_mediapipe" -> if (isFa) "نمایش مدل‌های شناخته‌شده" else "Show known models"; isFa -> "کشف زنده مدل‌های سرویس" ; else -> "Discover live provider models" })
+                }
+                providerModels[entry.id]?.let { models ->
+                    OutlinedTextField(
+                        value = modelSearch,
+                        onValueChange = { modelSearch = it },
+                        label = { Text(if (isFa) "جست‌وجو در مدل‌ها (${models.size})" else "Search models (${models.size})") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val matchingModels = models.filter { it.contains(modelSearch.trim(), ignoreCase = true) }.take(50)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        matchingModels.forEach { model ->
+                            TextButton(
+                                onClick = { modelInput = model },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = if (model == modelInput) "✓  $model" else model,
+                                    color = if (model == modelInput) NovaGreen else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                        if (matchingModels.isEmpty()) {
+                            Text(
+                                text = if (isFa) "مدلی با این عبارت پیدا نشد." else "No models match this search.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = apiKeyInput,
                     onValueChange = { apiKeyInput = it },
@@ -278,7 +335,25 @@ fun ProvidersScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                if (connectionMessage.isNotBlank()) {
+                val liveStatus = providerConnectionStatuses[entry.id] ?: ProviderConnectionStatus.NOT_TESTED
+                val liveStatusLabel = when (liveStatus) {
+                    ProviderConnectionStatus.NOT_TESTED -> if (isFa) "اتصال بررسی نشده" else "Not tested"
+                    ProviderConnectionStatus.NOT_CONFIGURED -> if (isFa) "کلید یا تنظیمات ثبت نشده" else "Not configured"
+                    ProviderConnectionStatus.CONNECTING -> if (isFa) "در حال اتصال…" else "Connecting…"
+                    ProviderConnectionStatus.CONNECTED -> if (isFa) "اتصال واقعی موفق" else "Connected"
+                    ProviderConnectionStatus.AUTHENTICATION_FAILED -> if (isFa) "خطای احراز هویت" else "Authentication failed"
+                    ProviderConnectionStatus.RATE_LIMITED -> if (isFa) "محدودیت درخواست" else "Rate limited"
+                    ProviderConnectionStatus.NETWORK_UNAVAILABLE -> if (isFa) "شبکه در دسترس نیست" else "Network unavailable"
+                    ProviderConnectionStatus.SERVER_UNAVAILABLE -> if (isFa) "سرور در دسترس نیست" else "Server unavailable"
+                    ProviderConnectionStatus.CONFIGURATION_ERROR -> if (isFa) "خطای تنظیمات" else "Configuration error"
+                    ProviderConnectionStatus.UNKNOWN_ERROR -> if (isFa) "خطای نامشخص" else "Unknown error"
+                }
+                Text(
+                    text = liveStatusLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (liveStatus == ProviderConnectionStatus.CONNECTED) NovaGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (connectionMessage.isNotBlank() && (showFeedback || settings.aiProvider == entry.id)) {
                     Text(
                         text = connectionMessage,
                         style = MaterialTheme.typography.bodySmall,
@@ -292,13 +367,15 @@ fun ProvidersScreen(
                 ) {
                     OutlinedButton(
                         onClick = {
-                            stateHolder.configureAndSelectProvider(
+                            showFeedback = true
+                            if (stateHolder.configureAndSelectProvider(
                                 providerId = entry.id,
                                 baseUrl = baseUrlInput.trim(),
                                 modelId = modelInput.trim().ifEmpty { entry.defaultModel },
                                 apiKey = apiKeyInput.trim()
-                            )
-                            stateHolder.testApiConnection()
+                            )) {
+                                stateHolder.testApiConnection()
+                            }
                         },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -306,13 +383,13 @@ fun ProvidersScreen(
                     }
                     Button(
                         onClick = {
-                            stateHolder.configureAndSelectProvider(
+                            showFeedback = true
+                            if (stateHolder.configureAndSelectProvider(
                                 providerId = entry.id,
                                 baseUrl = baseUrlInput.trim(),
                                 modelId = modelInput.trim().ifEmpty { entry.defaultModel },
                                 apiKey = apiKeyInput.trim()
-                            )
-                            selectedEntry = null
+                            )) selectedEntry = null
                         },
                         modifier = Modifier.weight(1f)
                     ) {
@@ -328,6 +405,8 @@ fun ProvidersScreen(
         var customUrl by remember { mutableStateOf("http://127.0.0.1:8080/v1") }
         var customModel by remember { mutableStateOf("gpt-4o-mini") }
         var customKey by remember { mutableStateOf("") }
+        var showCustomFeedback by remember { mutableStateOf(false) }
+        var customModelSearch by remember { mutableStateOf("") }
 
         ModalBottomSheet(
             onDismissRequest = { showAddCustom = false },
@@ -359,6 +438,47 @@ fun ProvidersScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                OutlinedButton(
+                    onClick = {
+                        showCustomFeedback = true
+                        stateHolder.fetchProviderModels("custom", customUrl.trim(), customKey.trim())
+                    },
+                    enabled = modelFetchInProgress != "custom",
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (modelFetchInProgress == "custom") {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (isFa) "دریافت مدل‌های سرور سفارشی" else "Fetch custom server models")
+                }
+                providerModels["custom"]?.let { models ->
+                    OutlinedTextField(
+                        value = customModelSearch,
+                        onValueChange = { customModelSearch = it },
+                        label = { Text(if (isFa) "جست‌وجو در مدل‌ها (${models.size})" else "Search models (${models.size})") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    val matchingModels = models.filter { it.contains(customModelSearch.trim(), ignoreCase = true) }.take(50)
+                    Column(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        matchingModels.forEach { model ->
+                            TextButton(onClick = { customModel = model }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (model == customModel) "✓  $model" else model)
+                            }
+                        }
+                        if (matchingModels.isEmpty()) {
+                            Text(
+                                text = if (isFa) "مدلی با این عبارت پیدا نشد." else "No models match this search.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = customKey,
                     onValueChange = { customKey = it },
@@ -367,21 +487,24 @@ fun ProvidersScreen(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (showCustomFeedback && connectionMessage.isNotBlank()) {
+                    Text(connectionMessage, style = MaterialTheme.typography.bodySmall)
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { showAddCustom = false }) {
                         Text(if (isFa) "انصراف" else "Cancel")
                     }
                     Spacer(Modifier.width(8.dp))
                     Button(onClick = {
-                        stateHolder.configureAndSelectProvider(
+                        showCustomFeedback = true
+                        if (stateHolder.configureAndSelectProvider(
                             providerId = "custom",
                             baseUrl = customUrl.trim(),
                             modelId = customModel.trim().ifEmpty { "default" },
                             apiKey = customKey.trim()
-                        )
-                        showAddCustom = false
+                        )) showAddCustom = false
                     }) {
-                        Text(if (isFa) "ذخیره و اتصال" else "Save & Connect")
+                        Text(if (isFa) "ذخیره و فعال‌سازی" else "Save & Use")
                     }
                 }
             }
