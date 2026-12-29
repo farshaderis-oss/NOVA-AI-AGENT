@@ -426,6 +426,7 @@ class NovaStateHolder(
         val clean = rawKey.trim()
         val saved = credentialRepository?.saveGemini(clean) ?: clean.isBlank()
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
+        setProviderConnectionStatus("gemini", ProviderConnectionStatus.NOT_TESTED)
         _connectionStatus.value = ConnectionStatus.OFFLINE
         _connectionMessage.value = if (!saved) {
             if (_settings.value.language == AppLanguage.FA) "ذخیره کلید Gemini ناموفق بود؛ فضای امن را بررسی کنید." else "Gemini key could not be saved to secure storage."
@@ -442,6 +443,7 @@ class NovaStateHolder(
 
     fun clearApiKey() {
         secureStorage?.clearApiKey()
+        setProviderConnectionStatus("gemini", ProviderConnectionStatus.NOT_CONFIGURED)
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
         _connectionStatus.value = ConnectionStatus.OFFLINE
         _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "کلید Gemini پاک شد." else "Gemini key removed."
@@ -452,6 +454,7 @@ class NovaStateHolder(
         val clean = rawKey.trim()
         val saved = credentialRepository?.saveOpenRouter(clean) ?: clean.isBlank()
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
+        setProviderConnectionStatus("openrouter", ProviderConnectionStatus.NOT_TESTED)
         _connectionStatus.value = ConnectionStatus.OFFLINE
         _connectionMessage.value = if (!saved) {
             if (_settings.value.language == AppLanguage.FA) "ذخیره کلید OpenRouter ناموفق بود؛ فضای امن را بررسی کنید." else "OpenRouter key could not be saved to secure storage."
@@ -468,6 +471,7 @@ class NovaStateHolder(
 
     fun clearOpenRouterKey() {
         secureStorage?.clearOpenRouterKey()
+        setProviderConnectionStatus("openrouter", ProviderConnectionStatus.NOT_CONFIGURED)
         _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
         _connectionStatus.value = ConnectionStatus.OFFLINE
         _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "کلید OpenRouter پاک شد." else "OpenRouter key removed."
@@ -617,7 +621,7 @@ class NovaStateHolder(
         baseUrl: String,
         modelId: String,
         apiKey: String
-    ) {
+    ): Boolean {
         val credentialSaved = if (apiKey.isNotBlank()) {
             credentialRepository?.save(providerId, apiKey) == true
         } else {
@@ -630,7 +634,7 @@ class NovaStateHolder(
             } else {
                 "Could not securely persist the ${ProviderCatalog.findById(providerId)?.displayName ?: providerId} key; provider was not activated."
             }
-            return
+            return false
         }
         val isEndpointProvider = providerId != "openrouter" && providerId != "gemini" && providerId != "anthropic" && providerId != "local_mediapipe"
         if (isEndpointProvider && !(baseUrl.trim().startsWith("https://", ignoreCase = true) || baseUrl.trim().startsWith("http://", ignoreCase = true))) {
@@ -640,7 +644,7 @@ class NovaStateHolder(
             } else {
                 "Provider URL must start with http:// or https://."
             }
-            return
+            return false
         }
         if (isEndpointProvider && baseUrl.isNotBlank()) {
             onProviderBaseUrlChanged?.invoke(providerId, baseUrl)
@@ -677,6 +681,7 @@ class NovaStateHolder(
         } else {
             "Saved and activated ${ProviderCatalog.findById(providerId)?.displayName ?: providerId}."
         }
+        return true
     }
 
     fun scanDeviceForLocalModels() {
