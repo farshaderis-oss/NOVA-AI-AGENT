@@ -1391,6 +1391,33 @@ class NovaStateHolder(
             ttsAvailable = availability.tts
         )
 
+    fun effectiveCapabilities(
+        snapshot: NovaSettingsState = _settings.value,
+        availability: com.example.novaaiagent.platform.voice.VoiceAvailability = voiceAvailability.value
+    ): com.example.novaaiagent.core.ai.EffectiveCapabilities =
+        com.example.novaaiagent.core.ai.DynamicCapabilitiesResolver.resolve(
+            providerId = snapshot.aiProvider,
+            modelId = snapshot.selectedModel,
+            configured = providerRegistry?.get(snapshot.aiProvider) != null &&
+                (snapshot.aiProvider == "local_mediapipe" || snapshot.apiConfigured),
+            hasVerifiedInternet = availability.internet,
+            hasSpeechRecognizer = availability.speech,
+            hasTts = availability.tts
+        )
+
+    fun routeAgentCandidate(
+        candidates: List<com.example.novaaiagent.agent.AgentCandidate>,
+        requiredCapability: String,
+        preferredId: String? = null,
+        containsPrivateData: Boolean = false
+    ): com.example.novaaiagent.agent.RouteResult =
+        com.example.novaaiagent.agent.MultiAgentRouter.select(
+            candidates = candidates,
+            requiredCapability = requiredCapability,
+            preferredId = preferredId,
+            containsPrivateData = containsPrivateData
+        )
+
     fun refreshVoiceDiagnostics() {
         voiceEngine?.refreshDiagnostics(_voiceState.value.selectedLanguage)
     }
