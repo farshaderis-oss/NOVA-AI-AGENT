@@ -97,7 +97,7 @@ class NovaStateHolder(
 
     fun getProviderConfig(providerId: String) = _providerConfigs.value[providerId]
 
-    private val _settings = MutableStateFlow(NovaSettingsState(aiProvider = "local_mediapipe", selectedModel = "nova-core-basic"))
+    private val _settings = MutableStateFlow(NovaSettingsState(aiProvider = "local_mediapipe", selectedModel = "gemma3-1b-it-mediapipe"))
     val settings: StateFlow<NovaSettingsState> = _settings.asStateFlow()
 
     private val _emptyFallback = MutableStateFlow<List<FallbackModelEntry>>(emptyList())
@@ -403,7 +403,7 @@ class NovaStateHolder(
             "openrouter" -> _settings.value.openRouterModel
             "gemini" -> if (_settings.value.selectedModel.startsWith("gemini")) _settings.value.selectedModel else "gemini-2.5-flash"
             "local_openai" -> _settings.value.localServerModel
-            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName ?: "nova-core-basic"
+            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName ?: "gemma3-1b-it-mediapipe"
             else -> _settings.value.selectedModel
         }
         _settings.update {
@@ -1562,7 +1562,7 @@ class NovaStateHolder(
             "openrouter" -> maskApiKey(secureStorage?.getOpenRouterKey())
             "gemini" -> maskApiKey(secureStorage?.getApiKey())
             "local_openai", "ollama", "lm_studio", "freellmapi", "custom" -> s.localServerBaseUrl.ifBlank { "LAN Server" }
-            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName ?: "nova-core-basic"
+            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName ?: "gemma3-1b-it-mediapipe"
             else -> maskApiKey(secureStorage?.getProviderKey(s.aiProvider))
         }
         return Triple(providerLabel, maskedKey, s.selectedModel)
