@@ -27,6 +27,7 @@ import com.example.novaaiagent.platform.localai.LocalInferenceEngine
 import com.example.novaaiagent.platform.localai.LocalModelFile
 import com.example.novaaiagent.platform.voice.VoiceEngine
 import com.example.novaaiagent.core.security.SecureStorageManager
+import com.example.novaaiagent.core.security.SecurityGuard
 import com.example.novaaiagent.data.local.AgentRunEntity
 import com.example.novaaiagent.data.local.AgentStepEntity
 import com.example.novaaiagent.data.local.ConversationEntity
@@ -76,7 +77,8 @@ class NovaStateHolder(
     private val localInferenceEngine: LocalInferenceEngine? = null,
     private val onLocalServerBaseUrlChanged: ((String) -> Unit)? = null,
     private val onProviderBaseUrlChanged: ((String, String) -> Unit)? = null,
-    private val voiceEngine: VoiceEngine? = null
+    private val voiceEngine: VoiceEngine? = null,
+    private val securityGuard: SecurityGuard? = null
 ) : ViewModel() {
     private val credentialRepository: ProviderCredentialRepository? = secureStorage?.let(::ProviderCredentialRepository)
 
@@ -86,7 +88,8 @@ class NovaStateHolder(
             toolRegistry = it,
             agentDao = database?.agentDao(),
             providerRegistry = providerRegistry,
-            secureStorage = secureStorage
+            secureStorage = secureStorage,
+            securityGuard = securityGuard ?: SecurityGuard(it.all().associate { tool -> tool.id to tool.riskLevel })
         )
     }
 
@@ -1732,7 +1735,8 @@ class NovaStateHolder(
             localInferenceEngine: LocalInferenceEngine? = null,
             onLocalServerBaseUrlChanged: ((String) -> Unit)? = null,
             onProviderBaseUrlChanged: ((String, String) -> Unit)? = null,
-            voiceEngine: VoiceEngine? = null
+            voiceEngine: VoiceEngine? = null,
+            securityGuard: SecurityGuard? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1746,7 +1750,8 @@ class NovaStateHolder(
                     localInferenceEngine = localInferenceEngine,
                     onLocalServerBaseUrlChanged = onLocalServerBaseUrlChanged,
                     onProviderBaseUrlChanged = onProviderBaseUrlChanged,
-                    voiceEngine = voiceEngine
+                    voiceEngine = voiceEngine,
+                    securityGuard = securityGuard
                 ) as T
             }
         }
