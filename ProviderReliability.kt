@@ -170,3 +170,27 @@ class ReliableAiProvider(private val delegate: AiProvider) : AiProvider {
     override suspend fun testConnection(apiKey: String, model: String): AiResult<AiUsage> =
         delegate.testConnection(apiKey, model)
 }
+
+
+/**
+ * Verifies provider reachability without generating billable chat completions.
+ * Remote providers use their idempotent model-list GET endpoint. The on-device
+ * MediaPipe provider uses its local in-memory model check instead.
+ */
+object ProviderConnectionProbe {
+    suspend fun check(
+        provider: AiProvider,
+        apiKey: String,
+        model: String
+    ): AiResult<List<String>> {
+        if (provider.id != "local_mediapipe") {
+            return provider.fetchModels(apiKey)
+        }
+        return when (val local = provider.testConnection(apiKey, model)) {
+            is AiResult.Success -> AiResult.Success(
+                listOf(model.ifBlank { provider.supportedModels.firstOrNull() ?: "on-device-model" })
+            )
+            is AiResult.Failure -> local
+        }
+    }
+}
