@@ -33,6 +33,7 @@ import com.example.novaaiagent.data.local.AgentStepEntity
 import com.example.novaaiagent.data.local.ConversationEntity
 import com.example.novaaiagent.data.local.MemoryEntity as DbMemoryEntity
 import com.example.novaaiagent.data.local.MessageEntity
+import com.example.novaaiagent.data.local.MessageDao
 import com.example.novaaiagent.data.local.NovaDatabase
 import com.example.novaaiagent.data.preferences.PreferencesStore
 import com.example.novaaiagent.domain.model.AgentLifecycleState
@@ -59,6 +60,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -890,10 +892,6 @@ class NovaStateHolder(
             createdAtMillis = now
         )
 
-        val historySnapshot = _messages.value
-            .filterNot { it.id == "msg-welcome" }
-            .map { AiMessage(isUser = it.isUser, text = it.text) }
-
         if (database == null) {
             _messages.update {
                 it + ChatMessage(userEntity.id, true, content, timeLabel, attachmentLabel)
@@ -903,92 +901,97 @@ class NovaStateHolder(
 
         _isSendingMessage.value = true
         viewModelScope.launch {
-            database.conversationDao().upsert(
-                ConversationEntity(
-                    id = activeConversationId,
-                    title = content.take(32),
-                    preview = content.take(64),
-                    updatedAtMillis = now
-                )
-            )
-            database.messageDao().upsert(userEntity)
-
-            val activeProviderId = requestSettings.aiProvider
-            val apiKey = activeKeyForProvider(activeProviderId)
-            val provider = providerRegistry?.get(activeProviderId)
-            val canCallWithoutKey = activeProviderId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
-            val replyText: String
-            val usedTokens: Int
-            var answeredModel: String? = null
-            var failoverCount = 0
-
-            if (provider != null && (apiKey.isNotBlank() || canCallWithoutKey)) {
-                val role = requestSettings.activeRole
-                val sysPrompt = if (isFa) "${role.systemPromptFa} پاسخ باید صددرصد به زبان فارسی معیار و روان باشد." else role.systemPromptEn
-                when (val result = provider.sendMessage(
-                    apiKey = apiKey,
-                    request = AiRequest(
-                        model = requestSettings.selectedModel,
-                        systemInstruction = sysPrompt,
-                        history = historySnapshot,
-                        userPrompt = content
+            try {
+                // Read only the initiating conversation from Room. The visible message list
+                // can still belong to the previous conversation while its Flow switches.
+                val historySnapshot = database.messageDao().historyForRequest(userEntity)
+                database.conversationDao().upsert(
+                    ConversationEntity(
+                        id = userEntity.conversationId,
+                        title = content.take(32),
+                        preview = content.take(64),
+                        updatedAtMillis = now
                     )
-                )) {
-                    is AiResult.Success -> {
-                        replyText = result.data.text
-                        usedTokens = result.data.usage.totalTokens
-                        answeredModel = result.data.model
-                        failoverCount = result.data.failoverAttempts
-                        _connectionStatus.value = ConnectionStatus.CONNECTED
-                        _connectionMessage.value = ""
-                        if (failoverCount > 0) {
-                            _lastFailoverPath.value = "${_settings.value.selectedModel} -> $answeredModel"
-                        }
-                        _voiceState.update { it.copy(lastReply = replyText.take(280)) }
-                        if (speakReplyOverride || _settings.value.voiceAutoSpeak) {
-                            if (speakReplyOverride) {
-                                if (_settings.value.aiProvider == activeProviderId && chatCapabilities().liveVoice) voiceEngine?.speak(replyText, _voiceState.value.selectedLanguage)
+                )
+                database.messageDao().upsert(userEntity)
+
+                val activeProviderId = requestSettings.aiProvider
+                val apiKey = activeKeyForProvider(activeProviderId)
+                val provider = providerRegistry?.get(activeProviderId)
+                val canCallWithoutKey = activeProviderId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
+                val replyText: String
+                val usedTokens: Int
+                var answeredModel: String? = null
+                var failoverCount = 0
+
+                if (provider != null && (apiKey.isNotBlank() || canCallWithoutKey)) {
+                    val role = requestSettings.activeRole
+                    val sysPrompt = if (isFa) "${role.systemPromptFa} پاسخ باید صددرصد به زبان فارسی معیار و روان باشد." else role.systemPromptEn
+                    when (val result = provider.sendMessage(
+                        apiKey = apiKey,
+                        request = AiRequest(
+                            model = requestSettings.selectedModel,
+                            systemInstruction = sysPrompt,
+                            history = historySnapshot,
+                            userPrompt = content
+                        )
+                    )) {
+                        is AiResult.Success -> {
+                            replyText = result.data.text
+                            usedTokens = result.data.usage.totalTokens
+                            answeredModel = result.data.model
+                            failoverCount = result.data.failoverAttempts
+                            _connectionStatus.value = ConnectionStatus.CONNECTED
+                            _connectionMessage.value = ""
+                            if (failoverCount > 0) {
+                                _lastFailoverPath.value = "${requestSettings.selectedModel} -> $answeredModel"
+                            }
+                            _voiceState.update { it.copy(lastReply = replyText.take(280)) }
+                            if (speakReplyOverride || _settings.value.voiceAutoSpeak) {
+                                if (speakReplyOverride) {
+                                    if (activeConversationId == userEntity.conversationId && _settings.value.aiProvider == activeProviderId && chatCapabilities().liveVoice) voiceEngine?.speak(replyText, _voiceState.value.selectedLanguage)
+                                }
                             }
                         }
+                        is AiResult.Failure -> {
+                            replyText = if (isFa) result.messageFa else result.messageEn
+                            usedTokens = 0
+                            _connectionStatus.value = ConnectionStatus.ERROR
+                            _connectionMessage.value = replyText
+                        }
                     }
-                    is AiResult.Failure -> {
-                        replyText = if (isFa) result.messageFa else result.messageEn
-                        usedTokens = 0
-                        _connectionStatus.value = ConnectionStatus.ERROR
-                        _connectionMessage.value = replyText
-                    }
-                }
-            } else {
-                replyText = if (provider == null) {
-                    if (isFa) {
-                        "پیام شما ذخیره شد، اما ارائه‌دهنده «${ProviderCatalog.findById(activeProviderId)?.displayName ?: activeProviderId}» در حال حاضر در موتور اتصال NOVA ثبت نشده است. لطفاً یک ارائه‌دهندهٔ پشتیبانی‌شده انتخاب کنید."
-                    } else {
-                        "Your message was saved, but provider '${ProviderCatalog.findById(activeProviderId)?.displayName ?: activeProviderId}' is not currently registered in NOVA. Please select a supported provider."
-                    }
-                } else if (isFa) {
-                    "پیام شما در Room ذخیره شد. کلید API ارائه‌دهندهٔ انتخاب‌شده را وارد کنید یا یک مدل آفلاین/سرور محلی فعال کنید."
                 } else {
-                    "Message saved to Room. Add the selected provider's API key or activate an offline/local server model."
+                    replyText = if (provider == null) {
+                        if (isFa) {
+                            "پیام شما ذخیره شد، اما ارائه‌دهنده «${ProviderCatalog.findById(activeProviderId)?.displayName ?: activeProviderId}» در حال حاضر در موتور اتصال NOVA ثبت نشده است. لطفاً یک ارائه‌دهندهٔ پشتیبانی‌شده انتخاب کنید."
+                        } else {
+                            "Your message was saved, but provider '${ProviderCatalog.findById(activeProviderId)?.displayName ?: activeProviderId}' is not currently registered in NOVA. Please select a supported provider."
+                        }
+                    } else if (isFa) {
+                        "پیام شما در Room ذخیره شد. کلید API ارائه‌دهندهٔ انتخاب‌شده را وارد کنید یا یک مدل آفلاین/سرور محلی فعال کنید."
+                    } else {
+                        "Message saved to Room. Add the selected provider's API key or activate an offline/local server model."
+                    }
+                    usedTokens = 0
                 }
-                usedTokens = 0
-            }
 
-            val assistantMsgId = "a-${UUID.randomUUID()}"
-            if (answeredModel != null) {
-                messageModelMeta[assistantMsgId] = answeredModel to failoverCount
-            }
-            database.messageDao().upsert(
-                MessageEntity(
-                    id = assistantMsgId,
-                    conversationId = activeConversationId,
-                    isUser = false,
-                    text = replyText,
-                    timestampLabel = currentTimeLabel(),
-                    tokenCount = usedTokens,
-                    createdAtMillis = System.currentTimeMillis()
+                // A conversation deleted while the provider was working must not be recreated.
+                if (!database.conversationDao().exists(userEntity.conversationId)) return@launch
+                val assistantMsgId = "a-${UUID.randomUUID()}"
+                if (answeredModel != null) {
+                    messageModelMeta[assistantMsgId] = answeredModel to failoverCount
+                }
+                database.messageDao().upsert(
+                    replyForRequest(userEntity, assistantMsgId, replyText, currentTimeLabel(), usedTokens, System.currentTimeMillis())
                 )
-            )
-            _isSendingMessage.value = false
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _connectionStatus.value = ConnectionStatus.ERROR
+                _connectionMessage.value = if (isFa) "ارسال یا ذخیره پاسخ انجام نشد. دوباره تلاش کنید." else "Sending or saving the response failed. Try again."
+            } finally {
+                _isSendingMessage.value = false
+            }
         }
     }
 
@@ -1757,3 +1760,27 @@ class NovaStateHolder(
         }
     }
 }
+
+
+/** Keep provider history tied to the original request, not the current screen selection. */
+internal suspend fun MessageDao.historyForRequest(request: MessageEntity): List<AiMessage> =
+    observeByConversation(request.conversationId).first()
+        .map { AiMessage(isUser = it.isUser, text = it.text) }
+
+/** Replies always inherit the initiating conversation ID, even after navigation. */
+internal fun replyForRequest(
+    request: MessageEntity,
+    id: String,
+    text: String,
+    timestampLabel: String,
+    tokenCount: Int,
+    createdAtMillis: Long
+): MessageEntity = MessageEntity(
+    id = id,
+    conversationId = request.conversationId,
+    isUser = false,
+    text = text,
+    timestampLabel = timestampLabel,
+    tokenCount = tokenCount,
+    createdAtMillis = createdAtMillis
+)
