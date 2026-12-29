@@ -103,7 +103,7 @@ class OpenAiCompatibleProvider(
         if (request.systemInstruction.isNotBlank()) {
             messages.put(JSONObject().put("role", "system").put("content", request.systemInstruction))
         }
-        request.history.takeLast(10).forEach { msg ->
+        request.history.takeLast(request.historyLimit ?: 10).forEach { msg ->
             messages.put(
                 JSONObject()
                     .put("role", if (msg.isUser) "user" else "assistant")
@@ -115,6 +115,7 @@ class OpenAiCompatibleProvider(
         val payload = JSONObject()
             .put("model", request.model)
             .put("messages", messages)
+        request.maxOutputTokens?.let { payload.put("max_tokens", it) }
 
         val builder = Request.Builder()
             .url("$base/chat/completions")

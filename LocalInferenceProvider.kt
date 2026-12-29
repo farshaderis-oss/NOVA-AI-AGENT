@@ -25,7 +25,7 @@ class LocalInferenceProvider(
         }
         val promptBuilder = buildString {
             if (request.systemInstruction.isNotBlank()) appendLine(request.systemInstruction)
-            request.history.takeLast(6).forEach {
+            request.history.takeLast(request.historyLimit ?: 6).forEach {
                 appendLine(if (it.isUser) "User: ${it.text}" else "Assistant: ${it.text}")
             }
             append("User: ${request.userPrompt}\nAssistant:")

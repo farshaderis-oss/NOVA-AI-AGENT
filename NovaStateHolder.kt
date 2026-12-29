@@ -11,6 +11,8 @@ import com.example.novaaiagent.agent.ToolRegistry
 import com.example.novaaiagent.core.ai.AiMessage
 import android.net.Uri
 import com.example.novaaiagent.core.ai.AiRequest
+import com.example.novaaiagent.core.ai.withOfflineResponseProfile
+import com.example.novaaiagent.core.ai.withCloudResponseProfile
 import com.example.novaaiagent.core.ai.AiResult
 import com.example.novaaiagent.core.ai.FallbackModelEntry
 import com.example.novaaiagent.core.ai.LocalServerPreset
@@ -49,6 +51,7 @@ import com.example.novaaiagent.domain.model.LiveMonitorState
 import com.example.novaaiagent.domain.model.MemoryEntry
 import com.example.novaaiagent.domain.model.MemoryScope
 import com.example.novaaiagent.domain.model.NovaSettingsState
+import com.example.novaaiagent.domain.model.OfflineResponseProfile
 import com.example.novaaiagent.domain.model.NovaToolItem
 import com.example.novaaiagent.domain.model.RiskLevel
 import com.example.novaaiagent.domain.model.ToolCategory
@@ -487,6 +490,17 @@ class NovaStateHolder(
         persistSettings()
     }
 
+    private fun responseModelIdentity(settings: NovaSettingsState): String =
+        if (settings.aiProvider == "local_mediapipe") localInferenceEngine?.status?.value?.loadedModelPath ?: settings.selectedModel
+        else settings.selectedModel
+
+    fun setResponseProfile(profile: OfflineResponseProfile) {
+        _settings.update { it.withResponseProfile(profile, responseModelIdentity(it)) }
+        persistSettings()
+    }
+
+    fun setOfflineResponseProfile(profile: OfflineResponseProfile) = setResponseProfile(profile)
+
     fun updateLocalServerPreset(preset: LocalServerPreset) {
         onLocalServerBaseUrlChanged?.invoke(preset.defaultBaseUrl)
         _settings.update {
@@ -904,7 +918,9 @@ class NovaStateHolder(
             )
             database.messageDao().upsert(userEntity)
 
-            val activeProviderId = _settings.value.aiProvider
+            val requestSettings = _settings.value
+            val activeProviderId = requestSettings.aiProvider
+            val profile = requestSettings.responseProfileFor(responseModelIdentity(requestSettings))
             val apiKey = activeKeyForProvider(activeProviderId)
             val provider = providerRegistry?.get(activeProviderId)
             val canCallWithoutKey = activeProviderId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
@@ -914,16 +930,20 @@ class NovaStateHolder(
             var failoverCount = 0
 
             if (provider != null && (apiKey.isNotBlank() || canCallWithoutKey)) {
-                val role = _settings.value.activeRole
+                val role = requestSettings.activeRole
                 val sysPrompt = if (isFa) "${role.systemPromptFa} پاسخ باید صددرصد به زبان فارسی معیار و روان باشد." else role.systemPromptEn
                 when (val result = provider.sendMessage(
                     apiKey = apiKey,
                     request = AiRequest(
-                        model = _settings.value.selectedModel,
+                        model = requestSettings.selectedModel,
                         systemInstruction = sysPrompt,
                         history = historySnapshot,
                         userPrompt = content
-                    )
+                    ).let { request ->
+                        if (OfflineResponseProfile.appliesTo(activeProviderId)) {
+                            request.withOfflineResponseProfile(profile, isFa, activeProviderId == "local_mediapipe")
+                        } else request.withCloudResponseProfile(profile, isFa, activeProviderId in setOf("gemini", "anthropic", "openrouter"))
+                    }
                 )) {
                     is AiResult.Success -> {
                         replyText = result.data.text
@@ -1009,7 +1029,7 @@ class NovaStateHolder(
         val conversationId = report.conversationId ?: return
         val now = System.currentTimeMillis()
         val message = MessageEntity(
-            id = "agent-report-" + report.runId,
+            id = report.messageId,
             conversationId = conversationId,
             isUser = false,
             text = report.summary,
@@ -1043,7 +1063,8 @@ class NovaStateHolder(
                 model = _settings.value.selectedModel,
                 requireApprovalForRisky = _settings.value.automationRequireApproval,
                 providerId = _settings.value.aiProvider,
-                conversationId = activeConversationId
+                conversationId = activeConversationId,
+                responseProfile = _settings.value.let { settings -> settings.responseProfileFor(responseModelIdentity(settings)) }
             )
             it.updateConnectionMeta(
                 providerLabel = providerLabel,

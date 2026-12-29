@@ -8,21 +8,31 @@ import android.speech.RecognizerIntent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.provider.OpenableColumns
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -73,7 +83,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
@@ -111,12 +120,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -134,13 +141,17 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Slider
+import kotlin.math.roundToInt
 import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.ChatMessage
 import com.example.novaaiagent.domain.model.NovaSettingsState
+import com.example.novaaiagent.domain.model.OfflineResponseProfile
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.platform.LocalContext
-import com.example.novaaiagent.ui.components.NovaFloatingActivityPanel
+import com.example.novaaiagent.ui.components.NovaLiveMonitorContent
+import com.example.novaaiagent.domain.model.LiveMonitorState
 import com.example.novaaiagent.ui.components.NovaFinalReportCard
 import android.Manifest
 import android.content.pm.PackageManager
@@ -182,10 +193,17 @@ fun ChatScreen(
     val totalTokensUsed by stateHolder.totalTokensUsed.collectAsStateWithLifecycle()
     val liveMonitor by stateHolder.liveMonitor.collectAsStateWithLifecycle()
     val isSending by stateHolder.isSendingMessage.collectAsStateWithLifecycle()
+    val localEngineStatus by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
     val novaWorking = isSending || agentState.lifecycle in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING, AgentLifecycleState.RETRYING)
     val showLiveStatus = liveMonitor.isVisible && agentState.lifecycle in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING, AgentLifecycleState.RETRYING, AgentLifecycleState.WAITING_APPROVAL, AgentLifecycleState.WAITING_USER, AgentLifecycleState.PAUSED)
     var showLivePreview by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(agentState.startedAtMillis) { showLivePreview = false }
+    var showFullMonitor by rememberSaveable { mutableStateOf(false) }
+    val fullMonitorVisible = showFullMonitor || liveMonitor.isExpanded
+    fun closeFullMonitor() {
+        showFullMonitor = false
+        if (liveMonitor.isExpanded) stateHolder.collapseLiveMonitor()
+        showLivePreview = true
+    }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -252,8 +270,17 @@ fun ChatScreen(
         }
     }
     var showQuickTools by rememberSaveable { mutableStateOf(false) }
+    var quickToolsActivitiesOnly by rememberSaveable { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val logoTopPadding by animateDpAsState(if (keyboardVisible) 1.dp else 6.dp, tween(220), label = "floatingLogoTop")
+    val initialChatInset by animateDpAsState(if (keyboardVisible) 88.dp else 102.dp, tween(220), label = "floatingLogoInitialInset")
+    // Ordinary chat requests do not emit tool events; report only the real sending state.
+    val displayedMonitor = if (isSending && !showLiveStatus) LiveMonitorState(
+        isVisible = true,
+        statusFa = "در حال پردازش پیام…",
+        statusEn = "Processing message…"
+    ) else liveMonitor
     var pendingAttachmentUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     fun addAttachments(uris: List<Uri>) {
@@ -291,15 +318,14 @@ fun ChatScreen(
     var showRoleDialog by remember { mutableStateOf(false) }
     var lastBackPressMillis by remember { mutableLongStateOf(0L) }
 
-    BackHandler(enabled = !keyboardVisible || showQuickTools || drawerState.isOpen || (liveMonitor.isVisible && liveMonitor.isExpanded)) {
+    BackHandler(enabled = !keyboardVisible || showQuickTools || drawerState.isOpen || fullMonitorVisible) {
         when {
             showQuickTools -> showQuickTools = false
             drawerState.isOpen -> {
                 scope.launch { drawerState.close() }
             }
-            liveMonitor.isVisible && liveMonitor.isExpanded -> {
-                stateHolder.collapseLiveMonitor()
-            }
+            fullMonitorVisible -> closeFullMonitor()
+            showLivePreview && !keyboardVisible -> showLivePreview = false
             else -> {
                 val now = System.currentTimeMillis()
                 if (now - lastBackPressMillis <= 2_000L) {
@@ -547,63 +573,22 @@ fun ChatScreen(
             }
         }
     ) {
-        val headerHeight = 64.dp
-        val headerLayoutDirection = LocalLayoutDirection.current
-        val chatListState = rememberLazyListState()
-        val hasScrolled by remember { derivedStateOf { chatListState.firstVisibleItemIndex > 0 || chatListState.firstVisibleItemScrollOffset > 0 } }
-        val logoTopPadding by animateDpAsState(if (hasScrolled) 0.dp else 3.dp, label = "floating logo position")
         Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
-            topBar = {
-                // No Surface or gesture handler on this header: the gaps stay transparent
-                // and the chat underneath receives taps and vertical swipes there.
-                Box(Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets).height(headerHeight)) {
-                    IconButton(modifier = Modifier.align(Alignment.CenterStart), onClick = { scope.launch { drawerState.open() } }) {
-                        Icon(Icons.Rounded.Menu, contentDescription = if (isFa) "منو" else "Menu")
-                    }
-                    NovaLogoMark(modifier = Modifier.align(Alignment.TopCenter).padding(top = logoTopPadding).clickable(onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView", onClick = onOpenWebView), animated = true, active = novaWorking, markSize = 58.dp, showWordmark = false)
-                    Box(Modifier.align(Alignment.CenterEnd)) {
-                        IconButton(onClick = { showTopMenu = true }) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = if (isFa) "گزینه‌ها" else "Options")
-                        }
-                        DropdownMenu(expanded = showTopMenu, onDismissRequest = { showTopMenu = false }) {
-                            DropdownMenuItem(text = { Text(if (isFa) "مرورگر داخلی" else "WebView") }, onClick = { showTopMenu = false; onOpenWebView() })
-                            DropdownMenuItem(text = { Text(if (isFa) "فضای Agent" else "Agent Work") }, onClick = { showTopMenu = false; onOpenAgent("") })
-                            DropdownMenuItem(text = { Text(if (isFa) "اتصالات" else "Connections") }, onClick = { showTopMenu = false; onOpenConnections() })
-                            DropdownMenuItem(text = { Text(if (isFa) "نقش Agent" else "Agent role") }, onClick = { showTopMenu = false; showRoleDialog = true })
-                            DropdownMenuItem(text = { Text(if (isFa) "تنظیمات" else "Settings") }, onClick = { showTopMenu = false; onOpenSettings() })
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("${settings.selectedModel} • ${totalTokensUsed} tok") },
-                                onClick = { showTopMenu = false; onOpenProviders() }
-                            )
-                            DropdownMenuItem(text = { Text(if (isFa) connectionStatus.labelFa else connectionStatus.labelEn) },
-                                onClick = { showTopMenu = false; onOpenProviders() })
-                        }
-                    }
-                }
-            }
+            containerColor = MaterialTheme.colorScheme.background
         ) { padding ->
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(MaterialTheme.colorScheme.background)
-                    // Reserve only safe system insets in the viewport. The header space
-                    // belongs to the scrolling list, not to an opaque fixed band.
-                    .padding(PaddingValues(
-                        start = padding.calculateStartPadding(headerLayoutDirection),
-                        end = padding.calculateEndPadding(headerLayoutDirection),
-                        top = (padding.calculateTopPadding() - headerHeight).coerceAtLeast(0.dp),
-                        bottom = padding.calculateBottomPadding()
-                    ))
+                    .padding(padding)
                     .consumeWindowInsets(padding)
                     .imePadding()
                     .navigationBarsPadding()
             ) {
-                Box(modifier = Modifier.weight(1f).pointerInput(drawerState.isOpen, liveMonitor.isExpanded, showQuickTools) {
+                Box(modifier = Modifier.weight(1f).pointerInput(drawerState.isOpen, fullMonitorVisible, showQuickTools) {
                     var distance = 0f
                     val threshold = 96.dp.toPx()
-                    if (!drawerState.isOpen && !liveMonitor.isExpanded && !showQuickTools) {
+                    if (!drawerState.isOpen && !fullMonitorVisible && !showQuickTools) {
                         detectHorizontalDragGestures(
                             onDragStart = { distance = 0f },
                             onDragCancel = { distance = 0f },
@@ -613,9 +598,8 @@ fun ChatScreen(
                     }
                 }) {
                 LazyColumn(
-                    state = chatListState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerHeight + (if (showLiveStatus) 52.dp else 16.dp), bottom = 16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = initialChatInset, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (messages.none { it.id != "msg-welcome" }) {
@@ -627,13 +611,6 @@ fun ChatScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                if (!showLiveStatus) NovaLogoMark(
-                                    modifier = Modifier.clickable(onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView", onClick = onOpenWebView).padding(12.dp),
-                                    animated = true,
-                                    active = novaWorking,
-                                    markSize = 104.dp,
-                                    showWordmark = false
-                                )
                                 Text(
                                     text = if (novaWorking) (if (isFa) "نوا در حال فعالیت است" else "NOVA is working") else (if (isFa) "دستیار هوشمند شما آماده‌به‌کار است" else "Your personal AI agent is standing by"),
                                     style = MaterialTheme.typography.bodyLarge,
@@ -884,16 +861,46 @@ fun ChatScreen(
                         }
                     }
                 }
-                if (showLiveStatus && !liveMonitor.isExpanded) {
-                    NovaFloatingActivityPanel(
-                        monitor = liveMonitor,
-                        isFa = isFa,
-                        previewExpanded = showLivePreview && !keyboardVisible,
-                        onToggle = { showLivePreview = !showLivePreview },
-                        onDetails = { stateHolder.toggleLiveMonitorExpanded() },
-                        modifier = Modifier.align(Alignment.TopCenter).padding(top = headerHeight + 5.dp)
-                    )
+                Row(
+                    modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                        Icon(Icons.Rounded.Menu, contentDescription = if (isFa) "منو" else "Menu")
+                    }
+                        Box {
+                            IconButton(onClick = { showTopMenu = true }) {
+                                Icon(Icons.Rounded.MoreVert, contentDescription = if (isFa) "گزینه‌ها" else "Options")
+                            }
+                            DropdownMenu(expanded = showTopMenu, onDismissRequest = { showTopMenu = false }) {
+                                DropdownMenuItem(text = { Text(if (isFa) "مرورگر داخلی" else "WebView") }, onClick = { showTopMenu = false; onOpenWebView() })
+                                DropdownMenuItem(text = { Text(if (isFa) "فضای Agent" else "Agent Work") }, onClick = { showTopMenu = false; onOpenAgent("") })
+                                DropdownMenuItem(text = { Text(if (isFa) "اتصالات" else "Connections") }, onClick = { showTopMenu = false; onOpenConnections() })
+                                DropdownMenuItem(text = { Text(if (isFa) "نقش Agent" else "Agent role") }, onClick = { showTopMenu = false; showRoleDialog = true })
+                                DropdownMenuItem(text = { Text(if (isFa) "تنظیمات" else "Settings") }, onClick = { showTopMenu = false; onOpenSettings() })
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("${settings.selectedModel} • ${totalTokensUsed} tok") },
+                                    onClick = { showTopMenu = false; onOpenProviders() }
+                                )
+                                DropdownMenuItem(text = { Text(if (isFa) connectionStatus.labelFa else connectionStatus.labelEn) },
+                                    onClick = { showTopMenu = false; onOpenProviders() })
+                            }
+                        }
                 }
+                // Floating sibling of the message list: only actual controls receive touches.
+                NovaChatLiveMonitor(
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = logoTopPadding),
+                    monitor = displayedMonitor,
+                    isFa = isFa,
+                    active = novaWorking,
+                    showArrow = showLiveStatus || novaWorking || showLivePreview || displayedMonitor.events.isNotEmpty(),
+                    previewExpanded = showLivePreview,
+                    keyboardVisible = keyboardVisible,
+                    onToggle = { showLivePreview = !showLivePreview },
+                    onExpand = { showFullMonitor = true }
+                )
                 }
 
                 NovaChatComposer(
@@ -904,7 +911,12 @@ fun ChatScreen(
                     attachments = attachmentDetails,
                     attachmentsReady = attachmentsReady,
                     isFa = isFa,
-                    onAdd = { showQuickTools = true },
+                    responseProfile = settings.responseProfileFor(if (settings.aiProvider == "local_mediapipe") localEngineStatus.loadedModelPath ?: settings.selectedModel else settings.selectedModel),
+                    responseModelLabel = if (settings.aiProvider == "local_mediapipe") localEngineStatus.loadedModelName ?: (if (isFa) "مدلی بارگذاری نشده" else "No model loaded") else settings.selectedModel,
+                    responseRoleLabel = if (isFa) settings.activeRole.labelFa else settings.activeRole.labelEn,
+                    onProfileChange = stateHolder::setResponseProfile,
+                    onActivities = { quickToolsActivitiesOnly = true; showQuickTools = true },
+                    onAdd = { quickToolsActivitiesOnly = false; showQuickTools = true },
                     onRemove = { uri ->
                         pendingAttachmentUris = ArrayList(pendingAttachmentUris.filterNot { it == uri })
                     },
@@ -931,6 +943,11 @@ fun ChatScreen(
         }
         NovaQuickTools(
             isFa = isFa, memoryEnabled = settings.memoryEnabled,
+            activitiesOnly = quickToolsActivitiesOnly,
+            onVoice = { showQuickTools = false; onOpenVoice() },
+            onChat = { showQuickTools = false; stateHolder.setAgentRole(AgentRolePreset.ALL_MODELS) },
+            onCoding = { showQuickTools = false; stateHolder.setAgentRole(AgentRolePreset.CODING) },
+            onScripting = { showQuickTools = false; stateHolder.setAgentRole(AgentRolePreset.SCRIPTING) },
             onDismiss = { showQuickTools = false },
             onPhoto = { showQuickTools = false; imagePicker.launch(arrayOf("image/*")) },
             onCamera = {
@@ -1013,11 +1030,101 @@ fun ChatScreen(
     }
 
     ExpandedLiveViewOverlay(
-        monitor = liveMonitor,
+        monitor = displayedMonitor.copy(isExpanded = fullMonitorVisible),
         language = settings.language,
-        onClose = { stateHolder.collapseLiveMonitor() },
+        onClose = { closeFullMonitor() },
         onCancelAgent = { stateHolder.cancelAgent() }
     )
+}
+
+@Composable
+private fun NovaChatLiveMonitor(
+    monitor: LiveMonitorState,
+    isFa: Boolean,
+    active: Boolean,
+    showArrow: Boolean,
+    previewExpanded: Boolean,
+    keyboardVisible: Boolean,
+    onToggle: () -> Unit,
+    onExpand: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentExpand by androidx.compose.runtime.rememberUpdatedState(onExpand)
+    val crystalSize by animateDpAsState(if (keyboardVisible) 48.dp else 58.dp, tween(220), label = "crystalSize")
+    val previewHeight by animateDpAsState(if (keyboardVisible) 84.dp else 116.dp, tween(220), label = "previewHeight")
+    val toggleLabel = if (previewExpanded) {
+        if (isFa) "جمع کردن مانیتور" else "Collapse monitor"
+    } else {
+        if (isFa) "باز کردن مانیتور" else "Open monitor"
+    }
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        NovaLogoMark(
+            animated = true,
+            active = active,
+            markSize = crystalSize,
+            showWordmark = false,
+            onClickLabel = toggleLabel,
+            onClick = onToggle
+        )
+        AnimatedVisibility(
+            visible = previewExpanded,
+            enter = expandVertically(tween(320, easing = FastOutSlowInEasing), expandFrom = Alignment.Top) + fadeIn(tween(220)),
+            exit = shrinkVertically(tween(300, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top) + fadeOut(tween(180))
+        ) {
+            Surface(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
+                    .widthIn(max = 254.dp)
+                    .fillMaxWidth()
+                    .semantics {
+                        customActions = listOf(CustomAccessibilityAction(
+                            if (isFa) "نمای تمام صفحه" else "Full-screen monitor"
+                        ) { currentExpand(); true })
+                    }
+                    .pointerInput(Unit) {
+                        var distance = 0f
+                        val threshold = 48.dp.toPx()
+                        detectVerticalDragGestures(
+                            onDragStart = { distance = 0f },
+                            onDragCancel = { distance = 0f },
+                            onVerticalDrag = { change, amount -> change.consume(); distance += amount },
+                            onDragEnd = { if (distance >= threshold) currentExpand() }
+                        )
+                    },
+                shape = RoundedCornerShape(18.dp),
+                tonalElevation = 2.dp,
+                shadowElevation = 4.dp
+            ) {
+                Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    NovaLiveMonitorContent(
+                        monitor, isFa, Modifier.fillMaxWidth().height(previewHeight),
+                        maxOperations = if (keyboardVisible) 2 else 3
+                    )
+                    if (monitor.hasVisualPreview) Text(
+                        text = if (isFa) monitor.statusFa else monitor.statusEn,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        AnimatedVisibility(
+            visible = showArrow || previewExpanded,
+            enter = fadeIn(tween(180)) + expandVertically(tween(220)),
+            exit = fadeOut(tween(150)) + shrinkVertically(tween(220))
+        ) {
+            IconButton(onClick = onToggle, modifier = Modifier.size(40.dp, 32.dp)) {
+                Icon(
+                    imageVector = if (previewExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                    contentDescription = toggleLabel,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1146,6 +1253,11 @@ private fun NovaChatComposer(
     attachments: List<DraftAttachment>,
     attachmentsReady: Boolean,
     isFa: Boolean,
+    responseProfile: OfflineResponseProfile,
+    responseModelLabel: String,
+    responseRoleLabel: String,
+    onProfileChange: (OfflineResponseProfile) -> Unit,
+    onActivities: () -> Unit,
     onAdd: () -> Unit,
     onRemove: (String) -> Unit,
     onDictation: () -> Unit,
@@ -1159,6 +1271,8 @@ private fun NovaChatComposer(
     val hasDraft = inputText.isNotBlank() || attachmentUris.isNotEmpty()
     val canSend = attachmentsReady && hasDraft
     val textLayoutDirection = if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr
+    var showProfileMenu by remember(responseModelLabel, responseRoleLabel) { mutableStateOf(false) }
+    var profileSlider by remember(responseProfile, responseModelLabel, responseRoleLabel) { mutableStateOf(responseProfile.ordinal.toFloat()) }
     Surface(
         color = colors.background,
         modifier = Modifier.fillMaxWidth()
@@ -1248,6 +1362,68 @@ private fun NovaChatComposer(
                                 }
                             )
                         }
+                    }
+                }
+                // Independent compact controls; do not alter the crystal or live monitor.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.weight(1f, fill = false)) {
+                        TextButton(
+                            onClick = { profileSlider = responseProfile.ordinal.toFloat(); showProfileMenu = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Icon(Icons.Rounded.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                text = if (isFa) "سطح · ${responseProfile.labelFa}" else "Level · ${responseProfile.labelEn}",
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                        DropdownMenu(expanded = showProfileMenu, onDismissRequest = {
+                            showProfileMenu = false
+                            profileSlider = responseProfile.ordinal.toFloat()
+                        }) {
+                            val levels = OfflineResponseProfile.entries
+                            val selected = levels[profileSlider.roundToInt().coerceIn(0, levels.lastIndex)]
+                            Column(
+                                modifier = Modifier.widthIn(min = 240.dp, max = 300.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(responseModelLabel, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(responseRoleLabel, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                                HorizontalDivider()
+                                Text(if (isFa) selected.labelFa else selected.labelEn, style = MaterialTheme.typography.titleMedium, color = colors.primary)
+                                Text(if (isFa) selected.detailFa else selected.detailEn, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                                Slider(
+                                    value = profileSlider,
+                                    onValueChange = { profileSlider = it },
+                                    onValueChangeFinished = { onProfileChange(levels[profileSlider.roundToInt().coerceIn(0, levels.lastIndex)]) },
+                                    valueRange = 0f..levels.lastIndex.toFloat(),
+                                    steps = levels.size - 2,
+                                    modifier = Modifier.fillMaxWidth().semantics {
+                                        contentDescription = if (isFa) "سطح پردازش مدل" else "Model response level"
+                                    }
+                                )
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text(if (isFa) "خیلی کم" else "Very low", style = MaterialTheme.typography.labelSmall)
+                                    Text(if (isFa) "خیلی زیاد" else "Very high", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                    TextButton(
+                        onClick = onActivities,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Icon(Icons.Rounded.Build, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(if (isFa) "فعالیت‌ها" else "Activities", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }

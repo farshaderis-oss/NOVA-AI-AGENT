@@ -1,6 +1,7 @@
 package com.example.novaaiagent.agent
 
 import com.example.novaaiagent.core.ai.AiRequest
+import com.example.novaaiagent.core.ai.withCloudResponseProfile
 import com.example.novaaiagent.core.ai.AiResult
 import com.example.novaaiagent.core.ai.ProviderRegistry
 import com.example.novaaiagent.core.security.SecureStorageManager
@@ -14,6 +15,7 @@ import com.example.novaaiagent.domain.model.AgentActionEvent
 import com.example.novaaiagent.domain.model.AgentActionKind
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.LiveMonitorState
+import com.example.novaaiagent.domain.model.OfflineResponseProfile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -35,7 +37,14 @@ import java.util.UUID
 sealed class AgentEvent {
     data class StateChanged(val state: AgentLifecycleState, val note: String) : AgentEvent()
     data class ToolCompleted(val toolId: String, val output: ToolOutput) : AgentEvent()
-    data class RunReport(val runId: String, val conversationId: String?, val summary: String, val url: String?, val html: String?, val image: ByteArray?) : AgentEvent()
+    data class RunReport(
+        val runId: String, val conversationId: String?, val summary: String,
+        val url: String?, val html: String?, val image: ByteArray?,
+        val siteStep: Int? = null
+    ) : AgentEvent() {
+        val messageId: String
+            get() = "agent-report-$runId" + (siteStep?.let { "-site-$it" } ?: "")
+    }
 }
 
 enum class AgentExecutionPhase {
@@ -76,6 +85,7 @@ class AgentOrchestrator(
     private var lastProviderId: String? = null
     private var lastModel: String = "gemini-2.5-flash"
     private var lastConversationId: String? = null
+    private var lastResponseProfile: OfflineResponseProfile? = null
 
     fun startTask(
         userRequest: String,
@@ -83,7 +93,8 @@ class AgentOrchestrator(
         model: String,
         requireApprovalForRisky: Boolean = true,
         providerId: String? = null,
-        conversationId: String? = null
+        conversationId: String? = null,
+        responseProfile: OfflineResponseProfile? = null
     ) {
         cancelAll()
         lastRequest = userRequest.trim().ifEmpty {
@@ -93,6 +104,7 @@ class AgentOrchestrator(
         lastModel = model
         lastProviderId = providerId
         lastConversationId = conversationId
+        lastResponseProfile = responseProfile
         val runId = "run-${UUID.randomUUID()}"
         val startMillis = System.currentTimeMillis()
         val plannedTools = selectToolsForIntent(lastRequest)
@@ -151,8 +163,6 @@ class AgentOrchestrator(
             persistRun(runId, lastRequest, AgentLifecycleState.PLANNING, startMillis, steps)
             val collectedOutputs = mutableListOf<ToolOutput>()
             var reportUrl: String? = null
-            var reportHtml: String? = null
-            var reportImage: ByteArray? = null
             var currentSteps = steps
 
             for (i in plannedTools.indices) {
@@ -220,6 +230,7 @@ class AgentOrchestrator(
                     detail = lastRequest.take(80),
                     url = stepUrl,
                     toolName = tool.id,
+                    clearPreview = true,
                     pointerX = (0.28f + (i * 0.18f)).coerceAtMost(0.78f),
                     pointerY = if (i % 2 == 0) 0.36f else 0.58f,
                     isTyping = true
@@ -241,10 +252,13 @@ class AgentOrchestrator(
                 if (tool.id == "web_fetch_preview") {
                     if (validated.success) {
                         reportUrl = validated.data["url"]?.takeIf { it.startsWith("https://", ignoreCase = true) }
-                        reportHtml = validated.previewHtml
-                        reportImage = validated.previewImage
                     }
-                    _liveMonitor.update { it.copy(previewImage = reportImage, previewHtml = reportHtml) }
+                    _liveMonitor.update {
+                        it.copy(
+                            previewImage = if (validated.success) validated.previewImage else null,
+                            previewHtml = if (validated.success) validated.previewHtml else null
+                        )
+                    }
                 }
                 collectedOutputs.add(validated.copy(previewImage = null, previewHtml = null))
                 _events.tryEmit(AgentEvent.ToolCompleted(tool.id, validated.copy(previewImage = null, previewHtml = null)))
@@ -274,10 +288,26 @@ class AgentOrchestrator(
                     isTyping = false,
                     newMetrics = validated.data + mapOf(tool.id to "${stepDurationMs}ms")
                 )
+                // A visual result belongs to this completed website step, not to the
+                // floating monitor or to only the final summary of the entire run.
+                if (tool.id == "web_fetch_preview" && validated.success &&
+                    (!validated.previewHtml.isNullOrBlank() || validated.previewImage?.isNotEmpty() == true)
+                ) {
+                    val siteUrl = validated.data["url"]?.takeIf { it.startsWith("https://", ignoreCase = true) }
+                    if (siteUrl != null) {
+                        _events.emit(AgentEvent.RunReport(
+                            runId, conversationId,
+                            if (language == AppLanguage.FA) validated.summaryFa else validated.summaryEn,
+                            siteUrl, validated.previewHtml, validated.previewImage, siteStep = stepNum
+                        ))
+                        // Avoid duplicating this completed site's card in the final run summary.
+                        reportUrl = null
+                    }
+                }
             }
 
             // Stage 9–10: Final Response (Gemini if key set, else deterministic summary)
-            val finalNote = buildFinalSummary(collectedOutputs, language, model, providerId)
+            val finalNote = buildFinalSummary(collectedOutputs, language, model, providerId, responseProfile)
             val finalLifecycle = if (collectedOutputs.all { it.success }) {
                 AgentLifecycleState.COMPLETED
             } else {
@@ -303,7 +333,7 @@ class AgentOrchestrator(
             )
             persistRun(runId, lastRequest, finalLifecycle, startMillis, currentSteps)
             val reportSummary = if (language == AppLanguage.FA) finalNote.first else finalNote.second
-            _events.emit(AgentEvent.RunReport(runId, conversationId, reportSummary, reportUrl, reportHtml, reportImage))
+            _events.emit(AgentEvent.RunReport(runId, conversationId, reportSummary, reportUrl, null, null))
             _events.tryEmit(AgentEvent.StateChanged(finalLifecycle, reportSummary))
         }
     }
@@ -347,7 +377,7 @@ class AgentOrchestrator(
 
     fun retryLast() {
         if (lastRequest.isNotBlank()) {
-            startTask(lastRequest, lastLanguage, lastModel, providerId = lastProviderId, conversationId = lastConversationId)
+            startTask(lastRequest, lastLanguage, lastModel, providerId = lastProviderId, conversationId = lastConversationId, responseProfile = lastResponseProfile)
         }
     }
 
@@ -419,7 +449,8 @@ class AgentOrchestrator(
         pointerX: Float? = null,
         pointerY: Float? = null,
         isTyping: Boolean = false,
-        newMetrics: Map<String, String> = emptyMap()
+        newMetrics: Map<String, String> = emptyMap(),
+        clearPreview: Boolean = false
     ) {
         val event = AgentActionEvent(
             id = "ev-${UUID.randomUUID()}",
@@ -444,6 +475,8 @@ class AgentOrchestrator(
                 pointerYFraction = pointerY ?: current.pointerYFraction,
                 isTyping = isTyping,
                 events = (current.events + event).takeLast(40),
+                previewImage = if (clearPreview) null else current.previewImage,
+                previewHtml = if (clearPreview) null else current.previewHtml,
                 metrics = if (newMetrics.isEmpty()) current.metrics else current.metrics + newMetrics
             )
         }
@@ -530,7 +563,8 @@ class AgentOrchestrator(
         outputs: List<ToolOutput>,
         language: AppLanguage,
         model: String,
-        providerId: String?
+        providerId: String?,
+        responseProfile: OfflineResponseProfile?
     ): Pair<String, String> {
         val joinedFa = outputs.joinToString(" • ") { it.summaryFa }
         val joinedEn = outputs.joinToString(" • ") { it.summaryEn }
@@ -542,13 +576,13 @@ class AgentOrchestrator(
                 request = AiRequest(
                     model = model,
                     systemInstruction = if (language == AppLanguage.FA) {
-                        "نتیجه ابزارها را در یک جمله شفاف فارسی جمع‌بندی کن."
+                        if (responseProfile == null) "نتیجه ابزارها را در یک جمله شفاف فارسی جمع‌بندی کن." else "نتیجه واقعی ابزارها را به فارسی جمع‌بندی کن و چیزی اختراع نکن."
                     } else {
-                        "Summarize these tool outputs in one concise sentence."
+                        if (responseProfile == null) "Summarize these tool outputs in one concise sentence." else "Summarize the actual tool outputs accurately, without inventing results."
                     },
                     history = emptyList(),
-                    userPrompt = joinedEn
-                )
+                    userPrompt = if (language == AppLanguage.FA) joinedFa else joinedEn
+                ).let { request -> responseProfile?.let { request.withCloudResponseProfile(it, language == AppLanguage.FA, true) } ?: request }
             )
             if (res is AiResult.Success) {
                 return res.data.text to res.data.text

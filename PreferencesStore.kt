@@ -9,6 +9,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.NovaSettingsState
+import com.example.novaaiagent.domain.model.OfflineResponseProfile
 import org.json.JSONObject
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -63,7 +64,9 @@ class PreferencesStore(context: Context) {
             backgroundTasksEnabled = prefs[KEY_BACKGROUND] ?: true,
             automationRequireApproval = prefs[KEY_AUTOMATION_APPROVAL] ?: true,
             privacyRedactionEnabled = prefs[KEY_PRIVACY_REDACTION] ?: true,
-            activeRole = AgentRolePreset.fromId(prefs[KEY_AGENT_ROLE])
+            activeRole = AgentRolePreset.fromId(prefs[KEY_AGENT_ROLE]),
+            offlineResponseProfile = OfflineResponseProfile.fromId(prefs[KEY_OFFLINE_PROFILE]),
+            responseProfiles = decodeResponseProfiles(prefs[KEY_RESPONSE_PROFILES])
         )
     }
 
@@ -89,12 +92,27 @@ class PreferencesStore(context: Context) {
             prefs[KEY_AUTOMATION_APPROVAL] = state.automationRequireApproval
             prefs[KEY_PRIVACY_REDACTION] = state.privacyRedactionEnabled
             prefs[KEY_AGENT_ROLE] = state.activeRole.id
+            prefs[KEY_OFFLINE_PROFILE] = state.offlineResponseProfile.id
+            prefs[KEY_RESPONSE_PROFILES] = JSONObject().apply {
+                state.responseProfiles.forEach { (key, profile) -> put(key, profile.id) }
+            }.toString()
         }
     }
 
     suspend fun saveEnabledTools(ids: Set<String>) {
         dataStore.edit { prefs ->
             prefs[KEY_ENABLED_TOOLS] = ids
+        }
+    }
+
+    private fun decodeResponseProfiles(raw: String?): Map<String, OfflineResponseProfile> {
+        val json = runCatching { JSONObject(raw ?: "{}") }.getOrDefault(JSONObject())
+        return buildMap {
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                put(key, OfflineResponseProfile.fromId(json.optString(key)))
+            }
         }
     }
 
@@ -117,5 +135,7 @@ class PreferencesStore(context: Context) {
         private val KEY_PRIVACY_REDACTION = booleanPreferencesKey("privacy_redaction")
         private val KEY_ENABLED_TOOLS = stringSetPreferencesKey("enabled_tools")
         private val KEY_AGENT_ROLE = stringPreferencesKey("active_agent_role")
+        private val KEY_OFFLINE_PROFILE = stringPreferencesKey("offline_response_profile")
+        private val KEY_RESPONSE_PROFILES = stringPreferencesKey("model_role_response_profiles")
     }
 }

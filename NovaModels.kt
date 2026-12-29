@@ -145,6 +145,32 @@ data class HistoryRecord(
     val timestamp: String
 )
 
+/** Portable local response profiles; not a claim of native reasoning support. */
+enum class OfflineResponseProfile(
+    val id: String,
+    val labelFa: String,
+    val labelEn: String,
+    val detailFa: String,
+    val detailEn: String,
+    val historyMessages: Int,
+    val deviceHistoryChars: Int,
+    val serverOutputTokens: Int
+) {
+    VERY_LOW("very_low", "خیلی کم", "Very low", "گفتگوی سریع و پاسخ بسیار کوتاه", "Quick chat and very short replies", 2, 250, 128),
+    LOW("low", "کم", "Low", "گفتگوی روزمره و پاسخ کوتاه", "Everyday chat and short replies", 4, 450, 256),
+    MEDIUM("medium", "متوسط", "Medium", "پاسخ متعادل", "Balanced replies", 6, 700, 512),
+    HIGH("high", "زیاد", "High", "تحلیل با جزئیات بیشتر", "More detailed analysis", 8, 1000, 1024),
+    VERY_HIGH("very_high", "خیلی زیاد", "Very high", "بررسی دقیق‌تر در حد توان مدل", "Thorough review within model limits", 10, 1400, 2048);
+
+    companion object {
+        fun fromId(id: String?): OfflineResponseProfile = entries.firstOrNull { it.id == id } ?: MEDIUM
+
+        fun appliesTo(providerId: String): Boolean = providerId in setOf(
+            "local_mediapipe", "local_openai", "ollama", "lm_studio", "freellmapi", "custom"
+        )
+    }
+}
+
 data class NovaSettingsState(
     val isDarkTheme: Boolean = false,
     val language: AppLanguage = AppLanguage.FA,
@@ -161,8 +187,20 @@ data class NovaSettingsState(
     val backgroundTasksEnabled: Boolean = true,
     val automationRequireApproval: Boolean = true,
     val privacyRedactionEnabled: Boolean = true,
-    val activeRole: AgentRolePreset = AgentRolePreset.ALL_MODELS
-)
+    val activeRole: AgentRolePreset = AgentRolePreset.ALL_MODELS,
+    val offlineResponseProfile: OfflineResponseProfile = OfflineResponseProfile.MEDIUM,
+    val responseProfiles: Map<String, OfflineResponseProfile> = emptyMap()
+) {
+    // Provider, model identity and role form an independent saved profile.
+    fun responseProfileKey(modelIdentity: String = selectedModel): String =
+        "$aiProvider:${modelIdentity.length}:$modelIdentity:${activeRole.id}"
+
+    fun responseProfileFor(modelIdentity: String = selectedModel): OfflineResponseProfile =
+        responseProfiles[responseProfileKey(modelIdentity)] ?: if (OfflineResponseProfile.appliesTo(aiProvider)) offlineResponseProfile else OfflineResponseProfile.MEDIUM
+
+    fun withResponseProfile(profile: OfflineResponseProfile, modelIdentity: String = selectedModel): NovaSettingsState =
+        copy(responseProfiles = responseProfiles + (responseProfileKey(modelIdentity) to profile))
+}
 
 enum class SettingsSection(
     val id: String,
@@ -236,7 +274,14 @@ data class LiveMonitorState(
     val failoverPath: String? = null,
     val previewImage: ByteArray? = null,
     val previewHtml: String? = null
-)
+) {
+    val hasVisualPreview: Boolean
+        get() = !previewHtml.isNullOrBlank() || previewImage?.isNotEmpty() == true
+
+    /** Latest real operation events first, bounded for the compact monitor. */
+    fun recentOperations(limit: Int): List<AgentActionEvent> =
+        events.takeLast(limit.coerceAtLeast(0)).asReversed()
+}
 
 enum class AgentRolePreset(
     val id: String,
@@ -282,6 +327,17 @@ enum class AgentRolePreset(
         systemPromptEn = "You are NOVA acting as a Principal Software Engineer. Deliver clean, complete code with root-cause debugging.",
         suggestedHintFa = "پیشنهاد: cohere/north-mini-code:free یا gemini-2.5-flash",
         suggestedHintEn = "Suggested: cohere/north-mini-code:free or gemini-2.5-flash"
+    ),
+    SCRIPTING(
+        id = "scripting",
+        labelFa = "اسکریپت‌نویسی",
+        labelEn = "Scripting",
+        descriptionFa = "نوشتن اسکریپت، خودکارسازی و ابزارهای خط فرمان",
+        descriptionEn = "Scripts, automation, and command-line utilities",
+        systemPromptFa = "تو NOVA در نقش متخصص اسکریپت‌نویسی هستی. اسکریپت روشن و قابل بررسی، پیش‌نیازها و روش آزمایش را ارائه کن. بدون درخواست صریح کاربر اجرای واقعی یا تغییر فایل‌ها را ادعا نکن.",
+        systemPromptEn = "You are NOVA acting as a scripting specialist. Produce reviewable scripts, prerequisites, and testing instructions. Do not claim to execute or modify files without actual execution and authorization.",
+        suggestedHintFa = "پایتون، Bash، PowerShell و خودکارسازی",
+        suggestedHintEn = "Python, Bash, PowerShell and automation"
     ),
     IMAGE_GEN(
         id = "image_gen",

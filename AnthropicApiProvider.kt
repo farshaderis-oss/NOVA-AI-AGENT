@@ -105,7 +105,7 @@ class AnthropicApiProvider(
         }
 
         val messages = JSONArray()
-        request.history.takeLast(20).forEach { message ->
+        request.history.takeLast(request.historyLimit ?: 20).forEach { message ->
             messages.put(
                 JSONObject()
                     .put("role", if (message.isUser) "user" else "assistant")
@@ -134,7 +134,7 @@ class AnthropicApiProvider(
 
         val payload = JSONObject()
             .put("model", request.model)
-            .put("max_tokens", 2048)
+            .put("max_tokens", request.maxOutputTokens ?: 2048)
             .put("messages", messages)
         if (request.systemInstruction.isNotBlank()) {
             payload.put("system", request.systemInstruction)
