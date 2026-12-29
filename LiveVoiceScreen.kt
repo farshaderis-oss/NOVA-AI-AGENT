@@ -1,5 +1,7 @@
 package com.example.novaaiagent.feature.voice
 
+import com.example.novaaiagent.ui.components.NovaActionSurface
+
 import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,13 +30,13 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material3.Button
+import com.example.novaaiagent.ui.components.NovaButton as Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import com.example.novaaiagent.ui.components.NovaFilterChip as FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.novaaiagent.ui.components.NovaIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.example.novaaiagent.ui.components.NovaOutlinedButton as OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -288,7 +290,7 @@ fun LiveVoiceScreen(
                         Text(if (isFa) "درخواست مجوز میکروفون" else "Grant Microphone Permission")
                     }
                 }
-                Surface(
+                NovaActionSurface(
                     onClick = {
                         if (!voice.permissionGranted) {
                             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)

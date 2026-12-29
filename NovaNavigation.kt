@@ -1,6 +1,12 @@
 package com.example.novaaiagent.ui.navigation
 
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +56,29 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
     NavHost(
         navController = navController,
         startDestination = NovaRoutes.CHAT,
-        modifier = Modifier.fillMaxSize()
+        modifier = Modifier.fillMaxSize(),
+        // Move the existing page and reveal the next one rather than replacing it instantly.
+        // WebView follows the physical right-swipe gesture: it enters from the left.
+        enterTransition = {
+            val direction = if (targetState.destination.route == NovaRoutes.WEB_VIEW) -1 else 1
+            slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { direction * it / 3 } +
+                fadeIn(tween(280, easing = FastOutSlowInEasing))
+        },
+        exitTransition = {
+            val direction = if (targetState.destination.route == NovaRoutes.WEB_VIEW) 1 else -1
+            slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { direction * it / 5 } +
+                fadeOut(tween(230, easing = FastOutSlowInEasing))
+        },
+        popEnterTransition = {
+            val direction = if (initialState.destination.route == NovaRoutes.WEB_VIEW) 1 else -1
+            slideInHorizontally(tween(320, easing = FastOutSlowInEasing)) { direction * it / 5 } +
+                fadeIn(tween(280, easing = FastOutSlowInEasing))
+        },
+        popExitTransition = {
+            val direction = if (initialState.destination.route == NovaRoutes.WEB_VIEW) -1 else 1
+            slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { direction * it / 3 } +
+                fadeOut(tween(230, easing = FastOutSlowInEasing))
+        }
     ) {
         composable(NovaRoutes.CHAT) {
             ChatScreen(

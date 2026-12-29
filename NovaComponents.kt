@@ -1,6 +1,10 @@
 package com.example.novaaiagent.ui.components
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.*
 import androidx.compose.ui.geometry.Offset
@@ -13,6 +17,14 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.getValue
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.material3.*
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +40,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -97,8 +119,47 @@ fun NovaLogoMark(
     animated: Boolean = false,
     active: Boolean = false,
     markSize: Dp = 36.dp,
-    showWordmark: Boolean = true
+    showWordmark: Boolean = true,
+    onClickLabel: String? = null,
+    onClick: (() -> Unit)? = null
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    var activating by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val view = LocalView.current
+    val isDepressed = pressed || activating
+    val depression by animateFloatAsState(
+        targetValue = if (isDepressed) 1f else 0f,
+        animationSpec = tween(if (isDepressed) 70 else 160, easing = FastOutSlowInEasing),
+        label = "NOVA crystal touch"
+    )
+    val touchModifier = if (onClick != null) {
+        Modifier
+            .semantics { contentDescription = "NOVA" }
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                role = Role.Button,
+                onClickLabel = onClickLabel
+            ) {
+                if (!activating) {
+                    activating = true
+                    // Native key feedback respects the device's touch-haptic settings.
+                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    scope.launch {
+                        try {
+                            // Make even a quick tap visibly press the crystal before navigation.
+                            delay(90)
+                            onClick()
+                        } finally {
+                            activating = false
+                        }
+                    }
+                }
+            }
+    } else Modifier
+
     val energy by animateFloatAsState(
         targetValue = if (active) 1f else 0.22f,
         animationSpec = tween(850, easing = FastOutSlowInEasing),
@@ -121,17 +182,19 @@ fun NovaLogoMark(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Preserve the exact layout footprint and wordmark of the existing component.
-        Canvas(Modifier.size(markSize)) {
+        Canvas(Modifier.size(markSize).then(touchModifier)) {
             val phase = orbit?.value ?: 0f
             val strength = energy
+            val press = depression
             val sway = if (animated) sin(phase) else 0f
             val lift = if (animated) sin(phase + 0.4f) else 0f
             val yaw = if (animated) 0.10f + sway * (0.13f + 0.46f * strength) else 0.10f
-            val pitch = if (animated) cos(phase) * (0.05f + 0.19f * strength) else 0.04f
+            val pitch = (if (animated) cos(phase) * (0.05f + 0.19f * strength) else 0.04f) + 0.11f * press
             val roll = if (animated) sin(phase + 0.8f) * (0.025f + 0.09f * strength) else 0f
-            val unit = size.minDimension * 0.82f
+            // Only the 3D mesh sinks and compresses; its touch bounds remain stationary.
+            val unit = size.minDimension * 0.82f * (1f - 0.09f * press)
             val center = Offset(size.width * 0.5f + sway * size.width * 0.012f * strength,
-                size.height * 0.47f + lift * size.height * (0.018f + 0.035f * strength))
+                size.height * (0.47f + 0.045f * press) + lift * size.height * (0.018f + 0.035f * strength))
 
             // Ambient glass glow and a stationary soft reflection emphasize levitation.
             drawCircle(
@@ -194,7 +257,7 @@ fun NovaLogoMark(
             val sweep = center.x + sway * unit * 0.32f
             drawPath(
                 faceOutline, Brush.linearGradient(
-                    colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.32f + strength * 0.14f), Color.Transparent),
+                    colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.32f + strength * 0.14f + press * 0.12f), Color.Transparent),
                     start = Offset(sweep - unit * 0.23f, center.y - unit * 0.2f),
                     end = Offset(sweep + unit * 0.21f, center.y + unit * 0.18f)
                 )
@@ -289,4 +352,213 @@ fun NovaPageIntro(
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
     }
+}
+
+
+// Shared native-control motion: press the existing visual instead of adding a new frame.
+// InteractionSource preserves Material accessibility, gesture cancellation, and enabled states.
+// Feedback is triggered only by a successful action, never by a scroll or disabled control.
+private class NovaActionFeedback(
+    val source: MutableInteractionSource,
+    val motion: Modifier,
+    val activate: () -> Unit
+)
+
+@Composable
+private fun rememberNovaActionFeedback(): NovaActionFeedback {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    var pulse by remember { mutableStateOf(false) }
+    var pulseSequence by remember { mutableIntStateOf(0) }
+    val view = LocalView.current
+    LaunchedEffect(pulseSequence) {
+        if (pulseSequence > 0) {
+            delay(85)
+            pulse = false
+        }
+    }
+    val down = pressed || pulse
+    val depth by animateFloatAsState(
+        targetValue = if (down) 1f else 0f,
+        animationSpec = tween(if (down) 65 else 155, easing = FastOutSlowInEasing),
+        label = "NOVA key depth"
+    )
+    val motion = Modifier.graphicsLayer {
+        scaleX = 1f - 0.045f * depth
+        scaleY = 1f - 0.045f * depth
+        translationY = 1.5.dp.toPx() * depth
+        rotationX = 3f * depth
+    }
+    return NovaActionFeedback(source, motion) {
+        pulse = true
+        pulseSequence++
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+    }
+}
+
+@Composable
+fun NovaButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = ButtonDefaults.shape,
+    colors: ButtonColors = ButtonDefaults.buttonColors(),
+    content: @Composable RowScope.() -> Unit
+) {
+    val f = rememberNovaActionFeedback()
+    Button(onClick = { f.activate(); onClick() }, modifier = modifier.then(f.motion),
+        enabled = enabled, shape = shape, colors = colors, interactionSource = f.source, content = content)
+}
+
+@Composable
+fun NovaOutlinedButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = ButtonDefaults.outlinedShape,
+    colors: ButtonColors = ButtonDefaults.outlinedButtonColors(),
+    content: @Composable RowScope.() -> Unit
+) {
+    val f = rememberNovaActionFeedback()
+    OutlinedButton(onClick = { f.activate(); onClick() }, modifier = modifier.then(f.motion),
+        enabled = enabled, shape = shape, colors = colors, interactionSource = f.source, content = content)
+}
+
+@Composable
+fun NovaTextButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit
+) {
+    val f = rememberNovaActionFeedback()
+    TextButton(onClick = { f.activate(); onClick() }, modifier = modifier.then(f.motion),
+        enabled = enabled, interactionSource = f.source, content = content)
+}
+
+@Composable
+fun NovaIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    val f = rememberNovaActionFeedback()
+    IconButton(onClick = { f.activate(); onClick() }, modifier = modifier.then(f.motion),
+        enabled = enabled, interactionSource = f.source, content = content)
+}
+
+@Composable
+fun NovaFilledIconButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    val f = rememberNovaActionFeedback()
+    FilledIconButton(onClick = { f.activate(); onClick() }, modifier = modifier.then(f.motion),
+        enabled = enabled, interactionSource = f.source, content = content)
+}
+
+@Composable
+fun NovaFloatingActionButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val f = rememberNovaActionFeedback()
+    FloatingActionButton(onClick = { f.activate(); onClick() }, modifier = modifier.then(f.motion),
+        interactionSource = f.source, content = content)
+}
+
+@Composable
+fun NovaSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val f = rememberNovaActionFeedback()
+    Switch(checked = checked,
+        onCheckedChange = onCheckedChange?.let { action -> { value -> f.activate(); action(value) } },
+        modifier = modifier.then(f.motion), enabled = enabled, interactionSource = f.source)
+}
+
+@Composable
+fun NovaRadioButton(
+    selected: Boolean,
+    onClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val f = rememberNovaActionFeedback()
+    RadioButton(selected = selected,
+        onClick = onClick?.let { action -> { f.activate(); action() } },
+        modifier = modifier.then(f.motion), enabled = enabled, interactionSource = f.source)
+}
+
+@Composable
+fun NovaFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val f = rememberNovaActionFeedback()
+    FilterChip(selected = selected, onClick = { f.activate(); onClick() }, label = label,
+        modifier = modifier.then(f.motion), enabled = enabled, interactionSource = f.source)
+}
+
+@Composable
+fun NovaNavigationDrawerItem(
+    label: @Composable () -> Unit,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: (@Composable () -> Unit)? = null
+) {
+    val f = rememberNovaActionFeedback()
+    NavigationDrawerItem(label = label, selected = selected, onClick = { f.activate(); onClick() },
+        modifier = modifier.then(f.motion), icon = icon, interactionSource = f.source)
+}
+
+@Composable
+fun NovaDropdownMenuItem(
+    text: @Composable () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val f = rememberNovaActionFeedback()
+    DropdownMenuItem(text = text, onClick = { f.activate(); onClick() },
+        modifier = modifier.then(f.motion), enabled = enabled, interactionSource = f.source)
+}
+
+@Composable
+fun NovaActionSurface(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = RectangleShape,
+    color: Color = MaterialTheme.colorScheme.surface,
+    contentColor: Color = contentColorFor(color),
+    tonalElevation: Dp = 0.dp,
+    shadowElevation: Dp = 0.dp,
+    content: @Composable () -> Unit
+) {
+    val f = rememberNovaActionFeedback()
+    Surface(onClick = { f.activate(); onClick() }, modifier = modifier.then(f.motion),
+        enabled = enabled, shape = shape, color = color, contentColor = contentColor,
+        tonalElevation = tonalElevation, shadowElevation = shadowElevation,
+        interactionSource = f.source, content = content)
+}
+
+fun Modifier.novaClickable(onClick: () -> Unit): Modifier = composed {
+    val f = rememberNovaActionFeedback()
+    this.then(f.motion).clickable(
+        interactionSource = f.source,
+        indication = androidx.compose.foundation.LocalIndication.current,
+        onClick = { f.activate(); onClick() }
+    )
 }
