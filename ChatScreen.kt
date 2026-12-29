@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Psychology
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Pause
@@ -127,7 +128,8 @@ fun ChatScreen(
     onOpenTools: () -> Unit,
     onOpenMemory: () -> Unit,
     onOpenHistory: () -> Unit,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    onOpenConnections: () -> Unit = {}
 ) {
     val messages by stateHolder.messages.collectAsStateWithLifecycle()
     val conversations by stateHolder.conversations.collectAsStateWithLifecycle()
@@ -412,6 +414,15 @@ fun ChatScreen(
                         onClick = {
                             scope.launch { drawerState.close() }
                             onOpenProviders()
+                        }
+                    )
+                    NavigationDrawerItem(
+                        label = { Text(if (isFa) "اتصالات" else "Connections") },
+                        icon = { Icon(Icons.Rounded.Link, contentDescription = null) },
+                        selected = false,
+                        onClick = {
+                            scope.launch { drawerState.close() }
+                            onOpenConnections()
                         }
                     )
                     NavigationDrawerItem(

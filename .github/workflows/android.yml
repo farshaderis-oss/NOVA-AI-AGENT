@@ -53,6 +53,7 @@ jobs:
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/voice
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/localmodels
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/providers
+          mkdir -p app/src/main/java/com/example/novaaiagent/feature/connections
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/tools
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/memory
           mkdir -p app/src/main/java/com/example/novaaiagent/feature/history
@@ -132,6 +133,7 @@ jobs:
           cp LiveVoiceScreen.kt app/src/main/java/com/example/novaaiagent/feature/voice/LiveVoiceScreen.kt
           cp LocalModelsScreen.kt app/src/main/java/com/example/novaaiagent/feature/localmodels/LocalModelsScreen.kt
           cp ProvidersScreen.kt app/src/main/java/com/example/novaaiagent/feature/providers/ProvidersScreen.kt
+          cp ConnectionsScreen.kt app/src/main/java/com/example/novaaiagent/feature/connections/ConnectionsScreen.kt
           cp ToolsScreen.kt app/src/main/java/com/example/novaaiagent/feature/tools/ToolsScreen.kt
           cp MemoryScreen.kt app/src/main/java/com/example/novaaiagent/feature/memory/MemoryScreen.kt
           cp HistoryScreen.kt app/src/main/java/com/example/novaaiagent/feature/history/HistoryScreen.kt
