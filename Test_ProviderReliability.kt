@@ -93,6 +93,12 @@ class Test_ProviderReliability {
         assertTrue(ProviderRetryPolicy.isRetryableHttpCode(429))
     }
 
+    @Test fun handlesHttpDatesAndGoogleHeaders() {
+        assertEquals(0L, ProviderRetryPolicy.parseRetryAfterMillis("Wed, 21 Oct 2015 07:28:00 GMT"))
+        assertEquals(60_000L, ProviderRetryPolicy.parseRetryAfterMillis("Fri, 01 Jan 2100 00:00:00 GMT"))
+        assertEquals("x-goog-api-key: [REDACTED]", ProviderSensitiveDataRedactor.redact("x-goog-api-key: test-only"))
+    }
+
     @Test fun parsesRetryAfterAndBoundsBackoff() {
         assertEquals(2_000L, ProviderRetryPolicy.parseRetryAfterMillis("2"))
         assertEquals(60_000L, ProviderRetryPolicy.parseRetryAfterMillis("999"))

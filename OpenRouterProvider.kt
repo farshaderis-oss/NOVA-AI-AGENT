@@ -43,7 +43,8 @@ class OpenRouterProvider(
                 if (!response.isSuccessful) return@withContext AiResult.Failure(
                     response.code,
                     "دریافت مدل‌های OpenRouter ناموفق بود (HTTP " + response.code + ").",
-                    "OpenRouter model discovery failed (HTTP " + response.code + ")."
+                    "OpenRouter model discovery failed (HTTP " + response.code + ").",
+                    retryAfterMillis = ProviderRetryPolicy.parseRetryAfterMillis(response.header("Retry-After"))
                 )
                 val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
                 val models = buildList {

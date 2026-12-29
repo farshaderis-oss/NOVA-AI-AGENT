@@ -60,9 +60,50 @@ class Test_AnthropicProtocol {
             assertTrue(result is AiResult.Success)
             assertEquals(listOf("gemini-2.5-flash"), (result as AiResult.Success).data)
             val request = server.takeRequest()
-            assertTrue(request.path!!.contains("key=gemini-test-key"))
+            assertEquals("gemini-test-key", request.getHeader("x-goog-api-key"))
+            assertNull(request.requestUrl!!.queryParameter("key"))
+            assertFalse(request.path!!.contains("gemini-test-key"))
             assertTrue(request.path!!.contains("pageSize=100"))
         } finally { server.shutdown() }
+    }
+
+    @Test fun geminiGenerationUsesHeaderWithoutQueryCredential() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setBody(
+                """{"candidates":[{"content":{"parts":[{"text":"ok"}]}}]}"""
+            ))
+            val provider = GeminiApiProvider(modelsEndpoint = server.url("/v1beta/models").toString())
+            val result = provider.sendMessage("test-only", AiRequest("gemini-test", "", emptyList(), "hello"))
+            assertTrue(result is AiResult.Success)
+            val call = server.takeRequest()
+            assertEquals("POST", call.method)
+            assertEquals("/v1beta/models/gemini-test:generateContent", call.path)
+            assertEquals("test-only", call.getHeader("x-goog-api-key"))
+        }
+    }
+
+    @Test fun anthropicRedactsEchoedKeyBeforeTruncation() = runBlocking {
+        MockWebServer().use { server ->
+            val prefix = "a".repeat(172)
+            server.enqueue(MockResponse().setResponseCode(401).setBody(
+                """{"error":{"message":"$prefix sample-credential"}}"""
+            ))
+            val provider = AnthropicApiProvider(baseUrlProvider = { server.url("/v1").toString() })
+            val error = provider.sendMessage("sample-credential", AiRequest("test", "", emptyList(), "hello")) as AiResult.Failure
+            assertFalse(error.messageFa.contains("sample"))
+            assertFalse(error.messageEn.contains("sample"))
+            assertEquals(1, server.requestCount)
+        }
+    }
+
+    @Test fun geminiPassesRetryAfterFromDiscoveryResponse() = runBlocking {
+        MockWebServer().use { server ->
+            server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "3"))
+            val provider = GeminiApiProvider(modelsEndpoint = server.url("/v1beta/models").toString())
+            val result = provider.fetchModels("test-only") as AiResult.Failure
+            assertEquals(429, result.code)
+            assertEquals(3_000L, result.retryAfterMillis)
+        }
     }
 
     @Test fun missingKeyFailsBeforeNetworkCall() = runBlocking {

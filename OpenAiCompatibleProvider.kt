@@ -53,7 +53,8 @@ class OpenAiCompatibleProvider(
                     return@withContext AiResult.Failure(
                         code = response.code,
                         messageFa = "دریافت مدل‌ها ناموفق بود (HTTP ${response.code}).",
-                        messageEn = "Model discovery failed (HTTP ${response.code})."
+                        messageEn = "Model discovery failed (HTTP ${response.code}).",
+                        retryAfterMillis = ProviderRetryPolicy.parseRetryAfterMillis(response.header("Retry-After"))
                     )
                 }
                 val json = JSONObject(response.body?.string().orEmpty())

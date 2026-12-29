@@ -39,13 +39,15 @@ class GeminiApiProvider(
             var pages = 0
             do {
                 val urlBuilder = modelsEndpoint.toHttpUrl().newBuilder()
-                    .addQueryParameter("key", key)
                     .addQueryParameter("pageSize", "100")
                 pageToken?.let { urlBuilder.addQueryParameter("pageToken", it) }
-                val request = Request.Builder().url(urlBuilder.build()).get().build()
+                val request = Request.Builder().url(urlBuilder.build())
+                    .header("x-goog-api-key", key).get().build()
                 client.newCall(request).execute().use { response ->
                     val body = response.body?.string().orEmpty()
-                    if (!response.isSuccessful) return@withContext mapHttpError(response.code)
+                    if (!response.isSuccessful) return@withContext mapHttpError(response.code).copy(
+                        retryAfterMillis = ProviderRetryPolicy.parseRetryAfterMillis(response.header("Retry-After"))
+                    )
                     val json = JSONObject(body)
                     val data = json.optJSONArray("models") ?: JSONArray()
                     for (index in 0 until data.length()) {
@@ -120,9 +122,12 @@ class GeminiApiProvider(
             put("contents", contents)
         }
 
-        val endpoint = "$BASE_URL/${request.model}:generateContent?key=$cleanKey"
+        val endpoint = modelsEndpoint.toHttpUrl().newBuilder()
+            .addPathSegment("${request.model.removePrefix("models/")}:generateContent")
+            .build()
         val httpRequest = Request.Builder()
             .url(endpoint)
+            .header("x-goog-api-key", cleanKey)
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
 
@@ -197,7 +202,6 @@ class GeminiApiProvider(
     }
 
     companion object {
-        private const val BASE_URL = "https://generativelanguage.googleapis.com/v1beta/models"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun estimateTokens(text: String): Int {

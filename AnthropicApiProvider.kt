@@ -57,7 +57,8 @@ class AnthropicApiProvider(
                     if (!response.isSuccessful) return@withContext AiResult.Failure(
                         response.code,
                         "دریافت مدل‌های آنتروپیک ناموفق بود (HTTP " + response.code + ").",
-                        "Anthropic model discovery failed (HTTP " + response.code + ")."
+                        "Anthropic model discovery failed (HTTP " + response.code + ").",
+                        retryAfterMillis = ProviderRetryPolicy.parseRetryAfterMillis(response.header("Retry-After"))
                     )
                     val json = JSONObject(body)
                     val data = json.optJSONArray("data") ?: JSONArray()
@@ -154,7 +155,7 @@ class AnthropicApiProvider(
                     val detail = runCatching {
                         JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
                     }.getOrDefault("")
-                    val safeDetail = detail.take(180)
+                    val safeDetail = ProviderSensitiveDataRedactor.redact(detail, key).take(180)
                     return@withContext AiResult.Failure(
                         code = response.code,
                         messageFa = "خطای API آنتروپیک (${response.code})${if (safeDetail.isNotBlank()) ": $safeDetail" else ""}",

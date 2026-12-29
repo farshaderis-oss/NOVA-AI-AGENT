@@ -82,7 +82,15 @@ object ProviderRetryPolicy {
         code == 408 || code == 429 || code in 500..599
 
     fun parseRetryAfterMillis(value: String?): Long? {
-        val seconds = value?.trim()?.toLongOrNull() ?: return null
+        val raw = value?.trim() ?: return null
+        val seconds = raw.toLongOrNull() ?: return try {
+            val deadline = java.time.ZonedDateTime.parse(raw, java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME)
+            (deadline.toInstant().toEpochMilli() - System.currentTimeMillis()).coerceIn(0L, 60_000L)
+        } catch (_: java.time.DateTimeException) {
+            null
+        } catch (_: ArithmeticException) {
+            null
+        }
         if (seconds < 0) return null
         return seconds.coerceIn(0L, 60L) * 1_000L
     }
@@ -127,11 +135,12 @@ object ProviderRetryExecutor {
 
 /** Redacts common credential formats before diagnostic text is shown or persisted. */
 object ProviderSensitiveDataRedactor {
-    private val querySecret = Regex("(?i)([?&](?:key|api_key|access_token|token)=)[^&\\s]+")
+    private val querySecret = Regex("(?i)([?&](?:key|api_key|apikey|access_token|token)=)[^&\\s]+")
     private val bearerSecret = Regex("(?i)(Bearer\\s+)[A-Za-z0-9._~+/=-]+")
-    private val apiKeyHeader = Regex("(?i)(x-api-key\\s*[:=]\\s*)[^,;\\s]+")
+    private val apiKeyHeader = Regex("(?i)((?:x-api-key|x-goog-api-key)\\s*[:=]\\s*)[^,;\\s]+")
 
-    fun redact(value: String): String = value
+    fun redact(value: String, submittedKey: String = ""): String = value
+        .let { if (submittedKey.isBlank()) it else it.replace(submittedKey.trim(), "[REDACTED]") }
         .replace(querySecret) { it.groupValues[1] + "[REDACTED]" }
         .replace(bearerSecret) { it.groupValues[1] + "[REDACTED]" }
         .replace(apiKeyHeader) { it.groupValues[1] + "[REDACTED]" }
@@ -146,6 +155,14 @@ class ReliableAiProvider(private val delegate: AiProvider) : AiProvider {
     override val displayName: String get() = delegate.displayName
     override val supportedModels: List<String> get() = delegate.supportedModels
 
+    private fun <T> AiResult<T>.sanitized(apiKey: String): AiResult<T> = when (this) {
+        is AiResult.Success -> this
+        is AiResult.Failure -> copy(
+            messageFa = ProviderSensitiveDataRedactor.redact(messageFa, apiKey),
+            messageEn = ProviderSensitiveDataRedactor.redact(messageEn, apiKey)
+        )
+    }
+
     override suspend fun fetchModels(apiKey: String): AiResult<List<String>> {
         var attempt = 0
         while (true) {
@@ -155,9 +172,9 @@ class ReliableAiProvider(private val delegate: AiProvider) : AiProvider {
                     val code = result.code
                     if (code == null || !ProviderRetryPolicy.isRetryableHttpCode(code) ||
                         attempt >= ProviderRetryPolicy.DEFAULT_MAX_ATTEMPTS - 1
-                    ) return result
+                    ) return result.sanitized(apiKey)
                     val jitter = kotlin.random.Random.nextLong(0L, 251L)
-                    delay(ProviderRetryPolicy.delayMillis(attempt, jitterMillis = jitter))
+                    delay(ProviderRetryPolicy.delayMillis(attempt, result.retryAfterMillis, jitterMillis = jitter))
                     attempt++
                 }
             }
@@ -165,10 +182,10 @@ class ReliableAiProvider(private val delegate: AiProvider) : AiProvider {
     }
 
     override suspend fun sendMessage(apiKey: String, request: AiRequest): AiResult<AiResponse> =
-        delegate.sendMessage(apiKey, request)
+        delegate.sendMessage(apiKey, request).sanitized(apiKey)
 
     override suspend fun testConnection(apiKey: String, model: String): AiResult<AiUsage> =
-        delegate.testConnection(apiKey, model)
+        delegate.testConnection(apiKey, model).sanitized(apiKey)
 }
 
 
