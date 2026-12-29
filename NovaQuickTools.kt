@@ -34,6 +34,7 @@ fun NovaQuickTools(
     onConnections: () -> Unit,
     onTools: () -> Unit
 ) {
+    val unavailable = if (isFa) "در مدل فعلی در دسترس نیست" else "Unavailable for this model"
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -44,20 +45,21 @@ fun NovaQuickTools(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(if (isFa) "افزودن به گفتگو" else "Add to chat", style = MaterialTheme.typography.titleLarge)
-            if (capabilities.imageInput || capabilities.fileInput) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (capabilities.imageInput) QuickTile(Modifier.weight(1f), Icons.Rounded.Image, if (isFa) "تصاویر" else "Photos", onPhoto)
-                if (capabilities.imageInput) QuickTile(Modifier.weight(1f), Icons.Rounded.PhotoCamera, if (isFa) "دوربین" else "Camera", onCamera)
-                if (capabilities.fileInput) QuickTile(Modifier.weight(1f), Icons.Rounded.AttachFile, if (isFa) "فایل‌ها" else "Files", onFile)
+            // Keep the approved menu geometry stable when the selected model changes.
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                QuickTile(Modifier.weight(1f), Icons.Rounded.Image, if (isFa) "تصاویر" else "Photos", onPhoto, enabled = capabilities.imageInput)
+                QuickTile(Modifier.weight(1f), Icons.Rounded.PhotoCamera, if (isFa) "دوربین" else "Camera", onCamera, enabled = capabilities.imageInput)
+                QuickTile(Modifier.weight(1f), Icons.Rounded.AttachFile, if (isFa) "فایل‌ها" else "Files", onFile, enabled = capabilities.fileInput)
             }
-            if (capabilities.imageGeneration || capabilities.videoGeneration || capabilities.audioGeneration) Text(if (isFa) "ساخت محتوا" else "Create", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            if (capabilities.imageGeneration) QuickRow(Icons.Rounded.Image, if (isFa) "ساخت تصویر" else "Create images", if (isFa) "نیازمند سرویس تصویری" else "Requires a media provider", onImage)
-            if (capabilities.videoGeneration) QuickRow(Icons.Rounded.Videocam, if (isFa) "ساخت ویدیو" else "Create videos", if (isFa) "نیازمند سرویس ویدیو" else "Requires a video provider", onVideo)
-            if (capabilities.audioGeneration) QuickRow(Icons.Rounded.MusicNote, if (isFa) "ساخت موسیقی" else "Create music", if (isFa) "نیازمند سرویس صوتی" else "Requires an audio provider", onMusic)
+            Text(if (isFa) "ساخت محتوا" else "Create", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            QuickRow(Icons.Rounded.Image, if (isFa) "ساخت تصویر" else "Create images", if (isFa) "نیازمند سرویس تصویری" else "Requires a media provider", onImage)
+            QuickRow(Icons.Rounded.Videocam, if (isFa) "ساخت ویدیو" else "Create videos", if (isFa) "نیازمند سرویس ویدیو" else "Requires a video provider", onVideo)
+            QuickRow(Icons.Rounded.MusicNote, if (isFa) "ساخت موسیقی" else "Create music", if (isFa) "نیازمند سرویس صوتی" else "Requires an audio provider", onMusic)
             HorizontalDivider()
             Text(if (isFa) "کار و یادگیری" else "Work & research", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            if (capabilities.advancedWork) QuickRow(Icons.Rounded.Edit, if (isFa) "محیط کاری" else "Workspace", if (isFa) "نوشتن و کدنویسی" else "Write and code", onWorkspace)
-            if (capabilities.advancedWork) QuickRow(Icons.Rounded.Search, if (isFa) "تحقیقات عمیق" else "Deep research", if (isFa) "حالت تحلیلگر" else "Analyst mode", onResearch)
-            if (capabilities.advancedWork) QuickRow(Icons.Rounded.School, if (isFa) "یادگیری هدایت‌شده" else "Guided learning", if (isFa) "راهنمای گام‌به‌گام" else "Step-by-step chat", onLearning)
+            QuickRow(Icons.Rounded.Edit, if (isFa) "محیط کاری" else "Workspace", if (!capabilities.advancedWork) unavailable else if (isFa) "نوشتن و کدنویسی" else "Write and code", onWorkspace, enabled = capabilities.advancedWork)
+            QuickRow(Icons.Rounded.Search, if (isFa) "تحقیقات عمیق" else "Deep research", if (!capabilities.advancedWork) unavailable else if (isFa) "حالت تحلیلگر" else "Analyst mode", onResearch, enabled = capabilities.advancedWork)
+            QuickRow(Icons.Rounded.School, if (isFa) "یادگیری هدایت‌شده" else "Guided learning", if (!capabilities.advancedWork) unavailable else if (isFa) "راهنمای گام‌به‌گام" else "Step-by-step chat", onLearning, enabled = capabilities.advancedWork)
             HorizontalDivider()
             Text(if (isFa) "نووای شما" else "Your NOVA", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -77,8 +79,9 @@ fun NovaQuickTools(
 }
 
 @Composable
-private fun QuickTile(modifier: Modifier, icon: ImageVector, label: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(20.dp),
+private fun QuickTile(modifier: Modifier, icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true) {
+    val contentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f)
+    Surface(onClick = onClick, enabled = enabled, modifier = modifier, contentColor = contentColor, shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceVariant) {
         Column(Modifier.padding(vertical = 22.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -89,14 +92,16 @@ private fun QuickTile(modifier: Modifier, icon: ImageVector, label: String, onCl
 }
 
 @Composable
-private fun QuickRow(icon: ImageVector, label: String, detail: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp)) {
+private fun QuickRow(icon: ImageVector, label: String, detail: String, onClick: () -> Unit, enabled: Boolean = true) {
+    val colors = MaterialTheme.colorScheme
+    val contentColor = colors.onSurface.copy(alpha = if (enabled) 1f else 0.38f)
+    Surface(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth(), contentColor = contentColor, shape = RoundedCornerShape(14.dp)) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(icon, contentDescription = null, modifier = Modifier.size(26.dp), tint = colors.primary.copy(alpha = if (enabled) 1f else 0.38f))
             Column(Modifier.weight(1f)) {
                 Text(label, style = MaterialTheme.typography.titleMedium)
-                Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f))
             }
         }
     }
