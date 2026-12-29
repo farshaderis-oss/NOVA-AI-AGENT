@@ -18,6 +18,7 @@ import com.example.novaaiagent.core.ai.ProviderCatalog
 import com.example.novaaiagent.core.ai.ProviderRegistry
 import com.example.novaaiagent.core.ai.ProviderConnectionStatus
 import com.example.novaaiagent.core.ai.ProviderErrorClassifier
+import com.example.novaaiagent.core.ai.ProviderConnectionProbe
 import com.example.novaaiagent.data.local.LocalModelEntity
 import com.example.novaaiagent.platform.localai.LocalEngineStatus
 import com.example.novaaiagent.platform.localai.LocalInferenceEngine
@@ -779,14 +780,22 @@ class NovaStateHolder(
         _connectionMessage.value = if (isFa) "در حال آزمایش اتصال واقعی به سرویس…" else "Testing the live provider connection…"
         viewModelScope.launch {
             try {
-                when (val res = provider.testConnection(key, snapshot.selectedModel)) {
+                when (val res = ProviderConnectionProbe.check(provider, key, snapshot.selectedModel)) {
                     is AiResult.Success -> {
                         setProviderConnectionStatus(providerId, ProviderConnectionStatus.CONNECTED)
                         _connectionStatus.value = ConnectionStatus.CONNECTED
                         _connectionMessage.value = if (isFa) {
-                            "اتصال واقعی موفق بود؛ مصرف تست: ${res.data.totalTokens} توکن."
+                            if (providerId == "local_mediapipe") {
+                                "مدل آفلاین در حافظه بارگذاری شده و آماده استفاده است."
+                            } else {
+                                "اتصال واقعی موفق بود؛ سرویس " + res.data.size + " مدل قابل دسترس گزارش کرد. هیچ درخواست تولید متنی ارسال نشد."
+                            }
                         } else {
-                            "Live connection succeeded; test used ${res.data.totalTokens} tokens."
+                            if (providerId == "local_mediapipe") {
+                                "The on-device model is loaded and ready."
+                            } else {
+                                "Live connection succeeded; the provider returned " + res.data.size + " available models. No text-generation request was sent."
+                            }
                         }
                     }
                     is AiResult.Failure -> {
