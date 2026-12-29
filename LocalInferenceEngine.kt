@@ -86,6 +86,8 @@ class LocalInferenceEngine(context: Context) {
             }
         )
     }
+    fun currentResourceBudget(): ResourceBudget = AdaptiveResourcePolicy.evaluate(resourceGovernor.snapshot())
+
 
     fun refresh() {
         _models.value = scanModels()
@@ -279,8 +281,9 @@ class LocalInferenceEngine(context: Context) {
                 return@withLock false
             }
             val resourceSnapshot = resourceGovernor.snapshot()
+val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
             val modelSizeMb = file.length() / (1024L * 1024L)
-            if (modelSizeMb >= 1024L && !resourceSnapshot.canLoadHeavyOfflineModel) {
+            if (modelSizeMb >= 1024L && !resourceBudget.allowHeavyOfflineModel) {
                 _status.value = _status.value.copy(
                     availableRamMb = resourceSnapshot.availableRamMb,
                     totalRamMb = resourceSnapshot.totalRamMb,
@@ -301,7 +304,7 @@ class LocalInferenceEngine(context: Context) {
             return@withLock try {
                 val options = LlmInference.LlmInferenceOptions.builder()
                     .setModelPath(file.absolutePath)
-                    .setMaxTokens(1024)
+                    .setMaxTokens(resourceBudget.maxOutputTokens)
                     .setPreferredBackend(LlmInference.Backend.CPU)
                     .build()
                 llmInference = LlmInference.createFromOptions(appContext, options)
