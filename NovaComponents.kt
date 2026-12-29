@@ -5,9 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.animation.core.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.unit.Dp
 import kotlin.math.sin
 import kotlin.math.cos
@@ -46,6 +44,53 @@ import com.example.novaaiagent.ui.theme.NovaRed
 import com.example.novaaiagent.ui.theme.NovaTeal
 import com.example.novaaiagent.ui.theme.NovaViolet
 
+// The original NOVA N silhouette is used for both the front and back of the solid crystal.
+private data class CrystalPoint(val x: Float, val y: Float, val z: Float)
+private data class CrystalFace(
+    val vertices: List<Int>,
+    val light: Color,
+    val dark: Color,
+    val front: Boolean = false
+)
+
+private val crystalOutline = listOf(
+    0.06f to 0.95f, 0.12f to 0.25f, 0.36f to 0.08f, 0.69f to 0.50f,
+    0.87f to 0.04f, 0.94f to 0.68f, 0.70f to 0.94f, 0.35f to 0.47f
+)
+private val crystalFacetIndices = listOf(
+    listOf(1, 2, 7), listOf(0, 1, 7), listOf(2, 3, 7),
+    listOf(7, 3, 6), listOf(3, 4, 5), listOf(3, 5, 6)
+)
+private val crystalVertices = crystalOutline.mapIndexed { i, point ->
+    val depth = listOf(0.055f, 0.075f, 0.125f, 0.15f, 0.10f, 0.05f, 0.08f, 0.115f)[i]
+    CrystalPoint(point.first - 0.5f, point.second - 0.5f, depth)
+} + crystalOutline.map { CrystalPoint(it.first - 0.5f, it.second - 0.5f, -0.095f) }
+
+private val crystalFaces = buildList {
+    // The rear plate and eight bevel walls create real volume when the mesh turns.
+    crystalFacetIndices.forEach { indices ->
+        add(CrystalFace(indices.map { it + 8 }, Color(0xFF7067CB), Color(0xFF322768)))
+    }
+    crystalOutline.indices.forEach { i ->
+        val next = (i + 1) % crystalOutline.size
+        add(CrystalFace(listOf(i, next, next + 8, i + 8),
+            if (i % 2 == 0) Color(0xFFA9C5F8) else Color(0xFF8F80DA),
+            Color(0xFF493589)))
+    }
+    val palette = listOf(
+        Color(0xFFF0FAFF) to Color(0xFF91B6FA),
+        Color(0xFF99BCFC) to Color(0xFF4059A7),
+        Color(0xFFEAF7FF) to Color(0xFFA1ADEE),
+        Color(0xFFB7ADF5) to Color(0xFF6851B5),
+        Color(0xFFF0E5FF) to Color(0xFF9A7CE6),
+        Color(0xFF9D8AF0) to Color(0xFF46318F)
+    )
+    crystalFacetIndices.forEachIndexed { index, indices ->
+        val (light, dark) = palette[index]
+        add(CrystalFace(indices, light, dark, front = true))
+    }
+}
+
 @Composable
 fun NovaLogoMark(
     modifier: Modifier = Modifier,
@@ -55,79 +100,111 @@ fun NovaLogoMark(
     showWordmark: Boolean = true
 ) {
     val energy by animateFloatAsState(
-        targetValue = if (active) 1f else 0.30f,
-        animationSpec = tween(650),
-        label = "NOVA activity energy"
+        targetValue = if (active) 1f else 0.22f,
+        animationSpec = tween(850, easing = FastOutSlowInEasing),
+        label = "NOVA crystal energy"
     )
-    val phase = if (animated) {
-        val transition = rememberInfiniteTransition(label = "NOVA crystal")
-        val angle by transition.animateFloat(
-            initialValue = 0f, targetValue = (2 * Math.PI).toFloat(),
-            animationSpec = infiniteRepeatable(tween(if (active) 3400 else 6200, easing = LinearEasing), RepeatMode.Restart),
-            label = "crystal orbit"
+    // Keep a continuous clock when activity changes. Only the motion amplitude eases in/out.
+    // The Canvas reads these states during drawing rather than rebuilding the surrounding row.
+    val orbit = if (animated) {
+        rememberInfiniteTransition(label = "NOVA crystal orbit").animateFloat(
+            initialValue = 0f,
+            targetValue = (2 * Math.PI).toFloat(),
+            animationSpec = infiniteRepeatable(tween(5600, easing = LinearEasing), RepeatMode.Restart),
+            label = "NOVA continuous orbit"
         )
-        angle
-    } else 0f
+    } else null
+
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(
-            modifier = Modifier.size(markSize),
-            contentAlignment = Alignment.Center
-        ) {
-            // The stationary, soft reflection makes the crystal feel suspended.
-            Canvas(Modifier.size(markSize)) {
-                val center = Offset(size.width * 0.52f, size.height * 0.90f)
-                drawOval(
-                    brush = Brush.radialGradient(
-                        colors = listOf(NovaViolet.copy(alpha = 0.24f), Color.Transparent),
-                        center = center, radius = size.width * 0.36f
-                    ),
-                    topLeft = Offset(size.width * 0.12f, size.height * 0.80f),
-                    size = Size(size.width * 0.80f, size.height * 0.18f)
-                )
+        // Preserve the exact layout footprint and wordmark of the existing component.
+        Canvas(Modifier.size(markSize)) {
+            val phase = orbit?.value ?: 0f
+            val strength = energy
+            val sway = if (animated) sin(phase) else 0f
+            val lift = if (animated) sin(phase + 0.4f) else 0f
+            val yaw = if (animated) 0.10f + sway * (0.13f + 0.46f * strength) else 0.10f
+            val pitch = if (animated) cos(phase) * (0.05f + 0.19f * strength) else 0.04f
+            val roll = if (animated) sin(phase + 0.8f) * (0.025f + 0.09f * strength) else 0f
+            val unit = size.minDimension * 0.82f
+            val center = Offset(size.width * 0.5f + sway * size.width * 0.012f * strength,
+                size.height * 0.47f + lift * size.height * (0.018f + 0.035f * strength))
+
+            // Ambient glass glow and a stationary soft reflection emphasize levitation.
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFFA9B9F7).copy(alpha = 0.11f + 0.10f * strength), Color.Transparent),
+                    center = center, radius = size.minDimension * 0.48f
+                ),
+                radius = size.minDimension * 0.48f,
+                center = center
+            )
+            val shadowCenter = Offset(size.width * 0.5f, size.height * 0.91f)
+            val shadowWidth = size.width * (0.64f + lift * 0.045f)
+            val shadowHeight = size.height * 0.105f
+            drawOval(
+                brush = Brush.radialGradient(
+                    colors = listOf(NovaViolet.copy(alpha = 0.20f + lift * 0.035f), Color.Transparent),
+                    center = shadowCenter, radius = shadowWidth * 0.5f
+                ),
+                topLeft = Offset(shadowCenter.x - shadowWidth / 2f, shadowCenter.y - shadowHeight / 2f),
+                size = Size(shadowWidth, shadowHeight)
+            )
+
+            fun transform(point: CrystalPoint): CrystalPoint {
+                val x = point.x * cos(yaw) + point.z * sin(yaw)
+                val z = -point.x * sin(yaw) + point.z * cos(yaw)
+                val y = point.y * cos(pitch) - z * sin(pitch)
+                val depth = point.y * sin(pitch) + z * cos(pitch)
+                return CrystalPoint(x * cos(roll) - y * sin(roll), x * sin(roll) + y * cos(roll), depth)
             }
-            Canvas(
-                Modifier.size(markSize * 0.83f).graphicsLayer {
-                    if (animated) {
-                        translationY = sin(phase) * markSize.toPx() * (0.025f + 0.038f * energy)
-                        rotationY = sin(phase) * (9f + 17f * energy)
-                        rotationX = cos(phase) * (3f + 8f * energy)
-                        rotationZ = sin(phase + 0.8f) * (2f + 5f * energy)
-                    }
-                    cameraDistance = 13f * density
+            val transformed = crystalVertices.map(::transform)
+            val screenPoints = transformed.map { point ->
+                val perspective = 2.65f / (2.65f - point.z)
+                Offset(center.x + point.x * unit * perspective, center.y + point.y * unit * perspective)
+            }
+            fun facePath(indices: List<Int>): Path = Path().apply {
+                moveTo(screenPoints[indices.first()].x, screenPoints[indices.first()].y)
+                indices.drop(1).forEach { index ->
+                    lineTo(screenPoints[index].x, screenPoints[index].y)
                 }
-            ) {
-                fun polygon(vararg points: Pair<Float, Float>): Path = Path().apply {
-                    moveTo(points[0].first * size.width, points[0].second * size.height)
-                    points.drop(1).forEach { lineTo(it.first * size.width, it.second * size.height) }
-                    close()
-                }
-                val outline = polygon(0.06f to 0.95f, 0.12f to 0.25f, 0.36f to 0.08f, 0.69f to 0.50f, 0.87f to 0.04f, 0.94f to 0.68f, 0.70f to 0.94f, 0.35f to 0.47f)
-                translate(size.width * 0.035f, size.height * 0.035f) {
-                    drawPath(outline, Brush.linearGradient(listOf(Color(0xFF322B75), Color(0xFF7763D8))))
-                }
-                drawPath(outline, Brush.linearGradient(listOf(Color(0xFFB7C7FF), Color(0xFF6554C0), Color(0xFF362C88))))
-                fun facet(light: Color, dark: Color, vararg points: Pair<Float, Float>) {
-                    val path = polygon(*points)
-                    drawPath(path, Brush.linearGradient(listOf(light, dark)))
-                    drawPath(path, Color.White.copy(alpha = 0.24f), style = Stroke(size.width * 0.009f))
-                }
-                facet(Color(0xFFF0F7FF), Color(0xFF8DAAFF), 0.12f to 0.25f, 0.36f to 0.08f, 0.35f to 0.47f)
-                facet(Color(0xFF8DAAFF), Color(0xFF3D479F), 0.06f to 0.95f, 0.12f to 0.25f, 0.35f to 0.47f)
-                facet(Color(0xFFEAF2FF), Color(0xFFA8B5F8), 0.36f to 0.08f, 0.69f to 0.50f, 0.35f to 0.47f)
-                facet(Color(0xFFB0A1FA), Color(0xFF6655BA), 0.35f to 0.47f, 0.69f to 0.50f, 0.70f to 0.94f)
-                facet(Color(0xFFE8DAFF), Color(0xFF9378E8), 0.69f to 0.50f, 0.87f to 0.04f, 0.94f to 0.68f)
-                facet(Color(0xFF9B88E7), Color(0xFF40317E), 0.69f to 0.50f, 0.94f to 0.68f, 0.70f to 0.94f)
-                drawPath(outline, Color(0xFFE7EEFF).copy(alpha = 0.72f), style = Stroke(size.width * 0.014f))
-                val glint = Brush.linearGradient(
-                    colors = listOf(Color.Transparent, Color.White.copy(alpha = if (active) 0.47f else 0.29f), Color.Transparent),
-                    start = Offset(size.width * (0.05f + 0.22f * sin(phase)), 0f),
-                    end = Offset(size.width * (0.55f + 0.22f * sin(phase)), size.height)
+                close()
+            }
+            crystalFaces.sortedBy { face -> face.vertices.map { transformed[it].z }.average() }.forEach { face ->
+                val points = face.vertices.map { screenPoints[it] }
+                val top = Offset(points.minOf { it.x }, points.minOf { it.y })
+                val bottom = Offset(points.maxOf { it.x } + 0.01f, points.maxOf { it.y } + 0.01f)
+                val path = facePath(face.vertices)
+                drawPath(
+                    path, Brush.linearGradient(
+                        colors = listOf(face.light.copy(alpha = if (face.front) 0.91f else 0.76f),
+                            face.dark.copy(alpha = if (face.front) 0.86f else 0.88f)),
+                        start = top, end = bottom
+                    )
                 )
-                drawPath(outline, glint)
+                drawPath(path, Color.White.copy(alpha = if (face.front) 0.29f else 0.15f),
+                    style = Stroke(size.minDimension * 0.009f))
+            }
+
+            val faceOutline = facePath(crystalOutline.indices.toList())
+            // A narrow moving reflection stays inside the N rather than covering the UI.
+            val sweep = center.x + sway * unit * 0.32f
+            drawPath(
+                faceOutline, Brush.linearGradient(
+                    colors = listOf(Color.Transparent, Color.White.copy(alpha = 0.32f + strength * 0.14f), Color.Transparent),
+                    start = Offset(sweep - unit * 0.23f, center.y - unit * 0.2f),
+                    end = Offset(sweep + unit * 0.21f, center.y + unit * 0.18f)
+                )
+            )
+            drawPath(faceOutline, Color(0xFFF4F8FF).copy(alpha = 0.76f),
+                style = Stroke(size.minDimension * 0.013f))
+            // The strongest highlights sit on the upper facets of the crystal.
+            listOf(1 to 2, 2 to 7, 3 to 4, 4 to 5).forEach { (a, b) ->
+                drawLine(Color.White.copy(alpha = 0.45f + strength * 0.15f),
+                    screenPoints[a], screenPoints[b], strokeWidth = size.minDimension * 0.014f)
             }
         }
         if (showWordmark) {
