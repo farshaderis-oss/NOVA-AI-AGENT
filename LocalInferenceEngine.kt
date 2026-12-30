@@ -752,6 +752,13 @@ class MlKitLanguageBridge(context: Context) {
 
     suspend fun translate(text: String, toEnglish: Boolean): String {
         check(ready()) { "Translation pack not installed" }
+        val advanced = GemmaTextRuntime.run(appContext, text, toEnglish)
+        if (advanced != null) {
+            GemmaTextPack.activity.value = "آخرین ترجمه با TranslateGemma"
+            return advanced
+        }
+        if (!GemmaTextPack.activity.value.contains("حافظه"))
+            GemmaTextPack.activity.value = "استفاده از ML Kit"
         val options = TranslatorOptions.Builder()
             .setSourceLanguage(if (toEnglish) TranslateLanguage.PERSIAN else TranslateLanguage.ENGLISH)
             .setTargetLanguage(if (toEnglish) TranslateLanguage.ENGLISH else TranslateLanguage.PERSIAN)
@@ -761,6 +768,155 @@ class MlKitLanguageBridge(context: Context) {
             return client.translate(text).await()
         } finally {
             client.close()
+        }
+    }
+}
+
+internal object GemmaTextPack {
+    const val WORK = "nova-translate-int4-v1"
+    const val URL = "https://huggingface.co/barakplasma/translategemma-4b-it-android-task-quantized/resolve/1365f2d15509c5585317b4fa97df6864a7b6debe/artifacts/int4-generic/translategemma-4b-it-int4-generic.litertlm"
+    const val SHA = "94d2edceddeefe94aeb81fa3446f0b392c91e62f187392e049d4f74b2bb2315b"
+    fun file(context: Context) = File(context.noBackupFilesDir, "translate-4b-int4-v1.litertlm")
+    fun prefs(context: Context) = context.getSharedPreferences(WORK, Context.MODE_PRIVATE)
+    val activity = MutableStateFlow("")
+    fun enqueue(context: Context) {
+        val request = androidx.work.OneTimeWorkRequest.Builder(GemmaTextWorker::class.java)
+            .setConstraints(androidx.work.Constraints.Builder()
+                .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
+                .setRequiresStorageNotLow(true).build()).build()
+        androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
+            WORK, androidx.work.ExistingWorkPolicy.KEEP, request)
+    }
+}
+
+class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) :
+    androidx.work.CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val target = GemmaTextPack.file(applicationContext)
+        if (target.isFile) return@withContext Result.success()
+        val part = File(target.path + ".part")
+        if (target.parentFile!!.usableSpace + part.length() < 2_250_000_000L)
+            return@withContext Result.failure(androidx.work.workDataOf("error" to "فضای ذخیره‌سازی کافی نیست"))
+        val client = okhttp3.OkHttpClient.Builder().followSslRedirects(false)
+            .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build()
+        try {
+            val offset = part.length()
+            val request = okhttp3.Request.Builder().url(GemmaTextPack.URL)
+                .header("Accept-Encoding", "identity").apply {
+                    if (offset > 0) header("Range", "bytes=$offset-")
+                }.build()
+            client.newCall(request).execute().use { response ->
+                if (response.code == 416) {
+                    part.delete()
+                    return@withContext Result.retry()
+                }
+                if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
+                val append = response.code == 206
+                if (append && response.header("Content-Range")?.startsWith("bytes $offset-") != true)
+                    throw java.io.IOException("Range")
+                response.body!!.byteStream().use { input ->
+                    java.io.FileOutputStream(part, append).use { output ->
+                        val buffer = ByteArray(128 * 1024)
+                        var total = if (append) offset else 0L
+                        var last = -1L
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            total += n
+                            if (total > 2_100_000_000L) {
+                                part.delete()
+                                return@withContext Result.failure()
+                            }
+                            output.write(buffer, 0, n)
+                            if (total / 8_000_000 > last) {
+                                last = total / 8_000_000
+                                setProgress(androidx.work.workDataOf("mb" to total / 1_000_000))
+                            }
+                        }
+                    }
+                }
+            }
+            val hash = java.security.MessageDigest.getInstance("SHA-256")
+            part.inputStream().use { stream ->
+                val buffer = ByteArray(128 * 1024)
+                while (true) {
+                    currentCoroutineContext().ensureActive()
+                    val n = stream.read(buffer)
+                    if (n < 0) break
+                    hash.update(buffer, 0, n)
+                }
+            }
+            if (hash.digest().joinToString("") { "%02x".format(it) } != GemmaTextPack.SHA) {
+                part.delete()
+                return@withContext Result.failure(androidx.work.workDataOf("error" to "فایل معتبر نیست"))
+            }
+            if (part.renameTo(target)) Result.success() else Result.failure()
+        } catch (_: java.io.IOException) {
+            if (runAttemptCount < 3) Result.retry() else Result.failure()
+        }
+    }
+}
+
+internal object GemmaTextPolicy {
+    fun eligible(mode: String, text: String, available: Long): Boolean =
+        (mode == "pro" || (mode == "auto" && text.trim().length >= 36)) &&
+            available >= 6_000_000_000L && text.isNotBlank() && text.length <= 700 &&
+            '<' !in text && '>' !in text
+
+    fun prompt(text: String, english: Boolean): String {
+        require('<' !in text && '>' !in text)
+        val pair = if (english) "fa" to "en" else "en" to "fa"
+        return "<src>${pair.first}</src><dst>${pair.second}</dst><text>$text</text>"
+    }
+
+    fun valid(source: String, value: String, english: Boolean): Boolean {
+        fun digits(s: String) = Regex("[0-9۰-۹٠-٩]+").findAll(s)
+            .map { it.value.map(Char::digitToInt) }.toList()
+        val fa = value.any { it.isLetter() && it in '\u0600'..'\u06ff' }
+        return value.isNotBlank() && value.length <= source.length * 5 + 100 &&
+            '<' !in value && '>' !in value && digits(source) == digits(value) &&
+            (if (english) !fa && value.any { it in 'a'..'z' || it in 'A'..'Z' } else fa)
+    }
+}
+
+private object GemmaTextRuntime {
+    private val lock = Mutex()
+    suspend fun run(context: Context, text: String, english: Boolean): String? {
+        val mode = GemmaTextPack.prefs(context).getString("mode", "fast") ?: "fast"
+        if (mode == "fast" || !lock.tryLock()) return null
+        try {
+            return withContext(Dispatchers.IO) {
+                val model = GemmaTextPack.file(context)
+                if (!model.isFile || android.os.Build.VERSION.SDK_INT < 29 ||
+                    "arm64-v8a" !in android.os.Build.SUPPORTED_ABIS) return@withContext null
+                val info = ActivityManager.MemoryInfo()
+                context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
+                if (info.lowMemory || !GemmaTextPolicy.eligible(mode, text, info.availMem)) {
+                    GemmaTextPack.activity.value = if (info.lowMemory || info.availMem < 6_000_000_000L)
+                        "حافظهٔ آزاد کم است؛ استفاده از ML Kit" else "انتخاب ML Kit برای این متن"
+                    return@withContext null
+                }
+                GemmaTextPack.activity.value = "در حال ترجمه با TranslateGemma"
+                val config = com.google.ai.edge.litertlm.EngineConfig(modelPath = model.absolutePath)
+                val result = com.google.ai.edge.litertlm.Engine(config).use { engine ->
+                    engine.initialize()
+                    currentCoroutineContext().ensureActive()
+                    engine.createConversation().use { chat ->
+                        chat.sendMessage(GemmaTextPolicy.prompt(text, english)).toString().trim()
+                    }
+                }
+                result.takeIf { GemmaTextPolicy.valid(text, it, english) }
+            }
+        } catch (cancelled: CancellationException) {
+            GemmaTextPack.activity.value = "ترجمه متوقف شد"
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } catch (_: LinkageError) {
+            null
+        } finally {
+            lock.unlock()
         }
     }
 }
