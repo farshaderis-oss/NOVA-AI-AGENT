@@ -19,6 +19,39 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.Locale
 
+// Public, versioned-by-SHA MediaPipe bundles from the LiteRT Community publisher.
+// Sizes and SHA-256 values are taken from the publisher's LFS pointers.
+data class DirectModelSpec(
+    val id: String,
+    val name: String,
+    val parameters: String,
+    val sizeLabel: String,
+    val fileName: String,
+    val downloadUrl: String,
+    val sizeBytes: Long,
+    val sha256: String
+)
+
+object DirectModelCatalog {
+    private const val HOST = "https://huggingface.co/litert-community/"
+    const val RECOMMENDED_ID = "qwen25-05b-mediapipe"
+    val models = listOf(
+        DirectModelSpec(
+            RECOMMENDED_ID, "Qwen 2.5 0.5B Instruct", "0.5B", "547 MB",
+            "Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task",
+            HOST + "Qwen2.5-0.5B-Instruct/resolve/main/Qwen2.5-0.5B-Instruct_multi-prefill-seq_q8_ekv1280.task",
+            546660344L, "e608953f169aeb1bd7b9155fec2559825e08453fc209b84eda3a781ed0452fd2"
+        ),
+        DirectModelSpec(
+            "qwen25-15b-mediapipe", "Qwen 2.5 1.5B Instruct (MediaPipe)", "1.5B", "1.57 GB",
+            "Qwen2.5-1.5B-Instruct_seq128_q8_ekv1280.task",
+            HOST + "Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_seq128_q8_ekv1280.task",
+            1567364648L, "8771564e61c908c2199bcaa28b0ff9c5f55afb2ae73fbe263142a067113968df"
+        )
+    )
+    fun find(id: String): DirectModelSpec? = models.firstOrNull { it.id == id }
+}
+
 enum class ModelDownloadStatus {
     IDLE,
     DOWNLOADING,
@@ -225,6 +258,13 @@ class LocalModelDownloader(context: Context) {
             }
 
             val responseCode = connection.responseCode
+            // A fresh request never requests a range; accepting 206 here could create a truncated file.
+            if (responseCode == HttpURLConnection.HTTP_PARTIAL) {
+                val failed = ModelDownloadState(modelId = modelId, status = ModelDownloadStatus.FAILED,
+                    messageFa = "سرور فایل کامل را ارسال نکرد.", errorCode = "PARTIAL_RESPONSE")
+                _state.value = failed
+                return@withContext failed
+            }
             val httpStatus = ModelDownloadValidator.classifyHttpStatus(responseCode)
             if (httpStatus == ModelDownloadStatus.AUTH_REQUIRED) {
                 val authState = ModelDownloadState(
@@ -282,6 +322,15 @@ class LocalModelDownloader(context: Context) {
 
             currentCoroutineContext().ensureActive()
 
+            if (downloaded <= 0L || (serverTotal > 0L && downloaded != serverTotal) ||
+                (expectedSizeBytes > 0L && downloaded != expectedSizeBytes)) {
+                partFile.delete()
+                val failed = ModelDownloadState(modelId = modelId, status = ModelDownloadStatus.FAILED,
+                    messageFa = "فایل دریافتی ناقص یا دارای حجم نامعتبر است.", errorCode = "SIZE_MISMATCH")
+                _state.value = failed
+                return@withContext failed
+            }
+
             if (!expectedSha256.isNullOrBlank()) {
                 _state.value = ModelDownloadState(
                     modelId = modelId,
@@ -307,12 +356,10 @@ class LocalModelDownloader(context: Context) {
                 }
             }
 
-            if (targetFile.exists()) {
-                runCatching { targetFile.delete() }
-            }
-            if (!partFile.renameTo(targetFile)) {
-                partFile.copyTo(targetFile, overwrite = true)
-                runCatching { partFile.delete() }
+            currentCoroutineContext().ensureActive()
+            // Never replace an imported or previously verified model, and never publish a partial copy.
+            if (targetFile.exists() || !partFile.renameTo(targetFile)) {
+                throw java.io.IOException("Model already exists or could not be finalized")
             }
 
             onCompleted?.invoke(targetFile)
