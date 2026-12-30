@@ -270,3 +270,14 @@ class Test_LocalModelDownloader {
         assertEquals(null, ModelContentRange.parse("bytes 4-9/*", 4L, 10L))
     }
 }
+
+class PortableLibraryTest {
+    @org.junit.Test fun matchOnlyCatalogNameAndPossibleSize() {
+        val spec = DirectModelCatalog.models.first()
+        fun match(name: String, size: Long?) = com.example.novaaiagent.platform.localai.matchesBackup(name, size, spec)
+        check(match(spec.fileName, spec.sizeBytes))
+        check(match(spec.fileName, null))
+        check(!match(spec.fileName, spec.sizeBytes - 1))
+        check(!match(spec.fileName + ".part", spec.sizeBytes))
+    }
+}
