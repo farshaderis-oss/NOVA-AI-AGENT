@@ -163,7 +163,7 @@ fun LocalModelsScreen(
                             value = if (status.loadedModelName != null) {
                                 if (isFa) "آماده (Ready)" else "Ready"
                             } else {
-                                if (isFa) "آزاد (Unloaded)" else "Unloaded"
+                                if (isFa) "بارگذاری نشده" else "Unloaded"
                             },
                             valueColor = if (status.loadedModelName != null) NovaGreen else MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -181,6 +181,14 @@ fun LocalModelsScreen(
                         StatusInfoRow(
                             label = if (isFa) "رم آزاد" else "Free RAM",
                             value = "${status.availableRamMb} / ${status.totalRamMb} MB"
+                        )
+                        Text(
+                            text = if (status.isBusy) {
+                                if (isFa) "در حال بارگذاری یا اجرای مدل…" else "Loading or running model…"
+                            } else if (isFa) status.messageFa else status.messageEn,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                         )
                     }
                 }
@@ -293,7 +301,7 @@ fun LocalModelsScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = { stateHolder.loadLocalModel(file.path) },
-                                    enabled = !isLoaded && file.isMediaPipeCompatible,
+                                    enabled = !status.isBusy && !isLoaded && file.isMediaPipeCompatible,
                                     shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
@@ -403,7 +411,7 @@ fun LocalModelsScreen(
                         ) {
                             OutlinedButton(
                                 onClick = { usablePath?.let(stateHolder::loadLocalModel) },
-                                enabled = usablePath != null && !isThisModelLoaded && model.isMediaPipeDirect,
+                                enabled = !status.isBusy && usablePath != null && !isThisModelLoaded && model.isMediaPipeDirect,
                                 shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
