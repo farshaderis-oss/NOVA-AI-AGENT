@@ -44,6 +44,10 @@ import com.example.novaaiagent.core.ai.BridgePackStatus
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import com.example.novaaiagent.core.ai.BridgeProbePolicy
+import com.example.novaaiagent.core.ai.BridgeProbeStatus
+import com.example.novaaiagent.core.ai.LanguageBridgePolicy
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -96,6 +100,10 @@ fun LocalModelsScreen(
     val bridgeErrorCode by stateHolder.languageBridgeErrorCode.collectAsStateWithLifecycle()
     val serviceError by stateHolder.downloadServiceError.collectAsStateWithLifecycle()
     val bridgeModes by stateHolder.languageBridgeModes.collectAsStateWithLifecycle()
+    val bridgeCheckRunning by stateHolder.bridgeCheckRunning.collectAsStateWithLifecycle()
+    val bridgeDownloadRunning by stateHolder.bridgeDownloadRunning.collectAsStateWithLifecycle()
+    val bridgeLastCheck by stateHolder.bridgeLastCheck.collectAsStateWithLifecycle()
+    val bridgeProbe by stateHolder.bridgeProbe.collectAsStateWithLifecycle()
     val poolModels by stateHolder.localModelCatalog.collectAsStateWithLifecycle()
     val scannedFiles by stateHolder.localModels.collectAsStateWithLifecycle()
     val ramKillNote by stateHolder.ramKillNotice.collectAsStateWithLifecycle()
@@ -233,19 +241,37 @@ fun LocalModelsScreen(
                         Text(if (isFa) "ترجمهٔ فارسی ↔ انگلیسی روی گوشی برای مدل‌های آفلاین؛ ممکن است خطا یا تأخیر اضافه کند." else "On-device Persian ↔ English for offline models; may introduce errors or latency.")
                         Text(if (isFa) "ترجمه توسط Google Translate (ML Kit) انجام می‌شود. متن و پاسخ روی دستگاه پردازش می‌شوند؛ SDK ممکن است اطلاعات آماری عملکرد و به‌روزرسانی‌ها را با گوگل تبادل کند." else "Powered by Google Translate (ML Kit). Text and output are processed on-device; the SDK may exchange usage metrics and updates with Google.",
                             style = MaterialTheme.typography.bodySmall)
-                        val packLabel = when (bridgeStatus) {
+                        fun packLabel(packStatus: BridgePackStatus) = when (packStatus) {
                             BridgePackStatus.UNKNOWN -> if (isFa) "وضعیت بسته هنوز بررسی نشده" else "Pack not checked"
                             BridgePackStatus.CHECKING -> if (isFa) "در حال بررسی بستهٔ ترجمه…" else "Checking translation pack…"
                             BridgePackStatus.MISSING -> if (isFa) "بستهٔ فارسی نصب نیست" else "Persian pack missing"
                             BridgePackStatus.DOWNLOADING -> if (isFa) "درخواست دانلود ارسال شد؛ در انتظار تکمیل دریافت…" else "Download requested; waiting for completion…"
-                            BridgePackStatus.READY -> if (isFa) "بسته آماده است" else "Pack ready"
+                            BridgePackStatus.READY -> if (isFa) "دانلود کامل؛ بسته روی گوشی نصب است" else "Download complete; pack installed on device"
                             BridgePackStatus.WIFI_REQUIRED -> if (isFa) "وای‌فای فعال نیست؛ به وای‌فای وصل شو یا دیتای موبایل را انتخاب کن." else "Wi-Fi is not active. Connect to Wi-Fi or choose mobile data."
                             BridgePackStatus.NO_NETWORK -> if (isFa) "مسیر اینترنت فعال پیدا نشد." else "No active internet route found."
                             BridgePackStatus.TIMEOUT -> if (isFa) "مهلت انتظار تمام شد؛ ممکن است دانلود در پس‌زمینه ادامه یابد. وضعیت بسته را دوباره بررسی کن." else "Wait timed out; download may continue in the background. Check the pack again."
                             BridgePackStatus.WAIT_STOPPED -> if (isFa) "انتظار متوقف شد؛ ممکن است دانلود گوگل در پس‌زمینه ادامه یابد." else "Stopped waiting; Google's download may continue in the background."
                             BridgePackStatus.ERROR -> if (isFa) "بررسی یا دریافت بسته ناموفق بود. اتصال به اینترنت و دسترسی گوگل را بررسی کن." else "Pack check or download failed. Check connectivity and Google access."
                         }
-                        Text(packLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val packReady = bridgeStatus == BridgePackStatus.READY
+                        val probing = bridgeProbe.status == BridgeProbeStatus.RUNNING
+                        val packBusy = bridgeDownloadRunning || bridgeCheckRunning ||
+                            bridgeStatus == BridgePackStatus.DOWNLOADING || bridgeStatus == BridgePackStatus.CHECKING
+                        val bridgeBusy = packBusy || probing
+                        Text(if (isFa) "وضعیت دانلود و نصب" else "Download and installation",
+                            fontWeight = FontWeight.SemiBold)
+                        Text(packLabel(bridgeStatus), color = if (packReady) NovaGreen else MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (packReady) {
+                            Text(if (isFa) "دریافت بسته: کامل (۱۰۰٪)" else "Pack downloaded: complete (100%)",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(if (isFa) "حجم تقریبی هر بسته: ۳۰ مگابایت؛ حجم دقیق و درصد زنده توسط ML Kit اعلام نمی‌شود." else "Typical language pack: about 30 MB; ML Kit does not expose exact size or live download percentage.",
+                            style = MaterialTheme.typography.bodySmall)
+                        bridgeLastCheck?.let { (time, result) ->
+                            val checkedAt = java.text.DateFormat.getTimeInstance().format(java.util.Date(time))
+                            Text(if (isFa) "آخرین بررسی ($checkedAt): ${packLabel(result)}" else "Last check ($checkedAt): ${packLabel(result)}",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
                         serviceError?.takeUnless { it == "BACKUP_INVALID" }?.let { code ->
                             Text(if (isFa) "سرویس دانلود متوقف شد یا راه‌اندازی نشد: $code" else "Download service stopped or could not start: $code",
                                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -253,8 +279,12 @@ fun LocalModelsScreen(
                         Text(if (isFa) "دانلود با اعلان نوا در پس‌زمینه ادامه می‌یابد؛ با بستن کامل نوا یا توقف اعلان، دریافت مدل متوقف می‌شود." else "Downloads continue in the background with the NOVA notification; closing NOVA completely or choosing Stop pauses model transfers.",
                             style = MaterialTheme.typography.bodySmall)
                         bridgeErrorCode?.let { code -> Text("ML Kit: $code", style = MaterialTheme.typography.labelSmall) }
-                        if (bridgeStatus == BridgePackStatus.DOWNLOADING || bridgeStatus == BridgePackStatus.CHECKING) {
+                        if (packBusy) {
                             LinearProgressIndicator(Modifier.fillMaxWidth())
+                            Text(if (bridgeCheckRunning) {
+                                if (isFa) "در حال بررسی نصب بسته…" else "Checking installation…"
+                            } else if (isFa) "در حال انتظار برای سرویس دریافت بسته…" else "Waiting for pack download service…",
+                                style = MaterialTheme.typography.bodySmall)
                             OutlinedButton(onClick = { stateHolder.stopWaitingForLanguageBridge() }, modifier = Modifier.fillMaxWidth()) {
                                 Text(if (isFa) "توقف انتظار" else "Stop waiting")
                             }
@@ -263,8 +293,8 @@ fun LocalModelsScreen(
                                     style = MaterialTheme.typography.bodySmall)
                             }
                         } else {
-                            OutlinedButton(onClick = { stateHolder.refreshLanguageBridge() }, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (isFa) "بررسی بسته" else "Check pack")
+                            OutlinedButton(onClick = { stateHolder.refreshLanguageBridge() }, enabled = !bridgeBusy, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (isFa) "بررسی مجدد نصب بسته" else "Recheck pack installation")
                             }
                             if (bridgeStatus != BridgePackStatus.READY) {
                                 Button(onClick = { stateHolder.downloadLanguageBridge(wifiOnly = true) }, modifier = Modifier.fillMaxWidth()) {
@@ -278,9 +308,66 @@ fun LocalModelsScreen(
                         Text(if (isFa) "حالت بافت و لحن از مدل چت روی گوشی استفاده می‌کند و بستهٔ گوگل لازم ندارد. برای امتحان، Qwen 2.5 1.5B را از فهرست مدل‌ها بارگذاری کن. پردازش دو مرحله‌ای کندتر است و ممکن است اصطلاحات محلی را اشتباه بفهمد."
                             else "Context and tone uses the loaded chat model without Google translation. Try Qwen 2.5 1.5B. Two passes are slower and regional expressions can be misunderstood.",
                             style = MaterialTheme.typography.bodySmall)
+                        HorizontalDivider()
+                        Text(if (isFa) "آزمایش مترجم مستقل از مدل زبانی" else "Translator test independent of the language model",
+                            fontWeight = FontWeight.SemiBold)
+                        Button(onClick = { stateHolder.testLanguageBridge() }, enabled = packReady && !bridgeBusy, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (isFa) "آزمایش واقعی فارسی ↔ انگلیسی" else "Test Persian ↔ English")
+                        }
+                        if (probing) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            OutlinedButton(onClick = { stateHolder.stopWaitingForLanguageBridge() }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (isFa) "توقف آزمایش" else "Stop test")
+                            }
+                        }
+                        val probeLabel = when (bridgeProbe.status) {
+                            BridgeProbeStatus.IDLE -> if (isFa) "هنوز آزمایش نشده" else "Not tested yet"
+                            BridgeProbeStatus.RUNNING -> if (isFa) "در حال اجرای هر دو جهت…" else "Testing both directions…"
+                            BridgeProbeStatus.PASSED -> if (isFa) "هر دو جهت خروجی معتبر زبانی تولید کردند." else "Both directions produced language-appropriate output."
+                            BridgeProbeStatus.INVALID_OUTPUT -> if (isFa) "خروجی خالی یا زبان خروجی نامعتبر است." else "Empty output or unexpected output language."
+                            BridgeProbeStatus.TIMEOUT -> if (isFa) "آزمایش پس از ۳۰ ثانیه متوقف شد." else "Test timed out after 30 seconds."
+                            BridgeProbeStatus.ERROR -> if (isFa) "اجرای ترجمه ناموفق بود؛ بسته را دوباره بررسی کن." else "Translation failed; recheck the pack."
+                            BridgeProbeStatus.STOPPED -> if (isFa) "آزمایش متوقف شد." else "Test stopped."
+                        }
+                        Text(probeLabel, color = when (bridgeProbe.status) {
+                            BridgeProbeStatus.PASSED -> NovaGreen
+                            BridgeProbeStatus.INVALID_OUTPUT, BridgeProbeStatus.TIMEOUT, BridgeProbeStatus.ERROR -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        })
+                        bridgeProbe.errorCode?.let { code -> Text("ML Kit: $code", style = MaterialTheme.typography.labelSmall) }
+                        bridgeProbe.english?.let { output ->
+                            Text("FA → EN: ${BridgeProbePolicy.PERSIAN_SAMPLE} → $output", style = MaterialTheme.typography.bodySmall)
+                        }
+                        bridgeProbe.persian?.let { output ->
+                            Text("EN → FA: ${BridgeProbePolicy.ENGLISH_SAMPLE} → $output", style = MaterialTheme.typography.bodySmall)
+                        }
+                        HorizontalDivider()
+                        Text(if (isFa) "فعال‌سازی مترجم برای چت آفلاین" else "Enable translator for offline chat",
+                            fontWeight = FontWeight.SemiBold)
                         val activeModel = status.loadedModelName
+                        val selectedMode = activeModel?.let { bridgeModes[it] } ?: LanguageBridgeMode.DIRECT
+                        val configured = activeModel != null && selectedMode != LanguageBridgeMode.DIRECT
+                        val enabledForModel = configured && (selectedMode == LanguageBridgeMode.CONTEXTUAL || selectedMode == LanguageBridgeMode.ENHANCED ||
+                            (activeModel != null && LanguageBridgePolicy.supportsAutoModel(activeModel)))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            Switch(
+                                checked = configured,
+                                onCheckedChange = { enabled ->
+                                    activeModel?.let { stateHolder.setLanguageBridgeMode(it, if (enabled) (if (packReady) LanguageBridgeMode.ENHANCED else LanguageBridgeMode.CONTEXTUAL) else LanguageBridgeMode.DIRECT) }
+                                },
+                                enabled = activeModel != null && !bridgeBusy
+                            )
+                            Text(when {
+                                activeModel == null -> if (isFa) "غیرفعال؛ مدل زبانی بارگذاری نشده" else "Inactive; no language model loaded"
+                                !configured -> if (isFa) "خاموش" else "Off"
+                                selectedMode == LanguageBridgeMode.CONTEXTUAL -> if (isFa) "بافت و لحن؛ مستقل از بستهٔ گوگل" else "Context and tone; no Google pack required"
+                                !packReady -> if (isFa) "تنظیم شده؛ بسته آماده نیست" else "Configured; pack not ready"
+                                !enabledForModel -> if (isFa) "خودکار؛ برای این مدل فعال نمی‌شود" else "Auto; not enabled for this model"
+                                else -> if (isFa) "روشن برای پیام‌های فارسی واجد شرایط" else "On for eligible Persian messages"
+                            }, fontWeight = FontWeight.Medium)
+                        }
                         if (activeModel == null) {
-                            Text(if (isFa) "برای تنظیم حالت، ابتدا یک مدل زبانی را فعال کن." else "Activate a language model to select its mode.")
+                            Text(if (isFa) "برای چت، یک مدل زبانی بارگذاری کن. آزمایش مترجم مستقل است." else "Load a language model for chat. Translator testing is independent.")
                         } else {
                             Text(activeModel, style = MaterialTheme.typography.labelSmall)
                             LanguageBridgeMode.entries.forEach { mode ->
@@ -291,7 +378,8 @@ fun LocalModelsScreen(
                                     LanguageBridgeMode.ENHANCED -> if (isFa) "فارسی تقویت‌شده (ترجمه با گوگل)" else "Enhanced Persian (Translate with Google)"
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    RadioButton(selected = (bridgeModes[activeModel] ?: LanguageBridgeMode.DIRECT) == mode,
+                                    RadioButton(selected = selectedMode == mode,
+                                        enabled = !bridgeBusy && (packReady || mode == LanguageBridgeMode.DIRECT || mode == LanguageBridgeMode.CONTEXTUAL),
                                         onClick = { stateHolder.setLanguageBridgeMode(activeModel, mode) })
                                     Text(label)
                                 }
@@ -390,6 +478,8 @@ fun LocalModelsScreen(
                         }
                         if (backupFolder != null) {
                             Text(if (isFa) "پوشه ماندگار فعال است" else "Persistent folder enabled", color = NovaGreen)
+                            val id = runCatching { android.provider.DocumentsContract.getTreeDocumentId(Uri.parse(backupFolder.orEmpty())) }.getOrNull()
+                            id?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                             OutlinedButton(onClick = { stateHolder.scanSharedModelFolder(Uri.parse(backupFolder.orEmpty())) },
                                 enabled = !storageBusy && !modelRunning, modifier = Modifier.fillMaxWidth()) {
                                 Text(if (isFa) "اسکن پوشه ماندگار" else "Scan persistent folder")

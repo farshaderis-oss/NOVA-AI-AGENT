@@ -260,6 +260,30 @@ class LocalInferenceEngine(context: Context) {
         } catch (_: Exception) { false }
     }
 
+    /** Read the exact selected storage document; do not infer a filesystem path. */
+    suspend fun describeBackupFolder(isFa: Boolean): String = withContext(Dispatchers.IO) {
+        val tree = _backupFolder.value?.let(Uri::parse)
+        if (tree == null) return@withContext if (isFa)
+            "هنوز پوشه ماندگار مدل‌های نوا انتخاب نشده است. در بخش مدل‌های آفلاین، پوشه NOVA/Agents را بساز و انتخاب کن."
+            else "No persistent model folder selected. Create and select NOVA/Agents in Offline Models."
+        val resolver = appContext.contentResolver
+        try {
+            val granted = resolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission && it.isWritePermission }
+            val id = DocumentsContract.getTreeDocumentId(tree)
+            val root = DocumentsContract.buildDocumentUriUsingTree(tree, id)
+            val exists = granted && resolver.query(root, arrayOf(DocumentsContract.Document.COLUMN_MIME_TYPE), null, null, null)
+                ?.use { it.moveToFirst() && it.getString(0) == DocumentsContract.Document.MIME_TYPE_DIR } == true
+            if (!exists) return@withContext if (isFa) "پوشه انتخاب شده دیگر در دسترس نیست؛ دوباره آن را در مدل‌های آفلاین انتخاب کن."
+                else "Selected folder is not accessible; select it again in Offline Models."
+            val label = if (id.startsWith("primary:")) id.removePrefix("primary:") else id
+            if (isFa) "پوشه ماندگار انتخاب‌شده: $label\nشناسه واقعی اندروید: $id"
+            else "Selected persistent folder: $label\nAndroid document ID: $id"
+        } catch (_: Exception) {
+            if (isFa) "خواندن مسیر پوشه ممکن نبود؛ دسترسی را دوباره بررسی کن."
+            else "Could not read the selected folder; check its permission."
+        }
+    }
+
     suspend fun forgetBackupFolder() = withContext(Dispatchers.IO) {
         val old = _backupFolder.value
         storagePrefs.edit().remove("tree_uri").apply()
@@ -647,11 +671,16 @@ class MlKitLanguageBridge(context: Context) {
 
     // Ordinary chat never queues a download or waits behind an ongoing one.
     suspend fun ready(): Boolean {
-        if (_status.value == BridgePackStatus.DOWNLOADING) return false
+        val before = _status.value
+        if (before == BridgePackStatus.DOWNLOADING || before == BridgePackStatus.CHECKING) return false
         return try {
-            val ready = installed() == true
-            if (ready && _status.value != BridgePackStatus.DOWNLOADING) _status.value = BridgePackStatus.READY
-            ready
+            val result = installed()
+            if (result == true) {
+                _status.compareAndSet(before, BridgePackStatus.READY)
+            } else if (before == BridgePackStatus.READY) {
+                _status.compareAndSet(before, if (result == false) BridgePackStatus.MISSING else BridgePackStatus.TIMEOUT)
+            }
+            result == true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

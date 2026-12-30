@@ -109,6 +109,14 @@ class Test_NovaLanguageBridge {
         assertFalse(bridge.prepare(unsafe, "local", true).translated)
     }
 
+    @Test fun ordinaryProseWithBrandNameIsTranslated() = runTest {
+        val bridge = NovaLanguageBridge({ LanguageBridgeMode.ENHANCED }, { true }) { _, _ -> "پوشه نوا" }
+        val response = bridge.complete(BridgePrepared(request, translated = true), "The NOVA folder address is not specified.")
+        assertTrue(response.contains("پوشه نوا"))
+        assertFalse(response.contains("The NOVA folder"))
+        assertFalse(response.contains("بخش‌های فنی"))
+    }
+
     @Test fun codeAndIpRemainUnchanged() = runTest {
         val bridge = NovaLanguageBridge({ LanguageBridgeMode.ENHANCED }, { true }) { _, _ -> "توضیح" }
         val raw = "Use this address: 192.168.1.1\n" + "Here is an explanation."
@@ -129,6 +137,39 @@ class Test_BridgeDownloadPolicy {
     @Test fun stuckTaskTimesOutInsteadOfWaitingForever() = runTest {
         assertFalse(BridgeDownloadPolicy.awaitDownload(100L) { delay(1_000L) })
         assertTrue(BridgeDownloadPolicy.awaitDownload(100L) { delay(10L) })
+    }
+}
+
+
+class Test_BridgeProbePolicy {
+    @Test fun probesBothDirectionsAndReturnsActualOutputs() = runTest {
+        val calls = mutableListOf<Pair<String, Boolean>>()
+        val result = com.example.novaaiagent.core.ai.BridgeProbePolicy.run { input, toEnglish ->
+            calls += input to toEnglish
+            if (toEnglish) "Nice weather today." else "امروز هوا خوب است."
+        }
+        assertEquals(listOf(
+            com.example.novaaiagent.core.ai.BridgeProbePolicy.PERSIAN_SAMPLE to true,
+            com.example.novaaiagent.core.ai.BridgeProbePolicy.ENGLISH_SAMPLE to false
+        ), calls)
+        assertEquals(com.example.novaaiagent.core.ai.BridgeProbeStatus.PASSED, result.status)
+        assertEquals("Nice weather today.", result.english)
+        assertEquals("امروز هوا خوب است.", result.persian)
+    }
+
+    @Test fun unchangedOrEmptyTranslationDoesNotPass() = runTest {
+        val unchanged = com.example.novaaiagent.core.ai.BridgeProbePolicy.run { input, _ -> input }
+        assertEquals(com.example.novaaiagent.core.ai.BridgeProbeStatus.INVALID_OUTPUT, unchanged.status)
+        val empty = com.example.novaaiagent.core.ai.BridgeProbePolicy.run { _, _ -> "" }
+        assertEquals(com.example.novaaiagent.core.ai.BridgeProbeStatus.INVALID_OUTPUT, empty.status)
+    }
+
+    @Test fun probeTimesOutRatherThanSpinning() = runTest {
+        val result = com.example.novaaiagent.core.ai.BridgeProbePolicy.run(timeoutMillis = 100L) { _, _ ->
+            delay(1_000L)
+            "unused"
+        }
+        assertEquals(com.example.novaaiagent.core.ai.BridgeProbeStatus.TIMEOUT, result.status)
     }
 }
 

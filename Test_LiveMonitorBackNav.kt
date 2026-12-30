@@ -14,6 +14,15 @@ import org.junit.Test
 class Test_LiveMonitorBackNav {
 
     @Test
+    fun onlyRetrievedHttpsPreviewsCanOpen() {
+        val monitor = LiveMonitorState(activeUrl = "https://example.org/page")
+        assertNull(com.example.novaaiagent.ui.components.verifiedPreviewUrl(monitor))
+        val ready = monitor.copy(previewHtml = "<p>OK</p>")
+        assertEquals(monitor.activeUrl, com.example.novaaiagent.ui.components.verifiedPreviewUrl(ready))
+        assertNull(com.example.novaaiagent.ui.components.verifiedPreviewUrl(ready.copy(activeUrl = "file:///tmp/index")))
+    }
+
+    @Test
     fun extractsHttpsUrlOnly() {
         assertEquals(
             "https://github.com/farshaderis-oss/NOVA-AI-AGENT",

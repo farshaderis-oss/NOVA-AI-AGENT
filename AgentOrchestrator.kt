@@ -134,7 +134,7 @@ class AgentOrchestrator(
             statusEn = if (detectedUrl != null) "Browsing the web" else "Thinking…",
             thinkingSummaryFa = "در حال تحلیل درخواست و انتخاب ابزارهای مناسب…",
             thinkingSummaryEn = "Analyzing request and selecting tools…",
-            activeUrl = detectedUrl,
+            activeUrl = null,
             activeToolName = plannedTools.firstOrNull()?.id,
             pointerXFraction = 0.4f,
             pointerYFraction = 0.42f,
@@ -281,12 +281,15 @@ class AgentOrchestrator(
                 }
                 // The monitor retains a bounded visual result locally; do not pass it into history or provider summaries.
                 if (tool.id == "web_fetch_preview") {
+                    reportUrl = null
+                    reportImage = null
+                    reportHtml = null
                     if (validated.success) {
                         reportUrl = validated.data["url"]?.takeIf { it.startsWith("https://", ignoreCase = true) }
                         reportHtml = validated.previewHtml
                         reportImage = validated.previewImage
                     }
-                    _liveMonitor.update { it.copy(previewImage = reportImage, previewHtml = reportHtml) }
+                    _liveMonitor.update { it.copy(activeUrl = reportUrl, previewImage = reportImage, previewHtml = reportHtml) }
                 }
                 collectedOutputs.add(validated.copy(previewImage = null, previewHtml = null))
                 _events.tryEmit(AgentEvent.ToolCompleted(tool.id, validated.copy(previewImage = null, previewHtml = null)))
@@ -480,7 +483,7 @@ class AgentOrchestrator(
                 statusEn = statusEn,
                 thinkingSummaryFa = if (detail.isNotBlank()) detail else titleFa,
                 thinkingSummaryEn = if (detail.isNotBlank()) detail else titleEn,
-                activeUrl = url ?: current.activeUrl,
+                // Only a successful preview may supply a navigable address.
                 activeToolName = toolName ?: current.activeToolName,
                 pointerXFraction = pointerX ?: current.pointerXFraction,
                 pointerYFraction = pointerY ?: current.pointerYFraction,

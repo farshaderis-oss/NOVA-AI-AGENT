@@ -41,7 +41,8 @@ class LocalInferenceProvider(
             val response = if (loaded == null) basicReply(diagnostic, fa) else requireNotNull(diagnostic)
             return AiResult.Success(AiResponse(response, CORE_MODEL, AiUsage()))
         }
-        val prepared = languageBridge?.prepare(request, loaded, fa) { prompt -> engine.generate(prompt).getOrThrow() } ?: BridgePrepared(request)
+        val scoped = scopedRequest(request)
+        val prepared = languageBridge?.prepare(scoped, loaded, fa) { prompt -> engine.generate(prompt).getOrThrow() } ?: BridgePrepared(scoped)
         val promptBuilder = buildOfflinePrompt(prepared.request, fa && !prepared.translated)
         val res = engine.generate(promptBuilder)
         return res.fold(
@@ -88,12 +89,22 @@ class LocalInferenceProvider(
 
         // MediaPipe .task bundles can provide their own user/assistant framing.
         // Keep the content short and avoid manually duplicating special chat tokens.
+        internal fun scopedRequest(request: AiRequest): AiRequest {
+            val text = request.userPrompt.trim()
+            val followUp = Regex("^(ادامه|همون|همان|اون|آن را|بیشتر|چرا|کوتاه|دوباره|مثال|continue|why|more|explain that|it)(?:\\s|[؟?]|$)", RegexOption.IGNORE_CASE)
+            val pair = request.history.takeLast(2)
+            val relevant = pair.size == 2 && pair.first().isUser && !pair.last().isUser &&
+                !hasSetupNotice(pair.last().text) && !pair.last().text.startsWith("نتوانستم پاسخ") &&
+                (followUp.containsMatchIn(text) || text.split(' ').any { it.length >= 5 && pair.first().text.contains(it) })
+            return request.copy(history = if (relevant) pair else emptyList())
+        }
+
         internal fun buildOfflinePrompt(request: AiRequest, isFa: Boolean): String = buildString {
             if (request.systemInstruction.isNotBlank()) appendLine(request.systemInstruction)
             if (isFa) {
-                appendLine("روان، ساده و کوتاه به فارسی پاسخ بده. مستقیم به سؤال جواب بده. اگر نمی‌دانی، صادقانه بگو. بدون داده ادعای بررسی یا انجام کار نکن. تکرار نکن.")
+                appendLine("روان، ساده و کوتاه به فارسی پاسخ بده. مستقیم به سؤال جواب بده. اگر نمی‌دانی، صادقانه بگو. بدون داده ادعای بررسی یا انجام کار نکن. اگر منظور مبهم است یک سؤال مشخص بپرس. تکرار نکن.")
             } else {
-                appendLine("Answer clearly and briefly. If unsure, say so. Never claim to have checked or performed an action without evidence. Avoid repetition.")
+                appendLine("Answer clearly and briefly. If unsure, say so. Never claim to have checked or performed an action without evidence. Ask one specific question if ambiguous. Avoid repetition.")
             }
             request.history.filterNot { hasSetupNotice(it.text) }.takeLast(2).forEach {
                 val role = if (isFa) (if (it.isUser) "کاربر" else "نوا") else (if (it.isUser) "User" else "NOVA")
@@ -150,17 +161,54 @@ object BridgeDownloadPolicy {
         } ?: false
 }
 
+enum class BridgeProbeStatus { IDLE, RUNNING, PASSED, INVALID_OUTPUT, TIMEOUT, ERROR, STOPPED }
+
+data class BridgeProbeResult(
+    val status: BridgeProbeStatus = BridgeProbeStatus.IDLE,
+    val english: String? = null,
+    val persian: String? = null,
+    val errorCode: Int? = null
+)
+
+/** Fixed, non-technical samples exercise both directions without using the chat model or downloading. */
+object BridgeProbePolicy {
+    const val PERSIAN_SAMPLE = "امروز هوا خوب است."
+    const val ENGLISH_SAMPLE = "The weather is nice today."
+
+    suspend fun run(
+        timeoutMillis: Long = 30_000L,
+        translate: suspend (String, Boolean) -> String
+    ): BridgeProbeResult = withTimeoutOrNull(timeoutMillis) {
+        val english = translate(PERSIAN_SAMPLE, true).trim()
+        val persian = translate(ENGLISH_SAMPLE, false).trim()
+        val valid = english.any { it in 'A'..'Z' || it in 'a'..'z' } &&
+            !LanguageBridgePolicy.hasPersian(english) &&
+            persian.any { it.isLetter() && it in '\u0600'..'\u06FF' }
+        BridgeProbeResult(
+            status = if (valid) BridgeProbeStatus.PASSED else BridgeProbeStatus.INVALID_OUTPUT,
+            english = english,
+            persian = persian
+        )
+    } ?: BridgeProbeResult(BridgeProbeStatus.TIMEOUT)
+}
+
 object LanguageBridgePolicy {
     const val ATTRIBUTION = "Powered by Google Translate (ML Kit)"
     private val persian = Regex("[\u0600-\u06FF]")
     // Conservatively bypass technical requests; never pass translated commands to tools.
-    private val protected = Regex("""\x60|https?://|www\.|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[0-9a-f]{0,4}:[0-9a-f:]{2,}\b|\b(?:[a-f0-9]{2}:){5}[a-f0-9]{2}\b|[A-Za-z]:\\|(?:^|\s)/[A-Za-z]|[{}<>]|[A-Za-z_]+\s*\(|\b(?i:adb|sudo|chmod|iptables|curl|ssh|ping|ipconfig|ifconfig|nslookup|traceroute|gradle|kubectl|docker|git|rm|mkdir|ls|cat|systemctl|apt|powershell|bash)\b|\b[A-Z]{2,}\b""")
+    private const val PROTECTED_PATTERN = """\x60|https?://|www\.|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[0-9a-f]{0,4}:[0-9a-f:]{2,}\b|\b(?:[a-f0-9]{2}:){5}[a-f0-9]{2}\b|[A-Za-z]:\\|(?:^|\s)/[A-Za-z]|[{}<>]|[A-Za-z_]+\s*\(|\b(?i:adb|sudo|chmod|iptables|curl|ssh|ping|ipconfig|ifconfig|nslookup|traceroute|gradle|kubectl|docker|git|rm|mkdir|ls|cat|systemctl|apt|powershell|bash)\b|\b[A-Z]{2,}\b"""
+    private val protected = Regex(PROTECTED_PATTERN)
+    private val protectedOutput = Regex(PROTECTED_PATTERN.removeSuffix("""|\b[A-Z]{2,}\b""").replace("""|[A-Za-z_]+\s*\(""", """|\b[A-Za-z_][A-Za-z0-9_]*\("""))
+    fun protectOutput(text: String): Boolean = protectedOutput.containsMatchIn(text)
     fun hasPersian(text: String) = persian.containsMatchIn(text)
     fun protect(text: String) = protected.containsMatchIn(text) ||
         listOf("ترجمه", "به انگلیسی", "به زبان انگلیسی", "اسکریپت", "کد ", "کدنویسی", "برنامه نویسی", "برنامه‌نویسی", "دستور شل").any { text.contains(it) }
     fun shouldBridge(mode: LanguageBridgeMode, model: String, prompt: String): Boolean {
         if (mode == LanguageBridgeMode.DIRECT || !hasPersian(prompt) || protect(prompt)) return false
         if (mode == LanguageBridgeMode.ENHANCED || mode == LanguageBridgeMode.CONTEXTUAL) return true
+        return supportsAutoModel(model)
+    }
+    fun supportsAutoModel(model: String): Boolean {
         val name = model.lowercase()
         return "qwen2.5" in name && ("0.5b" in name || "1.5b" in name)
     }
@@ -260,7 +308,7 @@ class NovaLanguageBridge(
                         line
                     } else if (line.isBlank() || LanguageBridgePolicy.hasPersian(line)) {
                         line
-                    } else if (inCode || LanguageBridgePolicy.protect(line)) {
+                    } else if (inCode || LanguageBridgePolicy.protectOutput(line)) {
                         keptTechnical = true
                         line
                     } else {
