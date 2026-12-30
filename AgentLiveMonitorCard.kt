@@ -23,10 +23,13 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -51,6 +54,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.HighlightOff
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Terminal
@@ -69,6 +73,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,6 +85,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.novaaiagent.domain.model.AgentActionEvent
 import com.example.novaaiagent.domain.model.AgentActionKind
@@ -199,21 +206,7 @@ fun ExpandedLiveViewOverlay(
     var replayingEventId by remember { mutableStateOf<String?>(null) }
     var replayIndex by remember { mutableIntStateOf(0) }
 
-    val eventsToShow = if (monitor.events.isNotEmpty()) {
-        monitor.events.filterNot { it.id in dismissedIds }
-    } else {
-        listOf(
-            AgentActionEvent(
-                id = "live-current",
-                kind = monitor.activeKind,
-                titleFa = monitor.activeToolName ?: monitor.statusFa,
-                titleEn = monitor.activeToolName ?: monitor.statusEn,
-                detail = if (isFa) monitor.thinkingSummaryFa.ifBlank { monitor.statusFa } else monitor.thinkingSummaryEn.ifBlank { monitor.statusEn },
-                url = monitor.activeUrl,
-                timestampLabel = ""
-            )
-        )
-    }
+    val eventsToShow = monitor.events.filterNot { it.id in dismissedIds }
 
     LaunchedEffect(replayingEventId) {
         if (replayingEventId != null) {
@@ -294,7 +287,7 @@ fun ExpandedLiveViewOverlay(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = if (isFa) monitor.activeKind.labelFa else monitor.activeKind.labelEn,
+                    text = if (isFa) monitor.statusFa else monitor.statusEn,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -313,6 +306,15 @@ fun ExpandedLiveViewOverlay(
                                 Text(if (isFa) "آخرین پیش‌نمایش دریافت‌شده" else "Latest retrieved preview", style = MaterialTheme.typography.labelMedium)
                                 NovaReportPreview(monitor.previewHtml, monitor.previewImage, isFa, Modifier.fillMaxWidth().height(180.dp))
                             }
+                        }
+                    }
+                    if (eventsToShow.isEmpty() && monitor.previewImage == null && monitor.previewHtml == null) {
+                        item(key = "no-live-events") {
+                            Text(
+                                if (isFa) "هنوز فعالیتی برای نمایش وجود ندارد." else "No activity to display yet.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                     itemsIndexed(eventsToShow, key = { _, e -> e.id }) { idx, event ->
@@ -550,6 +552,24 @@ fun NovaReportPreview(html: String?, imageBytes: ByteArray?, isFa: Boolean, modi
     }
 }
 
+// Keep presentation policy separate from the task lifecycle. The collapsed handle
+// is always available, and IME visibility only reduces preview height.
+internal data class MiniMonitorPresentation(
+    val showHandle: Boolean,
+    val showPreview: Boolean,
+    val previewHeightDp: Int
+)
+
+internal fun miniMonitorPresentation(
+    monitor: LiveMonitorState,
+    previewRequested: Boolean,
+    keyboardVisible: Boolean
+): MiniMonitorPresentation = MiniMonitorPresentation(
+    showHandle = !monitor.isExpanded,
+    showPreview = !monitor.isExpanded && previewRequested,
+    previewHeightDp = if (keyboardVisible) 76 else 118
+)
+
 @Composable
 fun NovaFloatingActivityPanel(
     monitor: LiveMonitorState,
@@ -557,38 +577,76 @@ fun NovaFloatingActivityPanel(
     previewExpanded: Boolean,
     onToggle: () -> Unit,
     onDetails: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    previewHeight: Dp = 118.dp,
+    processingMessage: Boolean = false
 ) {
-    Surface(
-        modifier = modifier.widthIn(max = 254.dp),
-        shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 6.dp,
-        tonalElevation = 2.dp
+    val latestOnDetails by rememberUpdatedState(onDetails)
+    // Only the actual preview and its small arrow have a surface/input target.
+    // The rest of the overlay is transparent to the scrollable chat underneath.
+    Column(
+        modifier = modifier.widthIn(max = 236.dp).fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(
-                modifier = Modifier.clickable(onClick = onToggle).padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                verticalAlignment = Alignment.CenterVertically
+        AnimatedVisibility(
+            visible = previewExpanded,
+            enter = fadeIn(tween(240)) + expandVertically(animationSpec = tween(280), expandFrom = Alignment.Top),
+            exit = fadeOut(tween(200)) + shrinkVertically(animationSpec = tween(240), shrinkTowards = Alignment.Top)
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().pointerInput(Unit) {
+                    var distance = 0f
+                    val threshold = 64.dp.toPx()
+                    detectVerticalDragGestures(
+                        onDragStart = { distance = 0f },
+                        onDragCancel = { distance = 0f },
+                        onDragEnd = { if (distance >= threshold) latestOnDetails() },
+                        onVerticalDrag = { change, amount ->
+                            change.consume()
+                            distance += amount
+                        }
+                    )
+                },
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                shadowElevation = 6.dp,
+                tonalElevation = 1.dp
             ) {
-                Text(
-                    text = if (isFa) monitor.activeKind.labelFa else monitor.activeKind.labelEn,
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = if (isFa) "باز یا بسته کردن پیش‌نمایش" else "Toggle preview")
-            }
-            if (previewExpanded) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)) {
-                    NovaReportPreview(monitor.previewHtml, monitor.previewImage, isFa, Modifier.fillMaxWidth().height(124.dp))
-                    TextButton(onClick = onDetails, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                        Text(if (isFa) "جزئیات فعالیت" else "Activity details")
-                    }
+                Column(
+                    Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = if (processingMessage && monitor.events.isEmpty()) {
+                            if (isFa) "در حال پردازش پیام…" else "Processing message…"
+                        } else {
+                            if (isFa) monitor.statusFa else monitor.statusEn
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    NovaReportPreview(
+                        monitor.previewHtml, monitor.previewImage, isFa,
+                        Modifier.fillMaxWidth().height(previewHeight)
+                    )
                 }
             }
+        }
+        // The small arrow is directly below the preview (or logo when collapsed).
+        // No separate enlarge button; swiping the preview down opens full screen.
+        IconButton(onClick = onToggle, modifier = Modifier.size(40.dp)) {
+            Icon(
+                imageVector = if (previewExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+                contentDescription = if (previewExpanded) {
+                    if (isFa) "جمع کردن مانیتور" else "Collapse monitor"
+                } else {
+                    if (isFa) "باز کردن مانیتور" else "Open monitor"
+                },
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
