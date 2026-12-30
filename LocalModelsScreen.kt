@@ -275,6 +275,9 @@ fun LocalModelsScreen(
                                 }
                             }
                         }
+                        Text(if (isFa) "حالت بافت و لحن از مدل چت روی گوشی استفاده می‌کند و بستهٔ گوگل لازم ندارد. برای امتحان، Qwen 2.5 1.5B را از فهرست مدل‌ها بارگذاری کن. پردازش دو مرحله‌ای کندتر است و ممکن است اصطلاحات محلی را اشتباه بفهمد."
+                            else "Context and tone uses the loaded chat model without Google translation. Try Qwen 2.5 1.5B. Two passes are slower and regional expressions can be misunderstood.",
+                            style = MaterialTheme.typography.bodySmall)
                         val activeModel = status.loadedModelName
                         if (activeModel == null) {
                             Text(if (isFa) "برای تنظیم حالت، ابتدا یک مدل زبانی را فعال کن." else "Activate a language model to select its mode.")
@@ -282,6 +285,7 @@ fun LocalModelsScreen(
                             Text(activeModel, style = MaterialTheme.typography.labelSmall)
                             LanguageBridgeMode.entries.forEach { mode ->
                                 val label = when (mode) {
+                                    LanguageBridgeMode.CONTEXTUAL -> if (isFa) "بافت و لحن محاوره‌ای (آزمایشی)" else "Context and tone (experimental)"
                                     LanguageBridgeMode.DIRECT -> if (isFa) "فارسی مستقیم (بدون مترجم)" else "Direct Persian (no translation)"
                                     LanguageBridgeMode.AUTO -> if (isFa) "خودکار (مدل‌ کوچک Qwen 2.5)" else "Auto (small Qwen 2.5)"
                                     LanguageBridgeMode.ENHANCED -> if (isFa) "فارسی تقویت‌شده (ترجمه با گوگل)" else "Enhanced Persian (Translate with Google)"
