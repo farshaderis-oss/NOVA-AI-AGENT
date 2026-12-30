@@ -82,8 +82,10 @@ class LocalInferenceProvider(
     }
     companion object {
         const val CORE_MODEL = "nova-core-basic"
-        private const val SETUP_FA = "هستهٔ زبانی نوا هنوز بارگذاری نشده است. برای پاسخ‌گویی کامل، مدل Gemma 3 1B IT را دانلود کنید؛ سپس فایل .task را در مدل‌های آفلاین وارد و بارگذاری کنید."
-        private const val SETUP_EN = "NOVA's language model is not loaded yet. For full chat, download Gemma 3 1B IT, then import and load the .task file in Offline Models."
+        private const val OLD_SETUP_FA = "هستهٔ زبانی نوا هنوز بارگذاری نشده است. برای پاسخ‌گویی کامل، مدل Gemma 3 1B IT را دانلود کنید؛ سپس فایل .task را در مدل‌های آفلاین وارد و بارگذاری کنید."
+        private const val OLD_SETUP_EN = "NOVA's language model is not loaded yet. For full chat, download Gemma 3 1B IT, then import and load the .task file in Offline Models."
+        private const val SETUP_FA = "هستهٔ زبانی نوا هنوز بارگذاری نشده است. مدل Qwen 2.5 0.5B را با دکمهٔ دانلود داخل نوا دریافت و فعال کنید."
+        private const val SETUP_EN = "NOVA's language model is not loaded yet. Download and activate Qwen 2.5 0.5B directly in NOVA."
 
         // The localized notice is persisted with the reply, so setup actions survive
         // a restart even when the in-memory model metadata is no longer available.
@@ -93,6 +95,7 @@ class LocalInferenceProvider(
         }
 
         fun hasSetupNotice(reply: String): Boolean =
-            reply.endsWith(SETUP_FA) || reply.endsWith(SETUP_EN)
+            reply.endsWith(SETUP_FA) || reply.endsWith(SETUP_EN) ||
+                reply.endsWith(OLD_SETUP_FA) || reply.endsWith(OLD_SETUP_EN)
     }
 }

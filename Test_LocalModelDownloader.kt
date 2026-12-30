@@ -1,6 +1,7 @@
 package com.example.novaaiagent
 
 import com.example.novaaiagent.platform.localai.ModelDownloadStatus
+import com.example.novaaiagent.platform.localai.DirectModelCatalog
 import com.example.novaaiagent.platform.localai.ModelDownloadValidator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -10,6 +11,22 @@ import java.io.File
 import java.net.HttpURLConnection
 
 class Test_LocalModelDownloader {
+
+    @Test
+    fun directCatalogUsesPinnedDigestsAndRealMediaPipeBundles() {
+        val recommended = requireNotNull(DirectModelCatalog.find(DirectModelCatalog.RECOMMENDED_ID))
+        assertEquals(546660344L, recommended.sizeBytes)
+        assertEquals("e608953f169aeb1bd7b9155fec2559825e08453fc209b84eda3a781ed0452fd2", recommended.sha256)
+        assertEquals(2, DirectModelCatalog.models.map { it.id }.distinct().size)
+        for (spec in DirectModelCatalog.models) {
+            assertTrue(spec.downloadUrl.startsWith("https://huggingface.co/litert-community/"))
+            assertTrue(spec.downloadUrl.endsWith("/resolve/main/" + spec.fileName))
+            assertTrue(spec.fileName.endsWith(".task"))
+            assertTrue(spec.sha256.matches(Regex("[a-f0-9]{64}")))
+            assertTrue(spec.sizeBytes > 0)
+        }
+        assertEquals(null, DirectModelCatalog.find("gemma3-1b-it-mediapipe"))
+    }
 
     @Test
     fun isValidDownloadUrl_acceptsHttpsOnly() {

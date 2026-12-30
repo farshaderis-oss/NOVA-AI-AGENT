@@ -23,8 +23,7 @@ class Test_DefaultGemma3Model {
             for (diagnostic in listOf(null, "", "سلام!", "Battery 80%", "Local command failed")) {
                 val reply = LocalInferenceProvider.basicReply(diagnostic, isFa)
                 assertTrue(LocalInferenceProvider.hasSetupNotice(reply))
-                assertTrue(reply.contains("Gemma 3 1B IT"))
-                assertTrue(reply.contains(".task"))
+                assertTrue(reply.contains("Qwen 2.5 0.5B"))
                 if (!diagnostic.isNullOrBlank()) assertTrue(reply.startsWith(diagnostic + "\n\n"))
                 else assertFalse(reply.startsWith("\n"))
             }
