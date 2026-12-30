@@ -20,36 +20,31 @@ class LocalInferenceProvider(
             return AiResult.Failure(400, "این مسیر فقط متن را پشتیبانی می‌کند.", "This inference path supports text only.")
         }
         val loaded = engine.status.value.loadedModelName
-        if (loaded == null) {
-            val fa = request.systemInstruction.contains("فارسی")
-            val command = request.userPrompt.trim().lowercase()
-            val diagnostic = try {
-                diagnostics(command, fa)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                return AiResult.Failure(
-                    500,
-                    basicReply("خواندن وضعیت دستگاه ناموفق بود.", true),
-                    basicReply("Device diagnostic failed.", false)
-                )
-            }
-            val response = basicReply(diagnostic, fa)
+        val fa = request.systemInstruction.contains("فارسی")
+        // Real, allowlisted device diagnostics take precedence over generated text,
+        // even while a language model is loaded.
+        val diagnostic = try {
+            diagnostics(request.userPrompt.trim(), fa)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            val messageFa = "خواندن وضعیت دستگاه ناموفق بود."
+            val messageEn = "Device diagnostic failed."
+            return AiResult.Failure(500,
+                if (loaded == null) basicReply(messageFa, true) else messageFa,
+                if (loaded == null) basicReply(messageEn, false) else messageEn)
+        }
+        if (loaded == null || !diagnostic.isNullOrBlank()) {
+            val response = if (loaded == null) basicReply(diagnostic, fa) else requireNotNull(diagnostic)
             return AiResult.Success(AiResponse(response, CORE_MODEL, AiUsage()))
         }
-        val promptBuilder = buildString {
-            if (request.systemInstruction.isNotBlank()) appendLine(request.systemInstruction)
-            request.history.takeLast(6).forEach {
-                appendLine(if (it.isUser) "User: ${it.text}" else "Assistant: ${it.text}")
-            }
-            append("User: ${request.userPrompt}\nAssistant:")
-        }
+        val promptBuilder = buildOfflinePrompt(request, fa)
         val res = engine.generate(promptBuilder)
         return res.fold(
             onSuccess = { text ->
                 AiResult.Success(
                     AiResponse(
-                        text = text.ifBlank { "(empty)" },
+                        text = readableReply(text, fa),
                         model = loaded,
                         usage = AiUsage(
                             promptTokens = GeminiApiProvider.estimateTokens(promptBuilder),
@@ -86,6 +81,33 @@ class LocalInferenceProvider(
         private const val OLD_SETUP_EN = "NOVA's language model is not loaded yet. For full chat, download Gemma 3 1B IT, then import and load the .task file in Offline Models."
         private const val SETUP_FA = "هستهٔ زبانی نوا هنوز بارگذاری نشده است. مدل Qwen 2.5 0.5B را با دکمهٔ دانلود داخل نوا دریافت و فعال کنید."
         private const val SETUP_EN = "NOVA's language model is not loaded yet. Download and activate Qwen 2.5 0.5B directly in NOVA."
+
+        // MediaPipe .task bundles can provide their own user/assistant framing.
+        // Keep the content short and avoid manually duplicating special chat tokens.
+        internal fun buildOfflinePrompt(request: AiRequest, isFa: Boolean): String = buildString {
+            if (request.systemInstruction.isNotBlank()) appendLine(request.systemInstruction)
+            if (isFa) {
+                appendLine("روان، ساده و کوتاه به فارسی پاسخ بده. مستقیم به سؤال جواب بده. اگر نمی‌دانی، صادقانه بگو. بدون داده ادعای بررسی یا انجام کار نکن. تکرار نکن.")
+            } else {
+                appendLine("Answer clearly and briefly. If unsure, say so. Never claim to have checked or performed an action without evidence. Avoid repetition.")
+            }
+            request.history.filterNot { hasSetupNotice(it.text) }.takeLast(2).forEach {
+                val role = if (isFa) (if (it.isUser) "کاربر" else "نوا") else (if (it.isUser) "User" else "NOVA")
+                appendLine("$role: ${it.text.take(300)}")
+            }
+            appendLine(if (isFa) "درخواست فعلی:" else "Current request:")
+            append(request.userPrompt.trim())
+        }
+
+        internal fun readableReply(raw: String, isFa: Boolean): String {
+            val text = raw.trim()
+            val sentences = text.split(Regex("[.!?؟\\n]+")).map { it.trim() }.filter { it.length >= 12 }
+            val repeated = sentences.groupingBy { it }.eachCount().values.any { it >= 3 }
+            if (text.isBlank() || repeated) {
+                return if (isFa) "نتوانستم پاسخ روشنی تولید کنم. لطفاً سؤال را کوتاه‌تر یا دقیق‌تر مطرح کن." else "I couldn't produce a clear answer. Please rephrase the question."
+            }
+            return text
+        }
 
         // The localized notice is persisted with the reply, so setup actions survive
         // a restart even when the in-memory model metadata is no longer available.

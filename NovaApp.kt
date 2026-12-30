@@ -101,7 +101,22 @@ class NovaApp : Application() {
                     caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
                     else -> "Other"
                 }
-                if (fa) "اتصال دستگاه: $type؛ اینترنت تأییدشده: $validated" else "Device connection: $type; validated internet: $validated"
+                if (fa) {
+                    val connection = when (type) {
+                        "Wi-Fi" -> "وای‌فای"
+                        "Cellular" -> "دیتای موبایل"
+                        "Ethernet" -> "شبکه کابلی"
+                        "Offline" -> "قطع"
+                        else -> "سایر"
+                    }
+                    val access = if (validated) "دسترسی به اینترنت تأیید شده است." else "دسترسی به اینترنت تأیید نشده است."
+                    "اتصال فعلی گوشی: $connection. $access\n" +
+                        "هنوز سرعت اینترنت یا وضعیت خط مودم اندازه‌گیری نشده است؛ بنابراین نمی‌توانم علت کندی را قطعی اعلام کنم."
+                } else {
+                    val access = if (validated) "Internet access is validated." else "Internet access is not validated."
+                    "Current connection: $type. $access\n" +
+                        "Internet speed and modem line quality have not been measured, so the cause of slowness is not confirmed."
+                }
             },
             memoryLookup = { query, fa ->
                 val result = memorySearchTool.execute(com.example.novaaiagent.agent.ToolInput(query = query))

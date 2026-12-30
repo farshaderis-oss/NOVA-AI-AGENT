@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
+import com.google.mediapipe.tasks.genai.llminference.LlmInferenceSession
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -412,7 +413,20 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
             val engine = llmInference ?: return@withLock Result.failure(
                 IllegalStateException("No offline model loaded in memory.")
             )
-            runCatching { engine.generateResponse(prompt).trim() }
+            runCatching {
+                val options = LlmInferenceSession.LlmInferenceSessionOptions.builder()
+                    .setTemperature(0.25f)
+                    .setTopK(20)
+                    .setTopP(0.85f)
+                    .build()
+                val session = LlmInferenceSession.createFromOptions(engine, options)
+                try {
+                    session.addQueryChunk(prompt)
+                    session.generateResponse().trim()
+                } finally {
+                    session.close()
+                }
+            }
         }
     }
 }
