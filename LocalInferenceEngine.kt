@@ -300,7 +300,7 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
                 return@withLock false
             }
             unloadModelLocked()
-            _status.value = _status.value.copy(isBusy = true)
+            _status.value = _status.value.copy(isBusy = true, loadedModelName = null, loadedModelPath = null)
             return@withLock try {
                 val options = LlmInference.LlmInferenceOptions.builder()
                     .setModelPath(file.absolutePath)
