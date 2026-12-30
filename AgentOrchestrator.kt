@@ -125,7 +125,8 @@ class AgentOrchestrator(
             statusNoteFa = "مرحله ۱–۳: درک هدف، بازیابی حافظه و برنامه‌ریزی…",
             statusNoteEn = "Stages 1–3: Intent, Context, and Planning…"
         )
-        val detectedUrl = extractHttpsUrl(lastRequest)
+        val explicitWeb = parseExplicitWebCommand(lastRequest)
+        val detectedUrl = explicitWeb?.url ?: extractHttpsUrl(lastRequest)
         _liveMonitor.value = LiveMonitorState(
             isVisible = true,
             isExpanded = false,
@@ -156,6 +157,9 @@ class AgentOrchestrator(
         runJob = scope.launch {
             persistRun(runId, lastRequest, AgentLifecycleState.PLANNING, startMillis, steps)
             val collectedOutputs = mutableListOf<ToolOutput>()
+            if (explicitWeb != null && plannedTools.isEmpty()) collectedOutputs += ToolOutput(
+                "web_fetch_preview", false, "مرورگر وب در دسترس نیست یا نشانی معتبر HTTPS نیست.",
+                "Web tool unavailable or invalid HTTPS address.", errorCode = "WEB_UNAVAILABLE")
             var reportUrl: String? = null
             var reportHtml: String? = null
             var reportImage: ByteArray? = null
@@ -173,6 +177,8 @@ class AgentOrchestrator(
                 var stepApproved = false
                 if (enabledBeforeApproval && initialGuardDecision != GuardDecision.DENY &&
                     (policy != PolicyDecision.ALLOW || initialGuardDecision == GuardDecision.REQUIRE_APPROVAL)) {
+                    val deferred = CompletableDeferred<Boolean>()
+                    approvalDeferred = deferred
                     currentSteps = updateStep(currentSteps, stepNum, AgentLifecycleState.WAITING_APPROVAL, null)
                     _state.update {
                         it.copy(
@@ -195,8 +201,6 @@ class AgentOrchestrator(
                         isTyping = false
                     )
                     persistRun(runId, lastRequest, AgentLifecycleState.WAITING_APPROVAL, startMillis, currentSteps)
-                    val deferred = CompletableDeferred<Boolean>()
-                    approvalDeferred = deferred
                     val approved = deferred.await()
                     approvalDeferred = null
                     if (!approved) {
@@ -322,7 +326,10 @@ class AgentOrchestrator(
             }
 
             // Stage 9–10: Final Response (Gemini if key set, else deterministic summary)
-            val finalNote = buildFinalSummary(collectedOutputs, language, model, providerId)
+            // Explicit browsing reports the verified tool result, never a model's invented success.
+            val finalNote = if (explicitWeb != null) {
+                collectedOutputs.joinToString(" • ") { it.summaryFa } to collectedOutputs.joinToString(" • ") { it.summaryEn }
+            } else buildFinalSummary(collectedOutputs, language, model, providerId)
             val finalLifecycle = if (collectedOutputs.all { it.success }) {
                 AgentLifecycleState.COMPLETED
             } else {
@@ -495,6 +502,31 @@ class AgentOrchestrator(
     }
 
     companion object {
+        data class ExplicitWebCommand(val url: String?)
+
+        /** Narrow direct commands from user input only. Never execute URLs found in model output. */
+        fun parseExplicitWebCommand(text: String): ExplicitWebCommand? {
+            val command = text.trim().replace('\u200c', ' ').replace(Regex("""\s+"""), " ")
+                .trimEnd('!', '؟', '?', '،', '؛')
+            val patterns = listOf(
+                Regex("""^(?:لطفا[ً]? )?(?:سایت |وب سایت |وبسایت )?(\S+) (?:رو |را )?باز کن$""", RegexOption.IGNORE_CASE),
+                Regex("""^(?:لطفا[ً]? )?باز کن (?:سایت |وب سایت |وبسایت )?(\S+)$""", RegexOption.IGNORE_CASE),
+                Regex("""^(?:please )?(?:open|visit) (?:the )?(?:website )?(\S+)$""", RegexOption.IGNORE_CASE)
+            )
+            val target = patterns.firstNotNullOfOrNull { it.matchEntire(command)?.groupValues?.get(1) } ?: return null
+            // Without a domain, avoid capturing unrelated commands like "دوربین رو باز کن".
+            if (!target.contains('.') && !target.contains("://")) {
+                return if (command.contains("سایت") || command.contains("website", ignoreCase = true)) ExplicitWebCommand(null) else null
+            }
+            if (target.any { it.isWhitespace() || it == '\\' || it.isISOControl() }) return ExplicitWebCommand(null)
+            val candidate = if (target.contains("://")) target else "https://$target"
+            val uri = runCatching { java.net.URI(candidate) }.getOrNull()
+            val valid = uri != null && uri.scheme.equals("https", ignoreCase = true) &&
+                uri.host?.contains('.') == true && uri.rawUserInfo == null &&
+                uri.port in -1..65535
+            return ExplicitWebCommand(if (valid) uri?.toASCIIString() else null)
+        }
+
         fun extractHttpsUrl(text: String): String? {
             return Regex("https://\\S+").find(text)?.value
         }
@@ -519,6 +551,9 @@ class AgentOrchestrator(
     }
 
     fun selectToolsForIntent(request: String): List<ToolContract> {
+        val explicitWeb = parseExplicitWebCommand(request)
+        if (explicitWeb != null) return if (explicitWeb.url != null)
+            listOfNotNull(toolRegistry.get("web_fetch_preview")) else emptyList()
         val q = request.lowercase()
         val chosen = mutableListOf<ToolContract>()
         fun addIfPresent(id: String) {
@@ -555,7 +590,7 @@ class AgentOrchestrator(
         val q = request.lowercase()
         return when (tool.id) {
             "web_fetch_preview" -> {
-                val url = Regex("https://\\S+").find(request)?.value.orEmpty()
+                val url = parseExplicitWebCommand(request)?.url ?: extractHttpsUrl(request).orEmpty()
                 ToolInput(query = request, params = mapOf("url" to url))
             }
             "sys_launch_intent" -> {

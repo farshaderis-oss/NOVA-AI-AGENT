@@ -1085,6 +1085,7 @@ class NovaStateHolder(
     fun sendUserMessage(text: String, attachmentLabel: String? = null, speakReplyOverride: Boolean = false) {
         if (attachmentLabel == null && com.example.novaaiagent.core.ai.NovaCoreEngine.isStop(text)) {
             stopReply()
+            if (AgentOrchestrator.parseExplicitWebCommand(_agentState.value.userRequest) != null) cancelAgent()
             return
         }
         if (_isSendingMessage.value || attachmentLabel != null) return
@@ -1131,6 +1132,23 @@ class NovaStateHolder(
                 )
                 database.messageDao().upsert(userEntity)
 
+                val webCommand = AgentOrchestrator.parseExplicitWebCommand(content)
+                if (webCommand != null && webCommand.url != null && orchestrator != null &&
+                    _agentState.value.lifecycle !in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING,
+                        AgentLifecycleState.RETRYING, AgentLifecycleState.WAITING_APPROVAL,
+                        AgentLifecycleState.WAITING_USER, AgentLifecycleState.PAUSED)) {
+                    // Dispatch real tool execution after saving the initiating message.
+                    // Agent's RunReport persists actual result and keeps this conversation's ID.
+                    _chatActivity.value = null
+                    orchestrator.startTask(
+                        userRequest = content, language = requestSettings.language,
+                        model = requestSettings.selectedModel,
+                        requireApprovalForRisky = requestSettings.automationRequireApproval,
+                        providerId = requestSettings.aiProvider, conversationId = userEntity.conversationId
+                    )
+                    return@launch
+                }
+
                 val activeProviderId = requestSettings.aiProvider
                 val apiKey = activeKeyForProvider(activeProviderId)
                 val provider = providerRegistry?.get(activeProviderId)
@@ -1142,7 +1160,14 @@ class NovaStateHolder(
                 var answeredModel: String? = null
                 var failoverCount = 0
 
-                if (com.example.novaaiagent.core.ai.NovaCoreEngine.isModelFolderQuery(content)) {
+                if (webCommand != null) {
+                    replyText = when {
+                        webCommand.url == null -> if (isFa) "نشانی معتبر HTTPS وارد کن؛ هیچ سایتی باز نشد." else "Enter a valid HTTPS address; no site was opened."
+                        orchestrator == null -> if (isFa) "ابزار وب در دسترس نیست؛ سایت باز نشد." else "The web tool is unavailable; the site was not opened."
+                        else -> if (isFa) "یک مأموریت دیگر در حال اجراست؛ ابتدا آن را متوقف کن یا صبر کن." else "Another task is running; stop it or wait for completion."
+                    }
+                    usedTokens = 0
+                } else if (com.example.novaaiagent.core.ai.NovaCoreEngine.isModelFolderQuery(content)) {
                     replyText = localInferenceEngine?.describeBackupFolder(isFa)
                         ?: if (isFa) "مدیریت مدل‌های محلی در دسترس نیست." else "Local model storage is unavailable."
                     answeredModel = "nova-core-basic"

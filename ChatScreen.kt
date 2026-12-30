@@ -212,6 +212,10 @@ fun ChatScreen(
     LaunchedEffect(liveMonitor.previewHtml, liveMonitor.previewImage) {
         if (liveMonitor.previewImage != null || !liveMonitor.previewHtml.isNullOrBlank()) showLivePreview = true
     }
+    val explicitWeb = com.example.novaaiagent.agent.AgentOrchestrator.parseExplicitWebCommand(agentState.userRequest)
+    LaunchedEffect(showAgent, explicitWeb?.url) {
+        if (showAgent && explicitWeb?.url != null) showLivePreview = true
+    }
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val logoInteraction = remember { MutableInteractionSource() }
@@ -355,6 +359,20 @@ fun ChatScreen(
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris -> addAttachments(uris) }
+
+    if (agentState.lifecycle == AgentLifecycleState.WAITING_APPROVAL && explicitWeb?.url != null) {
+        AlertDialog(
+            onDismissRequest = { stateHolder.cancelAgent() },
+            title = { Text(if (isFa) "تأیید باز کردن سایت" else "Approve website access") },
+            text = { Text(explicitWeb.url.orEmpty()) },
+            confirmButton = {
+                TextButton(onClick = stateHolder::approveAgentAction) { Text(if (isFa) "باز کن" else "Open") }
+            },
+            dismissButton = {
+                TextButton(onClick = stateHolder::cancelAgent) { Text(if (isFa) "لغو" else "Cancel") }
+            }
+        )
+    }
 
     if (showScheduleDialog) {
         AlertDialog(

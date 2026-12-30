@@ -34,7 +34,8 @@ class Test_AgentOrchestrator {
         override val id: String,
         override val category: ToolCategory,
         override val riskLevel: RiskLevel,
-        private val fail: Boolean = false
+        private val fail: Boolean = false,
+        private val response: ToolOutput? = null
     ) : ToolContract {
         override val name = id
         override val description = "Fake tool for unit test"
@@ -45,11 +46,61 @@ class Test_AgentOrchestrator {
         override val supportsCancel = true
         var calls = 0
             private set
+        var lastInput: ToolInput? = null
+            private set
         override suspend fun execute(input: ToolInput): ToolOutput {
             calls++
+            lastInput = input
             if (fail) throw IllegalStateException("simulated failure")
-            return ToolOutput(id, true, "موفق", "OK")
+            return response ?: ToolOutput(id, true, "موفق", "OK")
         }
+    }
+
+    @Test fun directWebCommandParsesPersianAndRejectsUnsafeTargets() {
+        assertEquals("https://google.com", AgentOrchestrator.parseExplicitWebCommand("سایت google.com رو باز کن")?.url)
+        assertEquals("https://example.com/path", AgentOrchestrator.parseExplicitWebCommand("open https://example.com/path")?.url)
+        org.junit.Assert.assertNull(AgentOrchestrator.parseExplicitWebCommand("دوربین رو باز کن"))
+        org.junit.Assert.assertNull(AgentOrchestrator.parseExplicitWebCommand("درباره google.com توضیح بده"))
+        org.junit.Assert.assertNull(AgentOrchestrator.parseExplicitWebCommand("open http://example.com")?.url)
+        org.junit.Assert.assertNull(AgentOrchestrator.parseExplicitWebCommand("open https://name@evil.example")?.url)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun directWebCommandRunsOnlyRealWebToolAndRetainsVerifiedPreview() = runTest {
+        val url = "https://google.com"
+        val html = "<html><title>Fixture</title></html>"
+        val web = FakeTool("web_fetch_preview", ToolCategory.WEB, RiskLevel.MEDIUM,
+            response = ToolOutput("web_fetch_preview", true, "نتیجه واقعی", "Verified fixture",
+                data = mapOf("url" to url), previewHtml = html))
+        val battery = FakeTool("sys_battery_status", ToolCategory.SYSTEM, RiskLevel.LOW)
+        val agent = AgentOrchestrator(this, ToolRegistry(listOf(web, battery)))
+        agent.startTask("سایت google.com رو باز کن", AppLanguage.FA, "offline")
+        runCurrent()
+        assertEquals(AgentLifecycleState.WAITING_APPROVAL, agent.state.value.lifecycle)
+        assertEquals(0, web.calls)
+        agent.approvePending()
+        advanceUntilIdle()
+        assertEquals(1, web.calls)
+        assertEquals(url, web.lastInput?.params?.get("url"))
+        assertEquals(0, battery.calls)
+        assertEquals(AgentLifecycleState.COMPLETED, agent.state.value.lifecycle)
+        assertEquals(url, agent.liveMonitor.value.activeUrl)
+        assertEquals(html, agent.liveMonitor.value.previewHtml)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun failedOrUnavailableWebDoesNotClaimSuccessOrShowPreview() = runTest {
+        val web = FakeTool("web_fetch_preview", ToolCategory.WEB, RiskLevel.MEDIUM, fail = true)
+        val agent = AgentOrchestrator(this, ToolRegistry(listOf(web)))
+        agent.startTask("open example.com", AppLanguage.EN, "offline", requireApprovalForRisky = false)
+        advanceUntilIdle()
+        assertEquals(AgentLifecycleState.FAILED, agent.state.value.lifecycle)
+        org.junit.Assert.assertNull(agent.liveMonitor.value.activeUrl)
+        org.junit.Assert.assertNull(agent.liveMonitor.value.previewHtml)
+        val unavailable = AgentOrchestrator(this, ToolRegistry(emptyList()))
+        unavailable.startTask("open example.com", AppLanguage.EN, "offline")
+        advanceUntilIdle()
+        assertEquals(AgentLifecycleState.FAILED, unavailable.state.value.lifecycle)
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
