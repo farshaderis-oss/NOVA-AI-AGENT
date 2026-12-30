@@ -38,6 +38,8 @@ import java.util.UUID
 sealed class AgentEvent {
     data class StateChanged(val state: AgentLifecycleState, val note: String) : AgentEvent()
     data class ToolCompleted(val toolId: String, val output: ToolOutput) : AgentEvent()
+    // One-shot request from an explicit user command, only after the security gate.
+    data class OpenWebsite(val conversationId: String?, val url: String) : AgentEvent()
     data class RunReport(val runId: String, val conversationId: String?, val summary: String, val url: String?, val html: String?, val image: ByteArray?) : AgentEvent()
 }
 
@@ -267,6 +269,14 @@ class AgentOrchestrator(
                 } else if (circuitOpen) {
                     ToolOutput(tool.id, false, "ابزار پس از خطاهای متوالی موقتاً متوقف است.", "Tool temporarily blocked after repeated failures.", errorCode = "CIRCUIT_OPEN")
                 } else try {
+                    // The internal browser must not depend on an OkHttp preview succeeding.
+                    // Never navigate to a URL produced by an AI or returned by a website.
+                    val requestedUrl = explicitWeb?.url
+                    if (tool.id == "web_fetch_preview" && requestedUrl != null &&
+                        requestedUrl == toolInput.params["url"] &&
+                        (verifiedPlan == null || verifiedPlan.choiceId == "OPEN_WEB")) {
+                        _events.emit(AgentEvent.OpenWebsite(conversationId, requestedUrl))
+                    }
                     withTimeoutOrNull(tool.timeoutMs) {
                         tool.execute(toolInput)
                     } ?: ToolOutput(

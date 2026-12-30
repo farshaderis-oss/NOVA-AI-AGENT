@@ -78,6 +78,8 @@ import com.example.novaaiagent.domain.model.ToolCategory
 import com.example.novaaiagent.domain.model.VoiceSessionState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -339,6 +341,8 @@ class NovaStateHolder(
     val chatActivity = _chatActivity.asStateFlow()
     private val _chatToolPlan = MutableStateFlow<ChatToolPlan?>(null)
     val chatToolPlan = _chatToolPlan.asStateFlow()
+    private val _websiteRequests = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val websiteRequests = _websiteRequests.asSharedFlow()
 
     fun stopReply() {
         replyJob?.cancel()
@@ -415,7 +419,15 @@ class NovaStateHolder(
                 engine.state.collect { _agentState.value = it }
             }
             viewModelScope.launch {
-                engine.events.collect { event -> if (event is AgentEvent.RunReport) saveAgentReport(event) }
+                engine.events.collect { event ->
+                    when (event) {
+                        is AgentEvent.RunReport -> saveAgentReport(event)
+                        is AgentEvent.OpenWebsite -> if (event.conversationId == activeConversationId) {
+                            _websiteRequests.emit(event.url)
+                        }
+                        else -> Unit
+                    }
+                }
             }
         }
     }

@@ -20,6 +20,7 @@ import com.example.novaaiagent.platform.media.ScreenCapturePolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -83,14 +84,20 @@ class Test_AgentOrchestrator {
                 data = mapOf("url" to url), previewHtml = html))
         val battery = FakeTool("sys_battery_status", ToolCategory.SYSTEM, RiskLevel.LOW)
         val agent = AgentOrchestrator(this, ToolRegistry(listOf(web, battery)))
-        agent.startTask("سایت گوگل دات کام رو باز کن", AppLanguage.FA, "offline")
+        val navigation = mutableListOf<com.example.novaaiagent.agent.AgentEvent.OpenWebsite>()
+        backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+            agent.events.collect { if (it is com.example.novaaiagent.agent.AgentEvent.OpenWebsite) navigation += it }
+        }
+        agent.startTask("سایت گوگل دات کام رو باز کن", AppLanguage.FA, "offline", conversationId = "test-chat")
         runCurrent()
         assertEquals(AgentLifecycleState.WAITING_APPROVAL, agent.state.value.lifecycle)
         assertEquals(0, web.calls)
+        assertTrue(navigation.isEmpty())
         agent.approvePending()
         advanceUntilIdle()
         assertEquals(1, web.calls)
         assertEquals(url, web.lastInput?.params?.get("url"))
+        assertEquals(listOf(com.example.novaaiagent.agent.AgentEvent.OpenWebsite("test-chat", url)), navigation)
         assertEquals(0, battery.calls)
         assertEquals(AgentLifecycleState.COMPLETED, agent.state.value.lifecycle)
         assertEquals(url, agent.liveMonitor.value.activeUrl)
@@ -101,15 +108,37 @@ class Test_AgentOrchestrator {
     @Test fun failedOrUnavailableWebDoesNotClaimSuccessOrShowPreview() = runTest {
         val web = FakeTool("web_fetch_preview", ToolCategory.WEB, RiskLevel.MEDIUM, fail = true)
         val agent = AgentOrchestrator(this, ToolRegistry(listOf(web)))
+        val navigation = mutableListOf<com.example.novaaiagent.agent.AgentEvent.OpenWebsite>()
+        backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+            agent.events.collect { if (it is com.example.novaaiagent.agent.AgentEvent.OpenWebsite) navigation += it }
+        }
         agent.startTask("open example.com", AppLanguage.EN, "offline", requireApprovalForRisky = false)
+        runCurrent()
         advanceUntilIdle()
         assertEquals(AgentLifecycleState.FAILED, agent.state.value.lifecycle)
         org.junit.Assert.assertNull(agent.liveMonitor.value.activeUrl)
         org.junit.Assert.assertNull(agent.liveMonitor.value.previewHtml)
+        assertEquals(listOf(com.example.novaaiagent.agent.AgentEvent.OpenWebsite(null, "https://example.com")), navigation)
         val unavailable = AgentOrchestrator(this, ToolRegistry(emptyList()))
         unavailable.startTask("open example.com", AppLanguage.EN, "offline")
         advanceUntilIdle()
         assertEquals(AgentLifecycleState.FAILED, unavailable.state.value.lifecycle)
+    }
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun deniedWebsiteDoesNotNavigate() = runTest {
+        val web = FakeTool("web_fetch_preview", ToolCategory.WEB, RiskLevel.MEDIUM)
+        val guard = SecurityGuard(mapOf(web.id to web.riskLevel))
+        guard.triggerEmergencyStop()
+        val agent = AgentOrchestrator(this, ToolRegistry(listOf(web)), securityGuard = guard)
+        val navigation = mutableListOf<com.example.novaaiagent.agent.AgentEvent.OpenWebsite>()
+        backgroundScope.launch(kotlinx.coroutines.test.UnconfinedTestDispatcher(testScheduler)) {
+            agent.events.collect { if (it is com.example.novaaiagent.agent.AgentEvent.OpenWebsite) navigation += it }
+        }
+        agent.startTask("open example.com", AppLanguage.EN, "offline")
+        advanceUntilIdle()
+        assertTrue(navigation.isEmpty())
+        assertEquals(0, web.calls)
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)

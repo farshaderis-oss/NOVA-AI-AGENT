@@ -2,6 +2,11 @@ package com.example.novaaiagent.ui.navigation
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -46,6 +51,18 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
     val navController = rememberNavController()
     val settings by stateHolder.settings.collectAsStateWithLifecycle()
     var browserStartUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(stateHolder, navController, lifecycle) {
+        // Do not open a website after leaving the conversation or while the app is backgrounded.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            stateHolder.websiteRequests.collect { url ->
+                if (navController.currentDestination?.route in setOf(NovaRoutes.CHAT, NovaRoutes.AGENT_WORKSPACE)) {
+                    browserStartUrl = url
+                    navController.navigateSingleTop(NovaRoutes.WEB_VIEW)
+                }
+            }
+        }
+    }
 
     NavHost(
         navController = navController,
@@ -75,7 +92,9 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
             )
         }
         composable(NovaRoutes.WEB_VIEW) {
-            NovaWebViewScreen(language = settings.language, onBack = { navController.safePopBack() }, initialUrl = browserStartUrl)
+            key(browserStartUrl) {
+                NovaWebViewScreen(language = settings.language, onBack = { navController.safePopBack() }, initialUrl = browserStartUrl)
+            }
         }
         composable(NovaRoutes.CONNECTIONS) {
             NovaConnectionsScreen(
