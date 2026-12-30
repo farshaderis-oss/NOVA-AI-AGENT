@@ -1193,7 +1193,7 @@ class NovaStateHolder(
                 if (webCommand != null || candidates.isNotEmpty() || unsupportedWebAction) {
                     replyText = when {
                         unsupportedWebAction -> if (isFa) "کنترل خودکار کلیک و فرم هنوز به ابزارهای نوا متصل نیست؛ هیچ کاری اجرا نشد. در مرورگر داخلی می‌توانی دستی ادامه بدهی." else "Automatic clicks and form actions are not connected yet; no action executed. Continue manually in the internal browser."
-                        webCommand != null && webCommand.url == null -> if (isFa) "نشانی معتبر HTTPS وارد کن؛ هیچ سایتی باز نشد." else "Enter a valid HTTPS address; no site was opened."
+                        webCommand != null && webCommand.url == null -> if (isFa) "نام یا نشانی سایت روشن نیست. آدرس دقیق را مثل example.com وارد کن؛ هیچ سایتی باز نشد." else "Enter a valid HTTPS address; no site was opened."
                         orchestrator == null || eligible.isEmpty() -> if (isFa) "ابزار در دسترس نیست یا در تنظیمات غیرفعال است؛ کاری اجرا نشد." else "Tool unavailable or disabled; no action executed."
                         busyAgent -> if (isFa) "یک مأموریت دیگر در حال اجراست؛ ابتدا آن را متوقف کن یا صبر کن." else "Another task is running; stop it or wait for completion."
                         else -> if (isFa) "بین چند ابزار تردید دارم؛ لطفاً مشخص کن کدام کار را انجام بدهم: " +

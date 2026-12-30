@@ -58,6 +58,15 @@ class Test_AgentOrchestrator {
 
     @Test fun directWebCommandParsesPersianAndRejectsUnsafeTargets() {
         assertEquals("https://google.com", AgentOrchestrator.parseExplicitWebCommand("سایت google.com رو باز کن")?.url)
+        assertEquals("https://google.com", AgentOrchestrator.parseExplicitWebCommand("سایت گوگل دات کام رو باز کن")?.url)
+        assertEquals("https://google.com", AgentOrchestrator.parseExplicitWebCommand("برو توی سایت گوگل")?.url)
+        assertEquals("https://example.org", AgentOrchestrator.parseExplicitWebCommand("سایت example نقطه org را باز کن")?.url)
+        assertEquals("https://arbitrary-domain.dev", AgentOrchestrator.parseExplicitWebCommand("open arbitrary-domain dot dev")?.url)
+        assertEquals("https://github.com", AgentOrchestrator.parseExplicitWebCommand("سایت گیت هاب دات کام رو باز بکن")?.url)
+        assertEquals("https://www.example.net", AgentOrchestrator.parseExplicitWebCommand("سایت www دات example دات نت رو باز کن")?.url)
+        org.junit.Assert.assertNotNull(AgentOrchestrator.parseExplicitWebCommand("سایت نام ناشناخته دات کام رو باز کن"))
+        org.junit.Assert.assertNull(AgentOrchestrator.parseExplicitWebCommand("سایت نام ناشناخته دات کام رو باز کن")?.url)
+        org.junit.Assert.assertNull(AgentOrchestrator.parseExplicitWebCommand("تنظیمات وای فای رو باز کن"))
         assertEquals("https://example.com/path", AgentOrchestrator.parseExplicitWebCommand("open https://example.com/path")?.url)
         org.junit.Assert.assertNull(AgentOrchestrator.parseExplicitWebCommand("دوربین رو باز کن"))
         org.junit.Assert.assertNull(AgentOrchestrator.parseExplicitWebCommand("درباره google.com توضیح بده"))
@@ -74,7 +83,7 @@ class Test_AgentOrchestrator {
                 data = mapOf("url" to url), previewHtml = html))
         val battery = FakeTool("sys_battery_status", ToolCategory.SYSTEM, RiskLevel.LOW)
         val agent = AgentOrchestrator(this, ToolRegistry(listOf(web, battery)))
-        agent.startTask("سایت google.com رو باز کن", AppLanguage.FA, "offline")
+        agent.startTask("سایت گوگل دات کام رو باز کن", AppLanguage.FA, "offline")
         runCurrent()
         assertEquals(AgentLifecycleState.WAITING_APPROVAL, agent.state.value.lifecycle)
         assertEquals(0, web.calls)
@@ -239,9 +248,10 @@ class Test_AgentOrchestrator {
 
 class Test_ChatToolRouter {
     @Test fun onlyExplicitUserInputCreatesSafePlans() {
-        val web = com.example.novaaiagent.agent.ChatToolRouter.candidates("سایت google.com رو باز کن").single()
+        val web = com.example.novaaiagent.agent.ChatToolRouter.candidates("سایت گوگل دات کام رو باز کن").single()
         assertEquals("OPEN_WEB", web.choiceId)
         assertEquals("https://google.com", web.input.params["url"])
+        assertTrue(com.example.novaaiagent.agent.ChatToolRouter.candidates("سایت ناشناخته دات کام رو باز کن").isEmpty())
         val search = com.example.novaaiagent.agent.ChatToolRouter.candidates("در گوگل جستجو کن Kotlin Compose").single()
         assertEquals("SEARCH_WEB", search.choiceId)
         assertEquals("https://www.google.com/search?q=Kotlin+Compose", search.input.params["url"])

@@ -518,27 +518,74 @@ class AgentOrchestrator(
     companion object {
         data class ExplicitWebCommand(val url: String?)
 
+        // Deterministic pronunciations, not a model-generated address or a lookup on guessed names.
+        private val spokenLabels = mapOf(
+            "گوگل" to "google", "یوتیوب" to "youtube", "یو تیوب" to "youtube",
+            "گیت هاب" to "github", "گیتهاب" to "github", "چت جی پی تی" to "chatgpt",
+            "ویکی پدیا" to "wikipedia", "ویکیپدیا" to "wikipedia",
+            "کام" to "com", "کوم" to "com", "نت" to "net", "اورگ" to "org", "ارگ" to "org",
+            "آی آر" to "ir", "ای آر" to "ir", "آی او" to "io", "ای او" to "io",
+            "آی انفو" to "info", "اینفو" to "info", "دِو" to "dev", "دیو" to "dev",
+            "دبلیو دبلیو دبلیو" to "www"
+        )
+        private val namedSites = mapOf(
+            "گوگل" to "google.com", "google" to "google.com",
+            "یوتیوب" to "youtube.com", "یو تیوب" to "youtube.com", "youtube" to "youtube.com",
+            "گیت هاب" to "github.com", "گیتهاب" to "github.com", "github" to "github.com",
+            "چت جی پی تی" to "chatgpt.com", "chatgpt" to "chatgpt.com",
+            "ویکی پدیا" to "wikipedia.org", "ویکیپدیا" to "wikipedia.org", "wikipedia" to "wikipedia.org"
+        )
+
+        private fun normalizeSpokenText(text: String) = text.trim()
+            .replace('\u200c', ' ')
+            .replace(Regex("""\s+"""), " ")
+
+        private fun validateHttpsTarget(raw: String): String? {
+            if (raw.any { it.isWhitespace() || it == '\\' || it.isISOControl() }) return null
+            val candidate = if (raw.contains("://")) raw else "https://$raw"
+            val uri = runCatching { java.net.URI(candidate) }.getOrNull() ?: return null
+            if (!uri.scheme.equals("https", ignoreCase = true) || uri.host?.contains('.') != true ||
+                uri.rawUserInfo != null || uri.port !in -1..65535) return null
+            return uri.toASCIIString()
+        }
+
+        /** Accept arbitrary written ASCII HTTPS domains and spoken separators. Known Persian names
+         * are normalized locally. Unknown phonetic labels remain unresolved instead of guessing. */
+        private fun normalizeWebTarget(target: String): String? {
+            validateHttpsTarget(target)?.let { return it }
+            if (target.contains("://") || target.contains('@') || target.contains('/') ||
+                target.contains('\\') || target.contains(':') || target.any { it.isISOControl() }) return null
+            val normalized = normalizeSpokenText(target).replace('ي', 'ی').replace('ك', 'ک').lowercase(Locale.ROOT)
+            namedSites[normalized]?.let { return validateHttpsTarget(it) }
+            val host = normalized.replace(Regex("""\s+(?:دات|نقطه|dot)\s+""", RegexOption.IGNORE_CASE), ".")
+                .replace(Regex("""\s*\.\s*"""), ".")
+            val labels = host.split('.')
+            if (labels.size < 2) return null
+            val asciiLabels = labels.map { label ->
+                val translated = spokenLabels[label.trim()] ?: label.trim()
+                if (!Regex("""[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?""").matches(translated)) return null
+                translated
+            }
+            return validateHttpsTarget(asciiLabels.joinToString("."))
+        }
+
         /** Narrow direct commands from user input only. Never execute URLs found in model output. */
         fun parseExplicitWebCommand(text: String): ExplicitWebCommand? {
-            val command = text.trim().replace('\u200c', ' ').replace(Regex("""\s+"""), " ")
-                .trimEnd('!', '؟', '?', '،', '؛')
+            val command = normalizeSpokenText(text).trimEnd('!', '؟', '?', '،', '؛')
             val patterns = listOf(
-                Regex("""^(?:لطفا[ً]? )?(?:سایت |وب سایت |وبسایت )?(\S+) (?:رو |را )?باز کن$""", RegexOption.IGNORE_CASE),
-                Regex("""^(?:لطفا[ً]? )?باز کن (?:سایت |وب سایت |وبسایت )?(\S+)$""", RegexOption.IGNORE_CASE),
-                Regex("""^(?:please )?(?:open|visit) (?:the )?(?:website )?(\S+)$""", RegexOption.IGNORE_CASE)
+                Regex("""^(?:لطفا[ً]? )?(?:سایت |سايت |وب سایت |وبسایت |صفحه وب |آدرس )?(.+?)(?: (?:رو|را))? باز (?:کن|بکن)$""", RegexOption.IGNORE_CASE),
+                Regex("""^(?:لطفا[ً]? )?باز (?:کن|بکن) (?:سایت |وب سایت |وبسایت |صفحه وب )?(.+)$""", RegexOption.IGNORE_CASE),
+                Regex("""^(?:لطفا[ً]? )?(?:برو به|برو توی|برو تو|برو داخل) (?:سایت |وب سایت |وبسایت )?(.+)$""", RegexOption.IGNORE_CASE),
+                Regex("""^(?:لطفا[ً]? )?وارد (?:سایت |وب سایت |وبسایت )?(.+?) شو$""", RegexOption.IGNORE_CASE),
+                Regex("""^(?:please )?(?:open|visit|go to) (?:the )?(?:website )?(.+)$""", RegexOption.IGNORE_CASE)
             )
-            val target = patterns.firstNotNullOfOrNull { it.matchEntire(command)?.groupValues?.get(1) } ?: return null
-            // Without a domain, avoid capturing unrelated commands like "دوربین رو باز کن".
-            if (!target.contains('.') && !target.contains("://")) {
-                return if (command.contains("سایت") || command.contains("website", ignoreCase = true)) ExplicitWebCommand(null) else null
-            }
-            if (target.any { it.isWhitespace() || it == '\\' || it.isISOControl() }) return ExplicitWebCommand(null)
-            val candidate = if (target.contains("://")) target else "https://$target"
-            val uri = runCatching { java.net.URI(candidate) }.getOrNull()
-            val valid = uri != null && uri.scheme.equals("https", ignoreCase = true) &&
-                uri.host?.contains('.') == true && uri.rawUserInfo == null &&
-                uri.port in -1..65535
-            return ExplicitWebCommand(if (valid) uri?.toASCIIString() else null)
+            val target = patterns.firstNotNullOfOrNull { it.matchEntire(command)?.groupValues?.get(1) }?.trim() ?: return null
+            val normalized = normalizeWebTarget(target)
+            val siteCue = Regex("""(?:^| )(?:سایت|سايت|وبسایت|وب سایت|صفحه وب|website)(?: |$)""", RegexOption.IGNORE_CASE).containsMatchIn(command)
+            val addressCue = target.contains('.') || target.contains("://") ||
+                Regex("""(?:^| )(?:دات|نقطه|dot)(?: |$)""", RegexOption.IGNORE_CASE).containsMatchIn(target)
+            // Do not turn unrelated commands, educational examples or unknown guessed URLs into browser actions.
+            return if (normalized != null || siteCue || addressCue) ExplicitWebCommand(normalized) else null
         }
 
         fun extractHttpsUrl(text: String): String? {
