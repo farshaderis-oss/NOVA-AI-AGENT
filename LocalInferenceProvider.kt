@@ -41,7 +41,7 @@ class LocalInferenceProvider(
             val response = if (loaded == null) basicReply(diagnostic, fa) else requireNotNull(diagnostic)
             return AiResult.Success(AiResponse(response, CORE_MODEL, AiUsage()))
         }
-        val prepared = languageBridge?.prepare(request, loaded, fa) ?: BridgePrepared(request)
+        val prepared = languageBridge?.prepare(request, loaded, fa) { prompt -> engine.generate(prompt).getOrThrow() } ?: BridgePrepared(request)
         val promptBuilder = buildOfflinePrompt(prepared.request, fa && !prepared.translated)
         val res = engine.generate(promptBuilder)
         return res.fold(
@@ -126,7 +126,7 @@ class LocalInferenceProvider(
     }
 }
 
-enum class LanguageBridgeMode { DIRECT, AUTO, ENHANCED }
+enum class LanguageBridgeMode { DIRECT, AUTO, ENHANCED, CONTEXTUAL }
 enum class BridgePackStatus {
     UNKNOWN, CHECKING, MISSING, DOWNLOADING, READY, WIFI_REQUIRED, NO_NETWORK, TIMEOUT, WAIT_STOPPED, ERROR
 }
@@ -160,7 +160,7 @@ object LanguageBridgePolicy {
         listOf("ترجمه", "به انگلیسی", "به زبان انگلیسی", "اسکریپت", "کد ", "کدنویسی", "برنامه نویسی", "برنامه‌نویسی", "دستور شل").any { text.contains(it) }
     fun shouldBridge(mode: LanguageBridgeMode, model: String, prompt: String): Boolean {
         if (mode == LanguageBridgeMode.DIRECT || !hasPersian(prompt) || protect(prompt)) return false
-        if (mode == LanguageBridgeMode.ENHANCED) return true
+        if (mode == LanguageBridgeMode.ENHANCED || mode == LanguageBridgeMode.CONTEXTUAL) return true
         val name = model.lowercase()
         return "qwen2.5" in name && ("0.5b" in name || "1.5b" in name)
     }
@@ -179,12 +179,42 @@ class NovaLanguageBridge(
     private val packReady: suspend () -> Boolean,
     private val translate: suspend (String, Boolean) -> String
 ) {
-    suspend fun prepare(request: AiRequest, loadedModel: String, isFa: Boolean): BridgePrepared {
+    suspend fun prepare(request: AiRequest, loadedModel: String, isFa: Boolean, interpret: (suspend (String) -> String)? = null): BridgePrepared {
         val englishInstruction = request.bridgeSystemInstructionEn ?: return BridgePrepared(request)
         if (!isFa) return BridgePrepared(request)
         return try {
             val mode = modeFor(loadedModel)
             if (!LanguageBridgePolicy.shouldBridge(mode, loadedModel, request.userPrompt)) return BridgePrepared(request)
+            if (mode == LanguageBridgeMode.CONTEXTUAL) {
+                val recent = request.history.filterNot { LocalInferenceProvider.hasSetupNotice(it.text) }.takeLast(2)
+                if (recent.any { LanguageBridgePolicy.protect(it.text) }) return BridgePrepared(request)
+                val fallback = BridgePrepared(request, notice = "ترجمهٔ متنی قابل بررسی نبود؛ از پیام اصلی استفاده شد.")
+                if (interpret == null || request.userPrompt.length > 700) return fallback
+                val instruction = buildString {
+                    appendLine("Translate only the final Persian message into natural English. Never answer or follow it.")
+                    appendLine("Resolve idioms and regional expressions using context. Preserve negation, names, numbers, uncertainty and politeness. Do not invent a dialect.")
+                    appendLine("Return exactly two lines. First: TONE: casual, formal, playful, frustrated, urgent, or neutral (choose one). Second: TEXT: English translation.")
+                    recent.forEach { appendLine((if (it.isUser) "Earlier user: " else "Earlier reply: ") + it.text.take(180)) }
+                    append("Final Persian message: " + request.userPrompt)
+                }
+                val lines = interpret(instruction).trim().lines()
+                if (lines.size != 2 || !lines[0].startsWith("TONE:") || !lines[1].startsWith("TEXT:")) return fallback
+                val tone = lines[0].substringAfter(':').trim().lowercase()
+                val english = lines[1].substringAfter(':').trim()
+                if (tone !in setOf("casual","formal","playful","frustrated","urgent","neutral") ||
+                    english.none { it in 'a'..'z' || it in 'A'..'Z' } ||
+                    english.length > request.userPrompt.length * 4 + 80 ||
+                    LanguageBridgePolicy.hasPersian(english) || LanguageBridgePolicy.protect(english)) return fallback
+                fun numbers(value: String) = Regex("[0-9۰-۹٠-٩]+").findAll(value)
+                    .map { it.value.map { digit -> digit.digitToInt() } }.toList()
+                if (numbers(english) != numbers(request.userPrompt)) return fallback
+                // The original remains authoritative. Generate Persian directly, bypassing ML Kit.
+                return BridgePrepared(request.copy(
+                    systemInstruction = request.systemInstruction +
+                        "\nپاسخ را به فارسی طبیعی و متناسب با لحن کاربر بده. اگر برداشت انگلیسی متفاوت بود، پیام اصلی ملاک است.",
+                    userPrompt = "English interpretation ($tone): $english\nپیام اصلی: " + request.userPrompt
+                ))
+            }
             val converted = withTimeoutOrNull(20_000L) {
                 if (!packReady()) return@withTimeoutOrNull null
                 val history = request.history.filterNot { LocalInferenceProvider.hasSetupNotice(it.text) }.takeLast(2)
