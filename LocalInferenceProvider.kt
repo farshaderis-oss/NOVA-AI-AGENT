@@ -28,13 +28,13 @@ class LocalInferenceProvider(
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                return AiResult.Failure(500, "خواندن وضعیت دستگاه ناموفق بود.", "Device diagnostic failed.")
+                return AiResult.Failure(
+                    500,
+                    basicReply("خواندن وضعیت دستگاه ناموفق بود.", true),
+                    basicReply("Device diagnostic failed.", false)
+                )
             }
-            val response = diagnostic ?: if (fa) {
-                "نوا کور در حالت پایه آفلاین فعال است. می‌توانم وضعیت باتری، دستگاه و اتصال شبکه را بخوانم. برای چت آزاد و تحلیل، یک مدل سازگار را از بخش مدل‌های آفلاین بارگذاری کنید. هیچ درخواست خارجی ارسال نشد."
-            } else {
-                "NOVA Core is active in basic offline mode. I can read battery, device and network status. Load a compatible model in Local Models for general chat and analysis. No external request was sent."
-            }
+            val response = basicReply(diagnostic, fa)
             return AiResult.Success(AiResponse(response, CORE_MODEL, AiUsage()))
         }
         val promptBuilder = buildString {
@@ -82,5 +82,17 @@ class LocalInferenceProvider(
     }
     companion object {
         const val CORE_MODEL = "nova-core-basic"
+        private const val SETUP_FA = "هستهٔ زبانی نوا هنوز بارگذاری نشده است. برای پاسخ‌گویی کامل، مدل Gemma 3 1B IT را دانلود کنید؛ سپس فایل .task را در مدل‌های آفلاین وارد و بارگذاری کنید."
+        private const val SETUP_EN = "NOVA's language model is not loaded yet. For full chat, download Gemma 3 1B IT, then import and load the .task file in Offline Models."
+
+        // The localized notice is persisted with the reply, so setup actions survive
+        // a restart even when the in-memory model metadata is no longer available.
+        fun basicReply(diagnostic: String?, isFa: Boolean): String {
+            val notice = if (isFa) SETUP_FA else SETUP_EN
+            return listOfNotNull(diagnostic?.takeIf { it.isNotBlank() }, notice).joinToString("\n\n")
+        }
+
+        fun hasSetupNotice(reply: String): Boolean =
+            reply.endsWith(SETUP_FA) || reply.endsWith(SETUP_EN)
     }
 }

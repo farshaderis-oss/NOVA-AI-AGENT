@@ -126,6 +126,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.data.NovaStateHolder
+import com.example.novaaiagent.core.ai.LocalInferenceProvider
+import com.example.novaaiagent.platform.localai.ModelDownloadValidator
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
@@ -183,6 +185,10 @@ fun ChatScreen(
     val liveMonitor by stateHolder.liveMonitor.collectAsStateWithLifecycle()
     val isSending by stateHolder.isSendingMessage.collectAsStateWithLifecycle()
     val localStatus by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
+    val localModelCatalog by stateHolder.localModelCatalog.collectAsStateWithLifecycle()
+    val coreDownloadPage = localModelCatalog.firstOrNull {
+        it.id == ModelDownloadValidator.DEFAULT_GEMMA3_MODEL_ID && it.isMediaPipeDirect
+    }?.downloadUrl
     val voiceAvailability by stateHolder.voiceAvailability.collectAsStateWithLifecycle()
     val capabilities = stateHolder.chatCapabilities(settings, localStatus.loadedModelName != null, voiceAvailability)
     LaunchedEffect(settings.aiProvider, settings.language) {
@@ -885,6 +891,33 @@ fun ChatScreen(
                     items(items = messages, key = { message: ChatMessage -> message.id }) { message: ChatMessage ->
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ChatBubble(message = message)
+                            if (!message.isUser &&
+                                settings.aiProvider == "local_mediapipe" &&
+                                localStatus.loadedModelName == null &&
+                                LocalInferenceProvider.hasSetupNotice(message.text)
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(start = 44.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    coreDownloadPage?.let { url ->
+                                        OutlinedButton(
+                                            onClick = {
+                                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                                                    .onFailure {
+                                                        Toast.makeText(context, if (isFa) "باز کردن لینک دانلود ممکن نشد." else "Could not open download link.", Toast.LENGTH_LONG).show()
+                                                    }
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(if (isFa) "دانلود هسته (۵۵۵ مگابایت)" else "Download core (555 MB)")
+                                        }
+                                    }
+                                    Button(onClick = onOpenLocalModels, modifier = Modifier.fillMaxWidth()) {
+                                        Text(if (isFa) "وارد کردن و فعال‌سازی هسته" else "Import and activate core")
+                                    }
+                                }
+                            }
                             message.reportUrl?.let { url ->
                                 NovaFinalReportCard(url, message.reportHtml, message.reportImage, isFa, onOpenBrowser = { onOpenReportWeb(url) })
                             }
