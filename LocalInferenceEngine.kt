@@ -1,6 +1,15 @@
 package com.example.novaaiagent.platform.localai
 
 import android.app.ActivityManager
+import com.example.novaaiagent.core.ai.BridgePackStatus
+import com.google.mlkit.common.model.DownloadConditions
+import com.google.mlkit.common.model.RemoteModelManager
+import com.google.mlkit.nl.translate.TranslateLanguage
+import com.google.mlkit.nl.translate.TranslateRemoteModel
+import com.google.mlkit.nl.translate.Translation
+import com.google.mlkit.nl.translate.TranslatorOptions
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.tasks.await
 import android.content.Context
 import android.net.Uri
 import android.os.Build
@@ -427,6 +436,55 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
                     session.close()
                 }
             }
+        }
+    }
+}
+
+/** ML Kit uses a downloaded Persian language pack; English is the built-in pivot. */
+class MlKitLanguageBridge {
+    private val mutex = Mutex()
+    private val _status = MutableStateFlow(BridgePackStatus.UNKNOWN)
+    val status = _status.asStateFlow()
+    private fun model() = TranslateRemoteModel.Builder(TranslateLanguage.PERSIAN).build()
+    suspend fun ready(): Boolean = mutex.withLock {
+        try {
+            val ready = RemoteModelManager.getInstance().isModelDownloaded(model()).await()
+            _status.value = if (ready) BridgePackStatus.READY else BridgePackStatus.MISSING
+            ready
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            _status.value = BridgePackStatus.ERROR
+            false
+        }
+    }
+
+    // Only called by the explicit download button; normal chat never downloads a model.
+    suspend fun download() = mutex.withLock {
+        _status.value = BridgePackStatus.DOWNLOADING
+        try {
+            val manager = RemoteModelManager.getInstance()
+            manager.download(model(), DownloadConditions.Builder().requireWifi().build()).await()
+            _status.value = if (manager.isModelDownloaded(model()).await()) BridgePackStatus.READY else BridgePackStatus.ERROR
+        } catch (cancelled: CancellationException) {
+            _status.value = BridgePackStatus.UNKNOWN
+            throw cancelled
+        } catch (_: Exception) {
+            _status.value = BridgePackStatus.ERROR
+        }
+    }
+
+    suspend fun translate(text: String, toEnglish: Boolean): String {
+        check(ready()) { "Translation pack not installed" }
+        val options = TranslatorOptions.Builder()
+            .setSourceLanguage(if (toEnglish) TranslateLanguage.PERSIAN else TranslateLanguage.ENGLISH)
+            .setTargetLanguage(if (toEnglish) TranslateLanguage.ENGLISH else TranslateLanguage.PERSIAN)
+            .build()
+        val client = Translation.getClient(options)
+        try {
+            return client.translate(text).await()
+        } finally {
+            client.close()
         }
     }
 }

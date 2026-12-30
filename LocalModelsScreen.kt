@@ -38,6 +38,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import com.example.novaaiagent.core.ai.LanguageBridgeMode
+import com.example.novaaiagent.core.ai.BridgePackStatus
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -88,6 +91,8 @@ fun LocalModelsScreen(
             }
     }
     val status by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
+    val bridgeStatus by stateHolder.languageBridgeStatus.collectAsStateWithLifecycle()
+    val bridgeModes by stateHolder.languageBridgeModes.collectAsStateWithLifecycle()
     val poolModels by stateHolder.localModelCatalog.collectAsStateWithLifecycle()
     val scannedFiles by stateHolder.localModels.collectAsStateWithLifecycle()
     val ramKillNote by stateHolder.ramKillNotice.collectAsStateWithLifecycle()
@@ -195,6 +200,58 @@ fun LocalModelsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                         )
+                    }
+                }
+            }
+
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("NOVA Language Bridge", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(if (isFa) "ترجمهٔ فارسی ↔ انگلیسی روی گوشی برای مدل‌های آفلاین؛ ممکن است خطا یا تأخیر اضافه کند." else "On-device Persian ↔ English for offline models; may introduce errors or latency.")
+                        Text(if (isFa) "ترجمه توسط Google Translate (ML Kit) انجام می‌شود. متن و پاسخ روی دستگاه پردازش می‌شوند؛ SDK ممکن است اطلاعات آماری عملکرد و به‌روزرسانی‌ها را با گوگل تبادل کند." else "Powered by Google Translate (ML Kit). Text and output are processed on-device; the SDK may exchange usage metrics and updates with Google.",
+                            style = MaterialTheme.typography.bodySmall)
+                        val packLabel = when (bridgeStatus) {
+                            BridgePackStatus.UNKNOWN -> if (isFa) "وضعیت بسته هنوز بررسی نشده" else "Pack not checked"
+                            BridgePackStatus.MISSING -> if (isFa) "بستهٔ فارسی نصب نیست" else "Persian pack missing"
+                            BridgePackStatus.DOWNLOADING -> if (isFa) "در حال دریافت بستهٔ ترجمه…" else "Downloading translation pack…"
+                            BridgePackStatus.READY -> if (isFa) "بسته آماده است" else "Pack ready"
+                            BridgePackStatus.ERROR -> if (isFa) "بررسی یا دریافت بسته ناموفق بود" else "Pack check or download failed"
+                        }
+                        Text(packLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (bridgeStatus == BridgePackStatus.DOWNLOADING) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        else {
+                            OutlinedButton(onClick = { stateHolder.refreshLanguageBridge() }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (isFa) "بررسی بسته" else "Check pack")
+                            }
+                            if (bridgeStatus != BridgePackStatus.READY) Button(onClick = { stateHolder.downloadLanguageBridge() }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (isFa) "دانلود مترجم گوگل (فقط وای‌فای)" else "Download Google Translate pack (Wi-Fi only)")
+                            }
+                        }
+                        val activeModel = status.loadedModelName
+                        if (activeModel == null) {
+                            Text(if (isFa) "برای تنظیم حالت، ابتدا یک مدل زبانی را فعال کن." else "Activate a language model to select its mode.")
+                        } else {
+                            Text(activeModel, style = MaterialTheme.typography.labelSmall)
+                            LanguageBridgeMode.entries.forEach { mode ->
+                                val label = when (mode) {
+                                    LanguageBridgeMode.DIRECT -> if (isFa) "فارسی مستقیم (بدون مترجم)" else "Direct Persian (no translation)"
+                                    LanguageBridgeMode.AUTO -> if (isFa) "خودکار (مدل‌ کوچک Qwen 2.5)" else "Auto (small Qwen 2.5)"
+                                    LanguageBridgeMode.ENHANCED -> if (isFa) "فارسی تقویت‌شده (ترجمه با گوگل)" else "Enhanced Persian (Translate with Google)"
+                                }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    RadioButton(selected = (bridgeModes[activeModel] ?: LanguageBridgeMode.DIRECT) == mode,
+                                        onClick = { stateHolder.setLanguageBridgeMode(activeModel, mode) })
+                                    Text(label)
+                                }
+                            }
+                        }
+                        Text(if (isFa) "دستورهای فنی و ابزارهای واقعی بدون ترجمه اجرا می‌شوند. حالت مستقیم پیش‌فرض است." else "Technical requests and real tools bypass translation. Direct mode is the default.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }

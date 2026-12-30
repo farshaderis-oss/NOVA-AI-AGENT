@@ -15,6 +15,9 @@
 
 - **Agent web reports:** the live status/preview floats under the crystal; completed reports are saved in their originating conversation with bounded local image/HTML previews and an explicit Open Browser action. Snapshot HTML is rendered with scripts, network, and file access disabled; it is not a full remote browser recording.
 
+## NOVA Language Bridge
+Optional Persian–English on-device translation in local model chat, powered by Google Translate via ML Kit ([translation documentation](https://developers.google.com/ml-kit/language/translation), [Google Translate](https://translate.google.com/)). Direct mode is default; Auto enables the bridge for supported small Qwen 2.5 models and Enhanced attempts it for other loaded MediaPipe models. The Persian language pack must be explicitly downloaded on Wi-Fi; requests do not trigger downloads. Tool commands, code, URLs and technical tokens bypass translation. Text and translated outputs are processed on-device; the ML Kit SDK may contact Google for updates and send usage/performance metrics ([ML Kit privacy](https://developers.google.com/ml-kit/terms)). Translation may introduce errors, so accuracy and latency require real-device comparisons.
+
 ## Known Limitations
 - The repository uses an intentional Root-flat source archive. `.github/workflows/android.yml` reconstructs the Android module layout before invoking Gradle; the flat filenames are not, by themselves, a project-structure defect.
 - Final Gradle compilation, Android Lint, and physical-device testing (including Xiaomi HyperOS) have not been executed in this review environment. The GitHub Actions workflow is the authoritative build path.

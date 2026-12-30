@@ -1,9 +1,12 @@
 package com.example.novaaiagent.core.ai
 
 import com.example.novaaiagent.platform.localai.LocalInferenceEngine
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 class LocalInferenceProvider(
     private val engine: LocalInferenceEngine,
+    private val languageBridge: NovaLanguageBridge? = null,
     private val diagnostics: suspend (String, Boolean) -> String? = { _, _ -> null }
 ) : AiProvider {
 
@@ -38,13 +41,14 @@ class LocalInferenceProvider(
             val response = if (loaded == null) basicReply(diagnostic, fa) else requireNotNull(diagnostic)
             return AiResult.Success(AiResponse(response, CORE_MODEL, AiUsage()))
         }
-        val promptBuilder = buildOfflinePrompt(request, fa)
+        val prepared = languageBridge?.prepare(request, loaded, fa) ?: BridgePrepared(request)
+        val promptBuilder = buildOfflinePrompt(prepared.request, fa && !prepared.translated)
         val res = engine.generate(promptBuilder)
         return res.fold(
             onSuccess = { text ->
                 AiResult.Success(
                     AiResponse(
-                        text = readableReply(text, fa),
+                        text = languageBridge?.complete(prepared, readableReply(text, fa)) ?: readableReply(text, fa),
                         model = loaded,
                         usage = AiUsage(
                             promptTokens = GeminiApiProvider.estimateTokens(promptBuilder),
@@ -119,5 +123,111 @@ class LocalInferenceProvider(
         fun hasSetupNotice(reply: String): Boolean =
             reply.endsWith(SETUP_FA) || reply.endsWith(SETUP_EN) ||
                 reply.endsWith(OLD_SETUP_FA) || reply.endsWith(OLD_SETUP_EN)
+    }
+}
+
+enum class LanguageBridgeMode { DIRECT, AUTO, ENHANCED }
+enum class BridgePackStatus { UNKNOWN, MISSING, DOWNLOADING, READY, ERROR }
+
+object LanguageBridgePolicy {
+    const val ATTRIBUTION = "Powered by Google Translate (ML Kit)"
+    private val persian = Regex("[\u0600-\u06FF]")
+    // Conservatively bypass technical requests; never pass translated commands to tools.
+    private val protected = Regex("""\x60|https?://|www\.|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b[0-9a-f]{0,4}:[0-9a-f:]{2,}\b|\b(?:[a-f0-9]{2}:){5}[a-f0-9]{2}\b|[A-Za-z]:\\|(?:^|\s)/[A-Za-z]|[{}<>]|[A-Za-z_]+\s*\(|\b(?i:adb|sudo|chmod|iptables|curl|ssh|ping|ipconfig|ifconfig|nslookup|traceroute|gradle|kubectl|docker|git|rm|mkdir|ls|cat|systemctl|apt|powershell|bash)\b|\b[A-Z]{2,}\b""")
+    fun hasPersian(text: String) = persian.containsMatchIn(text)
+    fun protect(text: String) = protected.containsMatchIn(text) ||
+        listOf("ترجمه", "به انگلیسی", "به زبان انگلیسی", "اسکریپت", "کد ", "کدنویسی", "برنامه نویسی", "برنامه‌نویسی", "دستور شل").any { text.contains(it) }
+    fun shouldBridge(mode: LanguageBridgeMode, model: String, prompt: String): Boolean {
+        if (mode == LanguageBridgeMode.DIRECT || !hasPersian(prompt) || protect(prompt)) return false
+        if (mode == LanguageBridgeMode.ENHANCED) return true
+        val name = model.lowercase()
+        return "qwen2.5" in name && ("0.5b" in name || "1.5b" in name)
+    }
+    fun stripAttribution(text: String) = text.removeSuffix("\n\n$ATTRIBUTION")
+}
+
+data class BridgePrepared(
+    val request: AiRequest,
+    val translated: Boolean = false,
+    val notice: String? = null
+)
+
+/** Translation happens before language inference, never before deterministic diagnostics. */
+class NovaLanguageBridge(
+    private val modeFor: suspend (String) -> LanguageBridgeMode,
+    private val packReady: suspend () -> Boolean,
+    private val translate: suspend (String, Boolean) -> String
+) {
+    suspend fun prepare(request: AiRequest, loadedModel: String, isFa: Boolean): BridgePrepared {
+        val englishInstruction = request.bridgeSystemInstructionEn ?: return BridgePrepared(request)
+        if (!isFa) return BridgePrepared(request)
+        return try {
+            val mode = modeFor(loadedModel)
+            if (!LanguageBridgePolicy.shouldBridge(mode, loadedModel, request.userPrompt)) return BridgePrepared(request)
+            val converted = withTimeoutOrNull(20_000L) {
+                if (!packReady()) return@withTimeoutOrNull null
+                val history = request.history.filterNot { LocalInferenceProvider.hasSetupNotice(it.text) }.takeLast(2)
+                if (history.any { LanguageBridgePolicy.protect(LanguageBridgePolicy.stripAttribution(it.text)) }) {
+                    return@withTimeoutOrNull BridgePrepared(request)
+                }
+                val prompt = translate(request.userPrompt, true).trim()
+                if (prompt.isBlank() || LanguageBridgePolicy.hasPersian(prompt)) return@withTimeoutOrNull null
+                val translatedHistory = history.map { msg ->
+                    val clean = LanguageBridgePolicy.stripAttribution(msg.text)
+                    val value = if (LanguageBridgePolicy.hasPersian(clean)) translate(clean, true) else clean
+                    if (value.isBlank()) return@withTimeoutOrNull null
+                    msg.copy(text = value)
+                }
+                BridgePrepared(
+                    request.copy(
+                        systemInstruction = "$englishInstruction Answer only in English for local translation.",
+                        history = translatedHistory,
+                        userPrompt = prompt
+                    ),
+                    translated = true
+                )
+            }
+            converted ?: BridgePrepared(request, notice = "مترجم آفلاین آماده نبود؛ پاسخ با مدل فارسی مستقیم تولید شد.")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            BridgePrepared(request, notice = "مترجم آفلاین در دسترس نبود؛ پاسخ با مدل فارسی مستقیم تولید شد.")
+        }
+    }
+
+    suspend fun complete(prepared: BridgePrepared, raw: String): String {
+        if (!prepared.translated) return listOfNotNull(raw, prepared.notice).joinToString("\n\n")
+        return try {
+            var translatedAny = false
+            var keptTechnical = false
+            var inCode = false
+            val result = withTimeoutOrNull(20_000L) {
+                raw.split('\n').map { line ->
+                    if (line.trimStart().startsWith("```")) {
+                        inCode = !inCode
+                        keptTechnical = true
+                        line
+                    } else if (line.isBlank() || LanguageBridgePolicy.hasPersian(line)) {
+                        line
+                    } else if (inCode || LanguageBridgePolicy.protect(line)) {
+                        keptTechnical = true
+                        line
+                    } else {
+                        val translated = translate(line, false)
+                        if (translated.isBlank()) return@withTimeoutOrNull null
+                        translatedAny = true
+                        translated
+                    }
+                }.joinToString("\n")
+            } ?: return "$raw\n\nترجمهٔ فارسی کامل نشد؛ متن اصلی حفظ شده است."
+            listOfNotNull(result,
+                if (keptTechnical) "بخش‌های فنی بدون ترجمه حفظ شده‌اند." else null,
+                if (translatedAny) LanguageBridgePolicy.ATTRIBUTION else null
+            ).joinToString("\n\n")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            "$raw\n\nترجمهٔ فارسی کامل نشد؛ متن اصلی حفظ شده است."
+        }
     }
 }

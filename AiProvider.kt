@@ -11,7 +11,8 @@ data class AiRequest(
     val history: List<AiMessage>,
     val userPrompt: String,
     val imageBase64: String? = null,
-    val imageMimeType: String = "image/jpeg"
+    val imageMimeType: String = "image/jpeg",
+    val bridgeSystemInstructionEn: String? = null
 )
 
 data class AiUsage(
