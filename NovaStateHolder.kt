@@ -25,6 +25,10 @@ import com.example.novaaiagent.data.local.LocalModelEntity
 import com.example.novaaiagent.platform.localai.LocalEngineStatus
 import com.example.novaaiagent.platform.localai.LocalInferenceEngine
 import com.example.novaaiagent.platform.localai.LocalModelFile
+import com.example.novaaiagent.platform.localai.LocalModelDownloader
+import com.example.novaaiagent.platform.localai.DirectModelCatalog
+import com.example.novaaiagent.platform.localai.ModelDownloadState
+import com.example.novaaiagent.platform.localai.ModelDownloadStatus
 import com.example.novaaiagent.platform.voice.VoiceEngine
 import com.example.novaaiagent.core.security.SecureStorageManager
 import com.example.novaaiagent.core.security.SecurityGuard
@@ -80,7 +84,8 @@ class NovaStateHolder(
     private val onLocalServerBaseUrlChanged: ((String) -> Unit)? = null,
     private val onProviderBaseUrlChanged: ((String, String) -> Unit)? = null,
     private val voiceEngine: VoiceEngine? = null,
-    private val securityGuard: SecurityGuard? = null
+    private val securityGuard: SecurityGuard? = null,
+    private val localModelDownloader: LocalModelDownloader? = null
 ) : ViewModel() {
     private val credentialRepository: ProviderCredentialRepository? = secureStorage?.let(::ProviderCredentialRepository)
 
@@ -122,6 +127,47 @@ class NovaStateHolder(
     private val _emptyLocalModels = MutableStateFlow<List<LocalModelFile>>(emptyList())
     val localModels: StateFlow<List<LocalModelFile>>
         get() = localInferenceEngine?.models ?: _emptyLocalModels
+
+    private val emptyDownloadState = MutableStateFlow(ModelDownloadState())
+    val modelDownloadState: StateFlow<ModelDownloadState> get() = localModelDownloader?.state ?: emptyDownloadState
+    private var modelDownloadJob: Job? = null
+    private val _modelDownloadRunning = MutableStateFlow(false)
+    val modelDownloadRunning = _modelDownloadRunning.asStateFlow()
+
+    fun downloadDirectModel(modelId: String) {
+        val spec = DirectModelCatalog.find(modelId) ?: return
+        val downloader = localModelDownloader ?: return
+        val engine = localInferenceEngine ?: return
+        if (_modelDownloadRunning.value || modelDownloadJob?.isCompleted == false ||
+            !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
+            engine.models.value.any { it.name == spec.fileName }) return
+        _modelDownloadRunning.value = true
+        modelDownloadJob = viewModelScope.launch {
+            try {
+                downloader.downloadModel(
+                    modelId = spec.id, downloadUrl = spec.downloadUrl, fileName = spec.fileName,
+                    expectedSizeBytes = spec.sizeBytes, expectedSha256 = spec.sha256,
+                    onCompleted = { engine.refresh() }
+                )
+            } finally {
+                _modelDownloadRunning.value = false
+            }
+        }
+    }
+
+    fun cancelDirectModelDownload() {
+        modelDownloadJob?.cancel()
+    }
+
+    fun activateDirectModel(modelId: String) {
+        val spec = DirectModelCatalog.find(modelId) ?: return
+        val engine = localInferenceEngine ?: return
+        val file = engine.models.value.firstOrNull { it.name == spec.fileName && it.isMediaPipeCompatible } ?: return
+        if (engine.status.value.isBusy || _modelDownloadRunning.value) return
+        viewModelScope.launch {
+            if (engine.loadModel(file.path)) updateProvider("local_mediapipe")
+        }
+    }
 
     private val messageModelMeta = mutableMapOf<String, Pair<String, Int>>()
 
@@ -1443,7 +1489,14 @@ class NovaStateHolder(
         voiceEngine?.stopSpeaking()
     }
 
-    private fun seedOfflineModelsList(): List<LocalModelEntity> = listOf(
+    private fun seedOfflineModelsList(): List<LocalModelEntity> = DirectModelCatalog.models.map { spec ->
+        LocalModelEntity(
+            id = spec.id, name = spec.name, parametersLabel = spec.parameters + " parameters",
+            sizeLabel = spec.sizeLabel, contextLabel = "1,280 token KV cache",
+            formatBadge = "MediaPipe .task", isMediaPipeDirect = true, downloadUrl = spec.downloadUrl,
+            notesFa = "دانلود مستقیم عمومی، بررسی SHA-256", notesEn = "Public direct download, SHA-256 verified"
+        )
+    } + listOf(
         LocalModelEntity(
             id = "gemma3-1b-it-mediapipe",
             name = "Gemma 3 1B IT",
@@ -1744,7 +1797,8 @@ class NovaStateHolder(
             onLocalServerBaseUrlChanged: ((String) -> Unit)? = null,
             onProviderBaseUrlChanged: ((String, String) -> Unit)? = null,
             voiceEngine: VoiceEngine? = null,
-            securityGuard: SecurityGuard? = null
+            securityGuard: SecurityGuard? = null,
+            localModelDownloader: LocalModelDownloader? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1759,7 +1813,8 @@ class NovaStateHolder(
                     onLocalServerBaseUrlChanged = onLocalServerBaseUrlChanged,
                     onProviderBaseUrlChanged = onProviderBaseUrlChanged,
                     voiceEngine = voiceEngine,
-                    securityGuard = securityGuard
+                    securityGuard = securityGuard,
+                    localModelDownloader = localModelDownloader
                 ) as T
             }
         }
