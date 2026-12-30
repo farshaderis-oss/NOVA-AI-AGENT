@@ -130,6 +130,9 @@ class NovaStateHolder(
 
     private val emptyDownloadState = MutableStateFlow(ModelDownloadState())
     val modelDownloadState: StateFlow<ModelDownloadState> get() = localModelDownloader?.state ?: emptyDownloadState
+    private val emptyPartialDownloads = MutableStateFlow<Map<String, Long>>(emptyMap())
+    val partialModelDownloads: StateFlow<Map<String, Long>>
+        get() = localModelDownloader?.partialDownloads ?: emptyPartialDownloads
     private var modelDownloadJob: Job? = null
     private val _modelDownloadRunning = MutableStateFlow(false)
     val modelDownloadRunning = _modelDownloadRunning.asStateFlow()

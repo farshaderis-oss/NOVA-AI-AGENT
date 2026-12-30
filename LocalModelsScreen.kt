@@ -60,6 +60,7 @@ import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.platform.localai.DirectModelCatalog
 import com.example.novaaiagent.platform.localai.DirectModelSpec
 import com.example.novaaiagent.platform.localai.ModelDownloadStatus
+import com.example.novaaiagent.platform.localai.ModelDownloadValidator
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.ui.theme.NovaBlue
 import com.example.novaaiagent.ui.theme.NovaGreen
@@ -473,6 +474,8 @@ fun DirectModelControls(
 ) {
     val download by stateHolder.modelDownloadState.collectAsStateWithLifecycle()
     val running by stateHolder.modelDownloadRunning.collectAsStateWithLifecycle()
+    val partialDownloads by stateHolder.partialModelDownloads.collectAsStateWithLifecycle()
+    val savedBytes = partialDownloads[spec.id] ?: 0L
     val status by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
     val models by stateHolder.localModels.collectAsStateWithLifecycle()
     val localFile = models.firstOrNull { it.name == spec.fileName && it.isMediaPipeCompatible }
@@ -496,7 +499,7 @@ fun DirectModelControls(
                 style = MaterialTheme.typography.bodySmall
             )
             OutlinedButton(onClick = stateHolder::cancelDirectModelDownload, modifier = Modifier.fillMaxWidth()) {
-                Text(if (isFa) "لغو دانلود" else "Cancel download")
+                Text(if (isFa) "توقف دانلود" else "Pause download")
             }
         } else if (localFile != null) {
             Button(
@@ -527,12 +530,25 @@ fun DirectModelControls(
                 } else if (isFa) status.messageFa else status.messageEn, style = MaterialTheme.typography.bodySmall)
             }
         } else {
+            if (savedBytes > 0L) {
+                val percent = ModelDownloadValidator.computePercent(savedBytes, spec.sizeBytes)
+                LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+                Text(
+                    if (isFa) "ذخیره‌شده: ${savedBytes / 1_000_000L} MB • $percent٪"
+                    else "Saved: ${savedBytes / 1_000_000L} MB • $percent%",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
             Button(
                 onClick = { stateHolder.downloadDirectModel(spec.id) },
                 enabled = !running && !status.isBusy && status.isArm64Supported,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(if (isFa) "دانلود ${spec.name} • ${spec.sizeLabel}" else "Download ${spec.name} • ${spec.sizeLabel}")
+                Text(if (savedBytes > 0L) {
+                    if (isFa) "ادامهٔ دانلود" else "Resume download"
+                } else {
+                    if (isFa) "دانلود ${spec.name} • ${spec.sizeLabel}" else "Download ${spec.name} • ${spec.sizeLabel}"
+                })
             }
             if (download.modelId == spec.id && !running &&
                 download.status in setOf(ModelDownloadStatus.FAILED, ModelDownloadStatus.AUTH_REQUIRED, ModelDownloadStatus.CANCELLED)) {

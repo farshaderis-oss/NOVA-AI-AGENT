@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -137,11 +138,12 @@ object ModelDownloadValidator {
         return digest.joinToString("") { String.format(Locale.US, "%02x", it) }
     }
 
-    fun sha256File(file: File): String {
+    fun sha256File(file: File, checkCancelled: () -> Unit = {}): String {
         val md = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
         FileInputStream(file).use { input ->
             while (true) {
+                checkCancelled()
                 val read = input.read(buffer)
                 if (read <= 0) break
                 md.update(buffer, 0, read)
@@ -151,42 +153,62 @@ object ModelDownloadValidator {
     }
 }
 
-class LocalModelDownloader(context: Context) {
-    private val appContext = context.applicationContext
-    val modelsDir: File = File(appContext.filesDir, "local_models").apply { mkdirs() }
+// A range response must identify the exact requested offset and the pinned model size.
+internal data class ModelContentRange(val start: Long, val end: Long, val total: Long) {
+    val length: Long get() = end - start + 1L
+
+    companion object {
+        fun parse(header: String?, offset: Long, expectedSize: Long): ModelContentRange? {
+            val match = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+)")
+                .matchEntire(header.orEmpty().trim()) ?: return null
+            val start = match.groupValues[1].toLongOrNull() ?: return null
+            val end = match.groupValues[2].toLongOrNull() ?: return null
+            val total = match.groupValues[3].toLongOrNull() ?: return null
+            if (start != offset || start <= 0L || end < start || end >= total ||
+                total != expectedSize) return null
+            return ModelContentRange(start, end, total)
+        }
+    }
+}
+
+class LocalModelDownloader internal constructor(
+    val modelsDir: File,
+    private val storageBytes: () -> Long,
+    private val openConnection: (String) -> HttpURLConnection = {
+        URL(it).openConnection() as HttpURLConnection
+    }
+) {
+    constructor(context: Context) : this(
+        File(context.applicationContext.filesDir, "local_models").apply { mkdirs() },
+        { StatFs(File(context.applicationContext.filesDir, "local_models").absolutePath).availableBytes }
+    )
 
     private val _state = MutableStateFlow(ModelDownloadState())
     val state: StateFlow<ModelDownloadState> = _state.asStateFlow()
 
+    // Only sizes of incomplete, checksum-protected catalog files are restored.
+    // The file itself is the durable source of truth, so process death needs no callback.
+    private val _partialDownloads = MutableStateFlow(readPartialDownloads())
+    val partialDownloads: StateFlow<Map<String, Long>> = _partialDownloads.asStateFlow()
+
+    private fun readPartialDownloads(): Map<String, Long> =
+        DirectModelCatalog.models.mapNotNull { spec ->
+            val part = File(modelsDir, "${spec.fileName}.part")
+            val bytes = part.length()
+            if (!File(modelsDir, spec.fileName).exists() && bytes in 1L..spec.sizeBytes)
+                spec.id to bytes
+            else null
+        }.toMap()
+
+    private val downloadMutex = Mutex()
     @Volatile
     private var activeJob: Job? = null
 
-    @Volatile
-    private var activePartFile: File? = null
+    fun availableStorageBytes(): Long =
+        runCatching { storageBytes() }.getOrDefault(0L)
 
-    fun availableStorageBytes(): Long {
-        return try {
-            val stat = StatFs(modelsDir.absolutePath)
-            stat.availableBytes
-        } catch (_: Throwable) {
-            0L
-        }
-    }
-
-    fun cancel() {
-        activeJob?.cancel()
-        activePartFile?.let { part ->
-            runCatching { if (part.exists()) part.delete() }
-        }
-        activePartFile = null
-        val current = _state.value
-        if (current.status == ModelDownloadStatus.DOWNLOADING || current.status == ModelDownloadStatus.VERIFYING) {
-            _state.value = current.copy(
-                status = ModelDownloadStatus.CANCELLED,
-                messageFa = "دانلود مدل لغو شد."
-            )
-        }
-    }
+    // Cancelling pauses the transfer; it must never delete downloaded bytes.
+    fun cancel() { activeJob?.cancel() }
 
     suspend fun downloadModel(
         modelId: String,
@@ -197,207 +219,170 @@ class LocalModelDownloader(context: Context) {
         authToken: String? = null,
         onCompleted: (suspend (File) -> Unit)? = null
     ): ModelDownloadState = withContext(Dispatchers.IO) {
+        if (!downloadMutex.tryLock()) return@withContext ModelDownloadState(
+            modelId = modelId, status = ModelDownloadStatus.FAILED,
+            messageFa = "دانلود دیگری در حال اجرا است.", errorCode = "DOWNLOAD_BUSY"
+        )
+        activeJob = currentCoroutineContext()[Job]
+        val coroutineContext = currentCoroutineContext()
         val directUrl = ModelDownloadValidator.toDirectResolveUrl(downloadUrl)
-        if (!ModelDownloadValidator.isValidDownloadUrl(directUrl)) {
-            val failed = ModelDownloadState(
-                modelId = modelId,
-                status = ModelDownloadStatus.FAILED,
-                messageFa = "نشانی دانلود مدل معتبر نیست (فقط HTTPS پشتیبانی می‌شود).",
-                errorCode = "INVALID_URL"
-            )
-            _state.value = failed
-            return@withContext failed
-        }
-
-        if (!modelsDir.exists()) {
-            modelsDir.mkdirs()
-        }
-
-        val available = availableStorageBytes()
-        if (!ModelDownloadValidator.hasSufficientStorage(available, expectedSizeBytes)) {
-            val failed = ModelDownloadState(
-                modelId = modelId,
-                status = ModelDownloadStatus.FAILED,
-                messageFa = "فضای ذخیره‌سازی گوشی برای دانلود این مدل کافی نیست.",
-                errorCode = "INSUFFICIENT_STORAGE"
-            )
-            _state.value = failed
-            return@withContext failed
-        }
-
         val safeName = ModelDownloadValidator.sanitizeFileName(fileName)
         val targetFile = File(modelsDir, safeName)
         val partFile = File(modelsDir, "$safeName.part")
-        activePartFile = partFile
-        activeJob = currentCoroutineContext()[Job]
-
+        // Resuming without a pinned size AND SHA-256 could combine two versions of a file.
+        val resumable = expectedSizeBytes > 0L && expectedSha256.orEmpty().trim().matches(Regex("[a-fA-F0-9]{64}"))
+        var total = expectedSizeBytes.takeIf { it > 0L } ?: -1L
+        var downloaded = 0L
         var connection: HttpURLConnection? = null
+
+        fun publish(status: ModelDownloadStatus, message: String, error: String? = null,
+                    filePath: String? = null): ModelDownloadState =
+            ModelDownloadState(
+                modelId = modelId, status = status, downloadedBytes = downloaded,
+                totalBytes = total, progressPercent = ModelDownloadValidator.computePercent(downloaded, total),
+                filePath = filePath, messageFa = message, errorCode = error
+            ).also { _state.value = it }
+
+        fun fail(message: String, code: String): ModelDownloadState =
+            publish(ModelDownloadStatus.FAILED, message, code)
+
         try {
-            if (partFile.exists()) {
-                runCatching { partFile.delete() }
+            if (!ModelDownloadValidator.isValidDownloadUrl(directUrl)) {
+                return@withContext fail("نشانی دانلود مدل معتبر نیست (فقط HTTPS پشتیبانی می‌شود).", "INVALID_URL")
             }
+            if (!modelsDir.exists() && !modelsDir.mkdirs())
+                return@withContext fail("ساخت پوشهٔ مدل‌ها ناموفق بود.", "STORAGE_ERROR")
+            if (targetFile.exists())
+                return@withContext fail("فایل مدل از قبل وجود دارد.", "MODEL_EXISTS")
 
-            _state.value = ModelDownloadState(
-                modelId = modelId,
-                status = ModelDownloadStatus.DOWNLOADING,
-                downloadedBytes = 0L,
-                totalBytes = expectedSizeBytes.takeIf { it > 0L } ?: -1L,
-                progressPercent = 0,
-                messageFa = "در حال اتصال و دانلود مدل..."
-            )
-
-            connection = (URL(directUrl).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 20_000
-                readTimeout = 30_000
-                instanceFollowRedirects = true
-                setRequestProperty("Accept", "application/octet-stream,*/*")
-                if (!authToken.isNullOrBlank()) {
-                    setRequestProperty("Authorization", "Bearer ${authToken.trim()}")
-                }
+            downloaded = partFile.length()
+            if (downloaded > 0L && (!resumable || downloaded > expectedSizeBytes)) {
+                if (!partFile.delete())
+                    return@withContext fail("پاک‌سازی فایل موقت نامعتبر ناموفق بود.", "STORAGE_ERROR")
+                downloaded = 0L
             }
+            val offset = downloaded
+            publish(ModelDownloadStatus.DOWNLOADING, if (offset > 0L) "در حال ادامهٔ دانلود مدل..." else "در حال اتصال و دانلود مدل...")
 
-            val responseCode = connection.responseCode
-            // A fresh request never requests a range; accepting 206 here could create a truncated file.
-            if (responseCode == HttpURLConnection.HTTP_PARTIAL) {
-                val failed = ModelDownloadState(modelId = modelId, status = ModelDownloadStatus.FAILED,
-                    messageFa = "سرور فایل کامل را ارسال نکرد.", errorCode = "PARTIAL_RESPONSE")
-                _state.value = failed
-                return@withContext failed
-            }
-            val httpStatus = ModelDownloadValidator.classifyHttpStatus(responseCode)
-            if (httpStatus == ModelDownloadStatus.AUTH_REQUIRED) {
-                val authState = ModelDownloadState(
-                    modelId = modelId,
-                    status = ModelDownloadStatus.AUTH_REQUIRED,
-                    messageFa = "این مدل در Hugging Face نیازمند توکن دسترسی است (HTTP $responseCode). توکن شخصی خود را وارد کنید.",
-                    errorCode = "HTTP_$responseCode"
-                )
-                _state.value = authState
-                return@withContext authState
-            }
-            if (httpStatus != ModelDownloadStatus.DOWNLOADING) {
-                val failedState = ModelDownloadState(
-                    modelId = modelId,
-                    status = ModelDownloadStatus.FAILED,
-                    messageFa = "دانلود ناموفق بود (HTTP $responseCode).",
-                    errorCode = "HTTP_$responseCode"
-                )
-                _state.value = failedState
-                return@withContext failedState
-            }
+            // A fully written part may survive a stop during verification; verify it without fetching again.
+            if (!(resumable && offset == expectedSizeBytes)) {
+                if (!ModelDownloadValidator.hasSufficientStorage(availableStorageBytes(), (expectedSizeBytes - offset).coerceAtLeast(0L)))
+                    return@withContext fail("فضای ذخیره‌سازی گوشی برای ادامهٔ دانلود کافی نیست.", "INSUFFICIENT_STORAGE")
 
-            val serverTotal = connection.contentLengthLong.takeIf { it > 0L }
-                ?: expectedSizeBytes.takeIf { it > 0L }
-                ?: -1L
-
-            var downloaded = 0L
-            var lastEmitTime = 0L
-            val buffer = ByteArray(64 * 1024)
-
-            connection.inputStream.use { input ->
-                FileOutputStream(partFile).use { output ->
-                    while (true) {
-                        currentCoroutineContext().ensureActive()
-                        val read = input.read(buffer)
-                        if (read <= 0) break
-                        output.write(buffer, 0, read)
-                        downloaded += read
-                        val now = System.currentTimeMillis()
-                        if (now - lastEmitTime >= 250L) {
-                            lastEmitTime = now
-                            _state.value = ModelDownloadState(
-                                modelId = modelId,
-                                status = ModelDownloadStatus.DOWNLOADING,
-                                downloadedBytes = downloaded,
-                                totalBytes = serverTotal,
-                                progressPercent = ModelDownloadValidator.computePercent(downloaded, serverTotal),
-                                messageFa = "در حال دانلود مدل..."
-                            )
-                        }
+                val response = openConnection(directUrl).apply {
+                    // In production the validated source is always HTTPS.
+                    requestMethod = "GET"
+                    connectTimeout = 20_000
+                    readTimeout = 30_000
+                    instanceFollowRedirects = true
+                    setRequestProperty("Accept", "application/octet-stream,*/*")
+                    setRequestProperty("Accept-Encoding", "identity")
+                    if (offset > 0L) setRequestProperty("Range", "bytes=$offset-")
+                    if (!authToken.isNullOrBlank()) {
+                        setRequestProperty("Authorization", "Bearer ${authToken.trim()}")
                     }
-                    output.flush()
                 }
+                connection = response
+                val responseCode = response.responseCode
+                coroutineContext.ensureActive()
+                val httpStatus = ModelDownloadValidator.classifyHttpStatus(responseCode)
+                if (httpStatus == ModelDownloadStatus.AUTH_REQUIRED)
+                    return@withContext publish(httpStatus, "این مدل در Hugging Face نیازمند توکن دسترسی است (HTTP $responseCode).", "HTTP_$responseCode")
+                if (httpStatus != ModelDownloadStatus.DOWNLOADING)
+                    return@withContext fail("دانلود ناموفق بود (HTTP $responseCode). بخش دریافت‌شده حفظ شد.", "HTTP_$responseCode")
+                val encoding = response.contentEncoding
+                if (!encoding.isNullOrBlank() && !encoding.equals("identity", ignoreCase = true))
+                    return@withContext fail("نوع فشرده‌سازی پاسخ برای ادامهٔ دانلود معتبر نیست.", "INVALID_ENCODING")
+
+                val contentLength = response.contentLengthLong
+                val append: Boolean
+                val responseBytes: Long
+                if (responseCode == HttpURLConnection.HTTP_PARTIAL) {
+                    val range = ModelContentRange.parse(response.getHeaderField("Content-Range"), offset, expectedSizeBytes)
+                        ?: return@withContext fail("بازهٔ دریافتی با ادامهٔ دانلود تطابق ندارد. بخش ذخیره‌شده حفظ شد.", "INVALID_RANGE")
+                    if (!resumable || (contentLength >= 0L && contentLength != range.length))
+                        return@withContext fail("حجم بازهٔ دریافتی نامعتبر است.", "INVALID_RANGE")
+                    append = true
+                    total = range.total
+                    responseBytes = range.length
+                } else {
+                    if (expectedSizeBytes > 0L && contentLength >= 0L && contentLength != expectedSizeBytes)
+                        return@withContext fail("حجم اعلام‌شدهٔ فایل با مدل تطابق ندارد.", "SIZE_MISMATCH")
+                    // HTTP 200 on a Range request means the server ignored Range.
+                    // Never overwrite our saved bytes in this situation or append a full file.
+                    if (offset > 0L)
+                        return@withContext fail("سرور ادامهٔ دانلود را نپذیرفت؛ بخش ذخیره‌شده حفظ شد. دوباره تلاش کنید.", "RESUME_NOT_SUPPORTED")
+                    append = false
+                    total = expectedSizeBytes.takeIf { it > 0L } ?: contentLength
+                    responseBytes = total
+                }
+
+                var received = 0L
+                var lastEmitTime = 0L
+                val buffer = ByteArray(64 * 1024)
+                response.inputStream.use { input ->
+                    FileOutputStream(partFile, append).use { output ->
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            if (read == 0) continue
+                            coroutineContext.ensureActive()
+                            if (responseBytes >= 0L && read.toLong() > responseBytes - received)
+                                throw java.io.IOException("Response exceeded declared size")
+                            output.write(buffer, 0, read)
+                            received += read
+                            downloaded += read
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmitTime >= 250L) {
+                                lastEmitTime = now
+                                publish(ModelDownloadStatus.DOWNLOADING, "در حال دانلود مدل...")
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+                coroutineContext.ensureActive()
+                if (received <= 0L || (responseBytes >= 0L && received != responseBytes) ||
+                    (total > 0L && downloaded != total))
+                    return@withContext fail("دانلود ناقص ماند؛ بخش دریافت‌شده برای ادامه حفظ شد.", "INCOMPLETE_DOWNLOAD")
             }
 
-            currentCoroutineContext().ensureActive()
-
-            if (downloaded <= 0L || (serverTotal > 0L && downloaded != serverTotal) ||
-                (expectedSizeBytes > 0L && downloaded != expectedSizeBytes)) {
-                partFile.delete()
-                val failed = ModelDownloadState(modelId = modelId, status = ModelDownloadStatus.FAILED,
-                    messageFa = "فایل دریافتی ناقص یا دارای حجم نامعتبر است.", errorCode = "SIZE_MISMATCH")
-                _state.value = failed
-                return@withContext failed
-            }
+            coroutineContext.ensureActive()
+            if (downloaded <= 0L || partFile.length() != downloaded ||
+                (expectedSizeBytes > 0L && downloaded != expectedSizeBytes))
+                return@withContext fail("حجم فایل دریافت‌شده نامعتبر است.", "SIZE_MISMATCH")
 
             if (!expectedSha256.isNullOrBlank()) {
-                _state.value = ModelDownloadState(
-                    modelId = modelId,
-                    status = ModelDownloadStatus.VERIFYING,
-                    downloadedBytes = downloaded,
-                    totalBytes = serverTotal,
-                    progressPercent = 100,
-                    messageFa = "در حال بررسی سلامت فایل مدل..."
-                )
-                val actualHash = ModelDownloadValidator.sha256File(partFile)
+                publish(ModelDownloadStatus.VERIFYING, "در حال بررسی سلامت فایل مدل...")
+                val actualHash = ModelDownloadValidator.sha256File(partFile) { coroutineContext.ensureActive() }
                 if (!actualHash.equals(expectedSha256.trim(), ignoreCase = true)) {
-                    runCatching { partFile.delete() }
-                    val failed = ModelDownloadState(
-                        modelId = modelId,
-                        status = ModelDownloadStatus.FAILED,
-                        downloadedBytes = downloaded,
-                        totalBytes = serverTotal,
-                        messageFa = "عدم تطابق SHA-256 فایل دانلودشده.",
-                        errorCode = "CHECKSUM_MISMATCH"
-                    )
-                    _state.value = failed
-                    return@withContext failed
+                    // This is the one case where the complete file cannot be reused.
+                    if (!partFile.delete())
+                        return@withContext fail("فایل نامعتبر قابل حذف نیست.", "STORAGE_ERROR")
+                    downloaded = 0L
+                    return@withContext fail("عدم تطابق SHA-256؛ فایل نامعتبر حذف شد و باید دوباره دانلود شود.", "CHECKSUM_MISMATCH")
                 }
             }
 
-            currentCoroutineContext().ensureActive()
-            // Never replace an imported or previously verified model, and never publish a partial copy.
-            if (targetFile.exists() || !partFile.renameTo(targetFile)) {
+            coroutineContext.ensureActive()
+            if (targetFile.exists() || !partFile.renameTo(targetFile))
                 throw java.io.IOException("Model already exists or could not be finalized")
-            }
-
             onCompleted?.invoke(targetFile)
-
-            val ready = ModelDownloadState(
-                modelId = modelId,
-                status = ModelDownloadStatus.READY,
-                downloadedBytes = downloaded,
-                totalBytes = serverTotal.takeIf { it > 0L } ?: downloaded,
-                progressPercent = 100,
-                filePath = targetFile.absolutePath,
-                messageFa = "مدل دانلود و برای استفادهٔ آفلاین ثبت شد."
-            )
-            _state.value = ready
-            ready
+            total = downloaded
+            publish(ModelDownloadStatus.READY, "مدل دانلود و برای استفادهٔ آفلاین ثبت شد.", filePath = targetFile.absolutePath)
         } catch (ce: CancellationException) {
-            runCatching { if (partFile.exists()) partFile.delete() }
-            val cancelled = ModelDownloadState(
-                modelId = modelId,
-                status = ModelDownloadStatus.CANCELLED,
-                messageFa = "دانلود مدل لغو شد."
-            )
-            _state.value = cancelled
+            downloaded = partFile.length()
+            publish(ModelDownloadStatus.CANCELLED, "دانلود متوقف شد؛ بخش دریافت‌شده برای ادامه محفوظ است.")
             throw ce
-        } catch (t: Throwable) {
-            runCatching { if (partFile.exists()) partFile.delete() }
-            val failed = ModelDownloadState(
-                modelId = modelId,
-                status = ModelDownloadStatus.FAILED,
-                messageFa = "خطا در دانلود مدل: ${t.message ?: "نامشخص"}",
-                errorCode = "IO_ERROR"
-            )
-            _state.value = failed
-            failed
+        } catch (_: Exception) {
+            downloaded = partFile.length()
+            fail("دانلود قطع شد؛ بخش دریافت‌شده برای ادامه حفظ شد.", "IO_ERROR")
         } finally {
             runCatching { connection?.disconnect() }
-            activePartFile = null
+            _partialDownloads.value = readPartialDownloads()
             activeJob = null
+            downloadMutex.unlock()
         }
     }
 }

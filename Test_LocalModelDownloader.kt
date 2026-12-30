@@ -3,6 +3,18 @@ package com.example.novaaiagent
 import com.example.novaaiagent.platform.localai.ModelDownloadStatus
 import com.example.novaaiagent.platform.localai.DirectModelCatalog
 import com.example.novaaiagent.platform.localai.ModelDownloadValidator
+import com.example.novaaiagent.platform.localai.LocalModelDownloader
+import com.example.novaaiagent.platform.localai.ModelContentRange
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
+import java.util.concurrent.TimeUnit
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -101,5 +113,160 @@ class Test_LocalModelDownloader {
         } finally {
             temp.delete()
         }
+    }
+
+    private val payload = "0123456789".toByteArray()
+    private val digest = ModelDownloadValidator.sha256Hex(payload)
+    private val modelUrl = "https://example.com/model.task"
+
+    private fun downloader(dir: File, server: MockWebServer, freeBytes: Long = Long.MAX_VALUE) =
+        LocalModelDownloader(dir, { freeBytes }) {
+            server.url("/model.task").toUrl().openConnection() as HttpURLConnection
+        }
+
+    @Test
+    fun restoresCatalogProgressAfterNewInstance() {
+        val dir = Files.createTempDirectory("nova_restore").toFile()
+        try {
+            val spec = requireNotNull(DirectModelCatalog.find(DirectModelCatalog.RECOMMENDED_ID))
+            File(dir, "${spec.fileName}.part").writeBytes(payload)
+            val recreated = LocalModelDownloader(dir, { Long.MAX_VALUE })
+            assertEquals(payload.size.toLong(), recreated.partialDownloads.value[spec.id])
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test
+    fun resumeRequestsOnlyRemainingBytesAndVerifiesCombinedFile() = runBlocking {
+        val dir = Files.createTempDirectory("nova_resume").toFile()
+        val server = MockWebServer()
+        try {
+            server.start()
+            File(dir, "model.task.part").writeBytes(payload.copyOfRange(0, 4))
+            server.enqueue(MockResponse().setResponseCode(206)
+                .setHeader("Content-Range", "bytes 4-9/10").setBody("456789"))
+            // The remaining six bytes fit; the original ten do not.
+            val recreated = downloader(dir, server, ModelDownloadValidator.MIN_HEADROOM_BYTES + 6L)
+            val result = recreated.downloadModel("test", modelUrl, "model.task", 10L, digest)
+            assertEquals(ModelDownloadStatus.READY, result.status)
+            assertEquals("bytes=4-", server.takeRequest().getHeader("Range"))
+            assertTrue(File(dir, "model.task").readBytes().contentEquals(payload))
+            assertFalse(File(dir, "model.task.part").exists())
+            assertEquals(100, result.progressPercent)
+        } finally { server.shutdown(); dir.deleteRecursively() }
+    }
+
+    @Test
+    fun interruptedNetworkDownloadPersistsBytesAndResumes() = runBlocking {
+        val dir = Files.createTempDirectory("nova_network_stop").toFile()
+        val server = MockWebServer()
+        try {
+            server.start()
+            server.enqueue(MockResponse().setBody("0123456789")
+                .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+            val first = downloader(dir, server).downloadModel("test", modelUrl, "model.task", 10L, digest)
+            assertEquals(ModelDownloadStatus.FAILED, first.status)
+            val part = File(dir, "model.task.part")
+            val offset = part.length().toInt()
+            assertTrue(offset in 1..9)
+            assertFalse(File(dir, "model.task").exists())
+            server.enqueue(MockResponse().setResponseCode(206)
+                .setHeader("Content-Range", "bytes $offset-9/10")
+                .setBody(String(payload.copyOfRange(offset, 10), Charsets.UTF_8)))
+            val resumed = downloader(dir, server).downloadModel("test", modelUrl, "model.task", 10L, digest)
+            assertEquals(ModelDownloadStatus.READY, resumed.status)
+            assertEquals(null, server.takeRequest().getHeader("Range"))
+            assertEquals("bytes=$offset-", server.takeRequest().getHeader("Range"))
+            assertTrue(File(dir, "model.task").readBytes().contentEquals(payload))
+        } finally { server.shutdown(); dir.deleteRecursively() }
+    }
+
+    @Test
+    fun manualPausePreservesDiskProgressForNextDownloader() = runBlocking {
+        val dir = Files.createTempDirectory("nova_pause").toFile()
+        val server = MockWebServer()
+        try {
+            server.start()
+            val body = "0123456789".repeat(8192)
+            val bytes = body.toByteArray()
+            val expectedHash = ModelDownloadValidator.sha256Hex(bytes)
+            server.enqueue(MockResponse().setBody(body).throttleBody(1024, 100, TimeUnit.MILLISECONDS))
+            val first = downloader(dir, server)
+            val part = File(dir, "model.task.part")
+            val job = launch { first.downloadModel("test", modelUrl, "model.task", bytes.size.toLong(), expectedHash) }
+            withTimeout(10_000L) {
+                while (part.length() == 0L) delay(10L)
+            }
+            job.cancelAndJoin()
+            assertEquals(ModelDownloadStatus.CANCELLED, first.state.value.status)
+            val offset = part.length().toInt()
+            assertTrue(offset in 1 until bytes.size)
+            assertFalse(File(dir, "model.task").exists())
+            server.enqueue(MockResponse().setResponseCode(206)
+                .setHeader("Content-Range", "bytes $offset-${bytes.size - 1}/${bytes.size}")
+                .setBody(body.substring(offset)))
+            val resumed = downloader(dir, server).downloadModel("test", modelUrl, "model.task", bytes.size.toLong(), expectedHash)
+            assertEquals(ModelDownloadStatus.READY, resumed.status)
+            assertEquals(null, server.takeRequest().getHeader("Range"))
+            assertEquals("bytes=$offset-", server.takeRequest().getHeader("Range"))
+            assertTrue(File(dir, "model.task").readBytes().contentEquals(bytes))
+        } finally { server.shutdown(); dir.deleteRecursively() }
+    }
+
+    @Test
+    fun ignoredOrMismatchedRangeNeverDestroysPartialFile() = runBlocking {
+        val dir = Files.createTempDirectory("nova_invalid_range").toFile()
+        val server = MockWebServer()
+        try {
+            server.start()
+            val part = File(dir, "model.task.part")
+            val prefix = payload.copyOfRange(0, 4)
+            part.writeBytes(prefix)
+            server.enqueue(MockResponse().setBody("0123456789"))
+            val ignored = downloader(dir, server).downloadModel("test", modelUrl, "model.task", 10L, digest)
+            assertEquals("RESUME_NOT_SUPPORTED", ignored.errorCode)
+            assertTrue(part.readBytes().contentEquals(prefix))
+            server.enqueue(MockResponse().setResponseCode(206)
+                .setHeader("Content-Range", "bytes 3-9/10").setBody("3456789"))
+            val invalid = downloader(dir, server).downloadModel("test", modelUrl, "model.task", 10L, digest)
+            assertEquals("INVALID_RANGE", invalid.errorCode)
+            assertTrue(part.readBytes().contentEquals(prefix))
+            assertFalse(File(dir, "model.task").exists())
+        } finally { server.shutdown(); dir.deleteRecursively() }
+    }
+
+    @Test
+    fun completePartialFileIsVerifiedWithoutNetwork() = runBlocking {
+        val dir = Files.createTempDirectory("nova_verify").toFile()
+        try {
+            File(dir, "model.task.part").writeBytes(payload)
+            val recreated = LocalModelDownloader(dir, { 0L }) { error("No network needed") }
+            val result = recreated.downloadModel("test", modelUrl, "model.task", 10L, digest)
+            assertEquals(ModelDownloadStatus.READY, result.status)
+            assertTrue(File(dir, "model.task").readBytes().contentEquals(payload))
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test
+    fun invalidChecksumCannotBecomeInstalledModel() = runBlocking {
+        val dir = Files.createTempDirectory("nova_bad_checksum").toFile()
+        try {
+            val part = File(dir, "model.task.part")
+            part.writeText("abcdefghij")
+            val recreated = LocalModelDownloader(dir, { 0L }) { error("No network needed") }
+            val result = recreated.downloadModel("test", modelUrl, "model.task", 10L, digest)
+            assertEquals("CHECKSUM_MISMATCH", result.errorCode)
+            assertFalse(part.exists())
+            assertFalse(File(dir, "model.task").exists())
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test
+    fun rangeValidationRejectsUnexpectedOffsetsAndSizes() {
+        assertEquals(6L, ModelContentRange.parse("bytes 4-9/10", 4L, 10L)?.length)
+        assertEquals(null, ModelContentRange.parse("bytes 0-9/10", 0L, 10L))
+        assertEquals(null, ModelContentRange.parse("bytes 3-9/10", 4L, 10L))
+        assertEquals(null, ModelContentRange.parse("bytes 4-9/11", 4L, 10L))
+        assertEquals(null, ModelContentRange.parse("bytes 4-10/10", 4L, 10L))
+        assertEquals(null, ModelContentRange.parse("bytes 4-9/*", 4L, 10L))
     }
 }
