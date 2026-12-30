@@ -31,6 +31,14 @@ android {
                 "proguard-rules.pro"
             )
         }
+        // Separate test installation, never used for production signing.
+        create("compact") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".compact"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            ndk { abiFilters.add("arm64-v8a") }
+        }
         debug {
             applicationIdSuffix = ".debug"
             isDebuggable = true
