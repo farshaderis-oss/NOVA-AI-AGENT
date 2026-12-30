@@ -94,6 +94,7 @@ dependencies {
 
     // v0.8.0-Pro: On-device offline inference (arm64-v8a; graceful fallback otherwise)
     implementation("com.google.mediapipe:tasks-genai:0.10.22")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.10.0")
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
