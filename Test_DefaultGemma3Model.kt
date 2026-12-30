@@ -9,6 +9,12 @@ import org.junit.Assert.assertFalse
 import com.example.novaaiagent.domain.model.NovaSettingsState
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.Assert.assertNotNull
+import com.example.novaaiagent.core.ai.LanguageBridgeMode
+import com.example.novaaiagent.core.ai.LanguageBridgePolicy
+import com.example.novaaiagent.core.ai.NovaLanguageBridge
+import com.example.novaaiagent.core.ai.BridgePrepared
+import kotlinx.coroutines.test.runTest
 
 class Test_DefaultGemma3Model {
     @Test
@@ -61,5 +67,50 @@ class Test_DefaultGemma3Model {
         val saved = NovaSettingsState(aiProvider = "gemini", selectedModel = "gemini-2.5-flash")
         assertEquals("gemini", saved.aiProvider)
         assertEquals("gemini-2.5-flash", saved.selectedModel)
+    }
+}
+
+class Test_NovaLanguageBridge {
+    private val request = AiRequest("local", "فارسی", emptyList(), "امروز هوا چطور است؟",
+        bridgeSystemInstructionEn = "You are NOVA.")
+
+    @Test fun policySelectsOnlyOptedInSafePersian() {
+        assertFalse(LanguageBridgePolicy.shouldBridge(LanguageBridgeMode.DIRECT, "Qwen2.5-0.5B", request.userPrompt))
+        assertTrue(LanguageBridgePolicy.shouldBridge(LanguageBridgeMode.AUTO, "Qwen2.5-0.5B", request.userPrompt))
+        assertFalse(LanguageBridgePolicy.shouldBridge(LanguageBridgeMode.AUTO, "Gemma3", request.userPrompt))
+        assertTrue(LanguageBridgePolicy.shouldBridge(LanguageBridgeMode.ENHANCED, "Gemma3", request.userPrompt))
+        assertFalse(LanguageBridgePolicy.shouldBridge(LanguageBridgeMode.ENHANCED, "Gemma3", "آدرس 192.168.1.1 را بررسی کن"))
+        assertFalse(LanguageBridgePolicy.shouldBridge(LanguageBridgeMode.ENHANCED, "Gemma3", "دستور adb را بنویس"))
+    }
+
+    @Test fun bridgeUsesEnglishRoleAndRoundTripWhenInstalled() = runTest {
+        val bridge = NovaLanguageBridge({ LanguageBridgeMode.ENHANCED }, { true }) { _, toEnglish ->
+            if (toEnglish) "How is the weather today?" else "برای پاسخ به هواشناسی نیاز دارم."
+        }
+        val prepared = bridge.prepare(request, "local", true)
+        assertTrue(prepared.translated)
+        assertTrue(prepared.request.systemInstruction.contains("Answer only in English"))
+        assertEquals("How is the weather today?", prepared.request.userPrompt)
+        val reply = bridge.complete(prepared, "I need weather data.")
+        assertTrue(reply.contains("هواشناسی"))
+        assertTrue(reply.contains(LanguageBridgePolicy.ATTRIBUTION))
+    }
+
+    @Test fun missingPackOrUnsafePromptDoesNotTranslate() = runTest {
+        val bridge = NovaLanguageBridge({ LanguageBridgeMode.ENHANCED }, { false }) { _, _ -> error("must not translate") }
+        val missing = bridge.prepare(request, "local", true)
+        assertFalse(missing.translated)
+        assertEquals(request, missing.request)
+        assertNotNull(missing.notice)
+        val unsafe = request.copy(userPrompt = "آدرس 192.168.1.1 چیست؟")
+        assertFalse(bridge.prepare(unsafe, "local", true).translated)
+    }
+
+    @Test fun codeAndIpRemainUnchanged() = runTest {
+        val bridge = NovaLanguageBridge({ LanguageBridgeMode.ENHANCED }, { true }) { _, _ -> "توضیح" }
+        val raw = "Use this address: 192.168.1.1\n" + "Here is an explanation."
+        val reply = bridge.complete(BridgePrepared(request, translated = true), raw)
+        assertTrue(reply.contains("Use this address: 192.168.1.1"))
+        assertTrue(reply.contains("توضیح"))
     }
 }

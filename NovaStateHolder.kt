@@ -9,6 +9,9 @@ import com.example.novaaiagent.agent.AgentOrchestrator
 import com.example.novaaiagent.agent.AgentEvent
 import com.example.novaaiagent.agent.ToolRegistry
 import com.example.novaaiagent.core.ai.AiMessage
+import com.example.novaaiagent.core.ai.LanguageBridgeMode
+import com.example.novaaiagent.core.ai.BridgePackStatus
+import com.example.novaaiagent.platform.localai.MlKitLanguageBridge
 import android.net.Uri
 import com.example.novaaiagent.core.ai.AiRequest
 import com.example.novaaiagent.core.ai.AiResult
@@ -85,7 +88,8 @@ class NovaStateHolder(
     private val onProviderBaseUrlChanged: ((String, String) -> Unit)? = null,
     private val voiceEngine: VoiceEngine? = null,
     private val securityGuard: SecurityGuard? = null,
-    private val localModelDownloader: LocalModelDownloader? = null
+    private val localModelDownloader: LocalModelDownloader? = null,
+    private val languageBridge: MlKitLanguageBridge? = null
 ) : ViewModel() {
     private val credentialRepository: ProviderCredentialRepository? = secureStorage?.let(::ProviderCredentialRepository)
 
@@ -127,6 +131,26 @@ class NovaStateHolder(
     private val _emptyLocalModels = MutableStateFlow<List<LocalModelFile>>(emptyList())
     val localModels: StateFlow<List<LocalModelFile>>
         get() = localInferenceEngine?.models ?: _emptyLocalModels
+
+    private val _languageBridgeModes = MutableStateFlow<Map<String, LanguageBridgeMode>>(emptyMap())
+    val languageBridgeModes = _languageBridgeModes.asStateFlow()
+    private val _emptyBridgeStatus = MutableStateFlow(BridgePackStatus.UNKNOWN)
+    val languageBridgeStatus: StateFlow<BridgePackStatus> get() = languageBridge?.status ?: _emptyBridgeStatus
+
+    fun setLanguageBridgeMode(modelName: String, mode: LanguageBridgeMode) {
+        if (localEngineStatus.value.loadedModelName != modelName) return
+        val prefs = preferencesStore ?: return
+        viewModelScope.launch { prefs.saveLanguageBridgeMode(modelName, mode) }
+    }
+
+    fun refreshLanguageBridge() {
+        viewModelScope.launch { languageBridge?.ready() }
+    }
+
+    fun downloadLanguageBridge() {
+        if (languageBridgeStatus.value == BridgePackStatus.DOWNLOADING) return
+        viewModelScope.launch { languageBridge?.download() }
+    }
 
     private val emptyDownloadState = MutableStateFlow(ModelDownloadState())
     val modelDownloadState: StateFlow<ModelDownloadState> get() = localModelDownloader?.state ?: emptyDownloadState
@@ -264,6 +288,7 @@ class NovaStateHolder(
         val prefs = preferencesStore
 
         if (prefs != null) {
+            viewModelScope.launch { prefs.languageBridgeModesFlow.collect { _languageBridgeModes.value = it } }
             viewModelScope.launch {
                 prefs.providerConfigsFlow.collect { configs ->
                     _providerConfigs.value = configs
@@ -987,7 +1012,8 @@ class NovaStateHolder(
                             model = requestSettings.selectedModel,
                             systemInstruction = sysPrompt,
                             history = historySnapshot,
-                            userPrompt = content
+                            userPrompt = content,
+                            bridgeSystemInstructionEn = role.systemPromptEn
                         )
                     )) {
                         is AiResult.Success -> {
@@ -1801,7 +1827,8 @@ class NovaStateHolder(
             onProviderBaseUrlChanged: ((String, String) -> Unit)? = null,
             voiceEngine: VoiceEngine? = null,
             securityGuard: SecurityGuard? = null,
-            localModelDownloader: LocalModelDownloader? = null
+            localModelDownloader: LocalModelDownloader? = null,
+            languageBridge: MlKitLanguageBridge? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1817,7 +1844,8 @@ class NovaStateHolder(
                     onProviderBaseUrlChanged = onProviderBaseUrlChanged,
                     voiceEngine = voiceEngine,
                     securityGuard = securityGuard,
-                    localModelDownloader = localModelDownloader
+                    localModelDownloader = localModelDownloader,
+                    languageBridge = languageBridge
                 ) as T
             }
         }

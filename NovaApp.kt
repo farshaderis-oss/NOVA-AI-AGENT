@@ -9,6 +9,9 @@ import com.example.novaaiagent.core.ai.AnthropicApiProvider
 import com.example.novaaiagent.core.ai.CatalogOpenAiCompatibleProvider
 import com.example.novaaiagent.core.ai.ProviderCatalog
 import com.example.novaaiagent.core.ai.LocalInferenceProvider
+import com.example.novaaiagent.core.ai.NovaLanguageBridge
+import com.example.novaaiagent.core.ai.LanguageBridgeMode
+import com.example.novaaiagent.platform.localai.MlKitLanguageBridge
 import com.example.novaaiagent.core.ai.NovaCoreEngine
 import com.example.novaaiagent.core.ai.ProcessingPowerPolicy
 import com.example.novaaiagent.core.security.SafeUpdateVerifier
@@ -45,6 +48,7 @@ class NovaApp : Application() {
         private set
     lateinit var localInferenceEngine: LocalInferenceEngine
         private set
+    val languageBridge = MlKitLanguageBridge()
     lateinit var localModelDownloader: LocalModelDownloader
         private set
     lateinit var voiceEngine: VoiceEngine
@@ -123,7 +127,12 @@ class NovaApp : Application() {
                 if (fa) result.summaryFa else result.summaryEn
             }
         )
-        val localMediaPipeProvider = LocalInferenceProvider(localInferenceEngine) { command, fa ->
+        val bridge = NovaLanguageBridge(
+            modeFor = { model -> preferencesStore.languageBridgeModesFlow.first()[model] ?: LanguageBridgeMode.DIRECT },
+            packReady = languageBridge::ready,
+            translate = languageBridge::translate
+        )
+        val localMediaPipeProvider = LocalInferenceProvider(localInferenceEngine, bridge) { command, fa ->
             val intent = NovaCoreEngine.classify(command).intent
             val group = when (intent) {
                 NovaCoreEngine.OfflineIntent.BATTERY, NovaCoreEngine.OfflineIntent.DEVICE, NovaCoreEngine.OfflineIntent.NETWORK -> "sys"

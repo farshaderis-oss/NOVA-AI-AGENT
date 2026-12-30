@@ -9,6 +9,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.NovaSettingsState
+import com.example.novaaiagent.core.ai.LanguageBridgeMode
 import com.example.novaaiagent.core.ai.ProcessingPowerMode
 import com.example.novaaiagent.core.ai.ProcessingPowerPolicy
 import org.json.JSONObject
@@ -68,6 +69,25 @@ class PreferencesStore(context: Context) {
         }
     }
 
+    val languageBridgeModesFlow: Flow<Map<String, LanguageBridgeMode>> = dataStore.data.map { prefs ->
+        val json = runCatching { JSONObject(prefs[KEY_LANGUAGE_BRIDGE] ?: "{}") }.getOrDefault(JSONObject())
+        buildMap {
+            val keys = json.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                runCatching { LanguageBridgeMode.valueOf(json.optString(key)) }.getOrNull()?.let { put(key, it) }
+            }
+        }
+    }
+
+    suspend fun saveLanguageBridgeMode(modelName: String, mode: LanguageBridgeMode) {
+        dataStore.edit { prefs ->
+            val json = runCatching { JSONObject(prefs[KEY_LANGUAGE_BRIDGE] ?: "{}") }.getOrDefault(JSONObject())
+            json.put(modelName, mode.name)
+            prefs[KEY_LANGUAGE_BRIDGE] = json.toString()
+        }
+    }
+
     val settingsFlow: Flow<NovaSettingsState> = dataStore.data.map { prefs ->
         NovaSettingsState(
             isDarkTheme = prefs[KEY_DARK_THEME] ?: false,
@@ -122,6 +142,7 @@ class PreferencesStore(context: Context) {
 
     companion object {
         private val KEY_PROVIDER_CONFIGS = stringPreferencesKey("provider_configs_json")
+        private val KEY_LANGUAGE_BRIDGE = stringPreferencesKey("language_bridge_modes_json")
         private val KEY_PROCESSING_POWER = stringPreferencesKey("processing_power_json")
         private val KEY_DARK_THEME = booleanPreferencesKey("is_dark_theme")
         private val KEY_LANGUAGE = stringPreferencesKey("language_code")

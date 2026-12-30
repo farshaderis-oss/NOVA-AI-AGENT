@@ -31,6 +31,7 @@ class MainActivity : ComponentActivity() {
                     openRouterProvider = novaApp.openRouterProvider,
                     localInferenceEngine = novaApp.localInferenceEngine,
                     localModelDownloader = novaApp.localModelDownloader,
+                    languageBridge = novaApp.languageBridge,
                     voiceEngine = novaApp.voiceEngine,
                     securityGuard = novaApp.securityGuard,
                     onLocalServerBaseUrlChanged = { novaApp.currentLocalServerBaseUrl = it },
