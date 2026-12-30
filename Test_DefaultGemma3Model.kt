@@ -131,3 +131,28 @@ class Test_BridgeDownloadPolicy {
         assertTrue(BridgeDownloadPolicy.awaitDownload(100L) { delay(10L) })
     }
 }
+
+class ContextualPersianTest {
+    private val request = AiRequest("local", "فارسی", listOf(AiMessage(true, "اینترنت قطع شد")),
+        "۲ بار زنگ نزن", bridgeSystemInstructionEn = "Nova")
+    private val bridge = NovaLanguageBridge({ LanguageBridgeMode.CONTEXTUAL }, { error("pack") },
+        { _, _ -> error("translator") })
+
+    @Test fun preserveSourceAndToneWithoutGoogle() = runTest {
+        val result = bridge.prepare(request, "local", true) { prompt ->
+            assertTrue(prompt.contains("اینترنت قطع شد"))
+            "TONE: casual\nTEXT: Don't call 2 times."
+        }
+        assertTrue(result.request.userPrompt.contains("casual"))
+        assertTrue(result.request.userPrompt.endsWith(request.userPrompt))
+        assertEquals("باشه", bridge.complete(result, "باشه"))
+    }
+
+    @Test fun rejectChangedNumbersAndBypassCommands() = runTest {
+        for (bad in listOf("TONE: casual\nTEXT: Call 3 times.", "Sure!")) {
+            assertEquals(request, bridge.prepare(request, "local", true) { bad }.request)
+        }
+        val command = request.copy(userPrompt = "بررسی کن ping 192.168.1.1")
+        assertEquals(BridgePrepared(command), bridge.prepare(command, "local", true) { error("unsafe") })
+    }
+}
