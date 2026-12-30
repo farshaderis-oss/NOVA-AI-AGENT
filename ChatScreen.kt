@@ -23,6 +23,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -581,6 +583,16 @@ fun ChatScreen(
         )
         val headerLayoutDirection = LocalLayoutDirection.current
         val chatListState = rememberLazyListState()
+        // Follow the bottom anchor when the IME/composer changes the measured viewport,
+        // and when a new message arrives. A stable viewport still allows free scrolling.
+        LaunchedEffect(messages.lastOrNull()?.id, keyboardVisible) {
+            if (messages.none { it.id != "msg-welcome" }) return@LaunchedEffect
+            snapshotFlow {
+                chatListState.layoutInfo.let { it.viewportSize.height to it.totalItemsCount }
+            }.collectLatest { (height, count) ->
+                if (height > 0 && count > 0) chatListState.scrollToItem(count - 1)
+            }
+        }
         val hasScrolled by remember { derivedStateOf { chatListState.firstVisibleItemIndex > 0 || chatListState.firstVisibleItemScrollOffset > 0 } }
         val logoTopPadding by animateDpAsState(if (hasScrolled) 0.dp else 3.dp, label = "floating logo position")
         Scaffold(
@@ -939,6 +951,8 @@ fun ChatScreen(
                             }
                         }
                     }
+                    // A separate end anchor also works when the last answer is taller than the viewport.
+                    item(key = "nova-chat-end-anchor") { Spacer(Modifier.height(1.dp)) }
                 }
                 if (miniMonitor.showHandle) {
                     NovaFloatingActivityPanel(

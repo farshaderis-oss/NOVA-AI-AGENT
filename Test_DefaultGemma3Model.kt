@@ -1,6 +1,8 @@
 package com.example.novaaiagent
 
 import com.example.novaaiagent.core.ai.ProviderCatalog
+import com.example.novaaiagent.core.ai.AiRequest
+import com.example.novaaiagent.core.ai.AiMessage
 import com.example.novaaiagent.core.ai.LocalInferenceProvider
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertFalse
@@ -30,6 +32,28 @@ class Test_DefaultGemma3Model {
         }
         assertFalse(LocalInferenceProvider.hasSetupNotice("A normal generated response"))
         assertFalse(LocalInferenceProvider.hasSetupNotice("سلام!"))
+    }
+
+    @Test
+    fun localPromptIsConciseAndKeepsCurrentQuestion() {
+        val setup = LocalInferenceProvider.basicReply(null, true)
+        val request = AiRequest("local", "فارسی", listOf(
+            AiMessage(true, "old"), AiMessage(false, setup),
+            AiMessage(true, "recent"), AiMessage(false, "جواب قبلی")
+        ), "چرا اینترنت کند است؟")
+        val prompt = LocalInferenceProvider.buildOfflinePrompt(request, true)
+        assertTrue(prompt.contains("روان، ساده و کوتاه"))
+        assertTrue(prompt.endsWith(request.userPrompt))
+        assertFalse(prompt.contains(setup))
+        assertFalse(prompt.contains("old"))
+    }
+
+    @Test
+    fun repeatedOrEmptyResponseGetsClearFallback() {
+        val sentence = "اینترنت دستگاه در حال بررسی است"
+        assertTrue(LocalInferenceProvider.readableReply("$sentence. $sentence. $sentence.", true).contains("پاسخ روشنی"))
+        assertTrue(LocalInferenceProvider.readableReply("", true).contains("پاسخ روشنی"))
+        assertEquals("سلام! خوبی؟", LocalInferenceProvider.readableReply("سلام! خوبی؟", true))
     }
 
     @Test

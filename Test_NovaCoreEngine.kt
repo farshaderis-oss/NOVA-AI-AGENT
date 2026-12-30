@@ -35,6 +35,15 @@ class Test_NovaCoreEngine {
     }
 
     @Test
+    fun recognizesNaturalReadOnlyNetworkRequests() = runTest {
+        val phrase = "برو به وای‌فای و علت سرعت کم اینترنت را پیدا کن"
+        assertEquals(OfflineIntent.NETWORK, NovaCoreEngine.classify(phrase).intent)
+        assertEquals("وای‌فای", engine().handle(phrase, isFa = true))
+        assertEquals(OfflineIntent.NETWORK, NovaCoreEngine.classify("چرا اینترنت کند است؟").intent)
+        assertEquals(OfflineIntent.UNKNOWN, NovaCoreEngine.classify("رمز وای فای را عوض کن").intent)
+    }
+
+    @Test
     fun extractsMemoryQueryForPersianAndEnglishPrefixes() {
         val fa = NovaCoreEngine.classify("حافظه پروژه نوا")
         assertEquals(OfflineIntent.MEMORY, fa.intent)

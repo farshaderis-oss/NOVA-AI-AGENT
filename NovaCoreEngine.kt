@@ -9,7 +9,7 @@ import com.example.novaaiagent.platform.tools.SafeDiagnosticsContract
  *
  * Performs zero network calls and has no Android Context dependency so it can be
  * unit-tested directly on the JVM. When no compatible MediaPipe model is loaded
- * in RAM, [LocalInferenceProvider] delegates here for deterministic local actions.
+ * in RAM or a supported local command is requested, [LocalInferenceProvider] delegates here.
  */
 class NovaCoreEngine(
     private val batteryStatus: suspend (Boolean) -> String,
@@ -65,7 +65,15 @@ class NovaCoreEngine(
     companion object {
         private val batteryCommands = setOf("باتری", "وضعیت باتری", "battery", "battery status")
         private val deviceCommands = setOf("دستگاه", "وضعیت دستگاه", "device info", "ram", "رم")
-        private val networkCommands = setOf("شبکه", "وضعیت شبکه", "network", "network status")
+        private val networkCommands = setOf(
+            "شبکه", "وضعیت شبکه", "network", "network status",
+            "وضعیت وای فای", "وضعیت وایفای", "بررسی شبکه", "شبکه را بررسی کن",
+            "وای فای را بررسی کن", "وایفای را بررسی کن",
+            "اینترنت را بررسی کن", "علت کندی اینترنت را پیدا کن",
+            "علت سرعت کم اینترنت را پیدا کن", "برو به وای فای و علت سرعت کم اینترنت را پیدا کن",
+            "برو به وایفای و علت سرعت کم اینترنت را پیدا کن",
+            "چرا اینترنت کند است", "چرا اینترنت کنده", "why is my internet slow", "check wifi", "check wi-fi"
+        )
         private val helpCommands = setOf("کمک", "راهنما", "قابلیت", "قابلیت‌ها", "help", "capabilities")
         private val greetings = setOf("سلام", "درود", "سلام نوا", "سلام عزیزم", "سلام علیکم", "سلام علیکم خوبی", "سلام خوبی", "سلام حال شما چطوره", "hello", "hi", "hey", "hello nova", "hi nova")
         private val wellbeing = setOf("خوبی", "حالت چطوره", "حالت خوبه", "چطوری", "حال شما چطوره", "how are you", "how are you doing")
@@ -87,7 +95,7 @@ class NovaCoreEngine(
                 socialPhrase in identity -> ClassifiedCommand(OfflineIntent.IDENTITY)
                 normalized in batteryCommands -> ClassifiedCommand(OfflineIntent.BATTERY)
                 normalized in deviceCommands -> ClassifiedCommand(OfflineIntent.DEVICE)
-                normalized in networkCommands -> ClassifiedCommand(OfflineIntent.NETWORK)
+                normalizeNetworkCommand(normalized) in networkCommands -> ClassifiedCommand(OfflineIntent.NETWORK)
                 normalized in helpCommands -> ClassifiedCommand(OfflineIntent.HELP)
                 normalized == "حافظه" || normalized == "memory" -> ClassifiedCommand(OfflineIntent.MEMORY, "")
                 else -> {
@@ -101,6 +109,11 @@ class NovaCoreEngine(
                 }
             }
         }
+
+        private fun normalizeNetworkCommand(command: String): String =
+            command.replace('ي', 'ی').replace('ك', 'ک').replace('\u200c', ' ')
+                .trimEnd('!', '?', '؟', '.', '،', '…', ' ').trim()
+                .replace(Regex("\\s+"), " ")
 
         private fun buildOfflineHelp(isFa: Boolean, hasMemory: Boolean): String {
             return if (isFa) {
