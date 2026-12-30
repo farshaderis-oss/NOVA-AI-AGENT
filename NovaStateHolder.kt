@@ -186,6 +186,29 @@ class NovaStateHolder(
         )
     }
 
+    fun reportDefaultStorageDenied() {
+        storageNotice("دسترسی فایل‌های نوا داده نشد؛ دانلود آغاز نشد.", "NOVA storage permission denied; download did not start.")
+    }
+
+    fun prepareDefaultModelStorage(syncTranslation: Boolean = true, onReady: () -> Unit = {}) {
+        val engine = localInferenceEngine ?: return
+        if (modelDownloadRunning.value || !_modelStorageBusy.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            var ready = false
+            try {
+                ready = engine.configureDefaultBackupFolder(syncTranslation)
+                if (ready) {
+                    val result = engine.scanSharedFolder(com.example.novaaiagent.platform.localai.NovaDownloadFolder.uri())
+                    _sharedModelCandidates.value = result.files
+                    storageNotice("پوشه NOVA AGENT DOWNLOAD آماده است؛ ${result.files.size} فایل یافت شد.", "NOVA AGENT DOWNLOAD ready; ${result.files.size} files found.")
+                } else reportDefaultStorageDenied()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { ready = false; storageNotice("خواندن پوشه نوا ممکن نبود؛ دانلود شروع نشد.", "NOVA folder unavailable; download not started.") }
+            finally { _modelStorageBusy.value = false }
+            if (ready) onReady()
+        }
+    }
+
     fun configureModelBackupFolder(uri: Uri) = storageOperation { engine ->
         if (engine.configureBackupFolder(uri)) {
             val result = engine.scanSharedFolder(uri)
@@ -203,7 +226,7 @@ class NovaStateHolder(
     fun backupLocalModel(path: String) = storageOperation { engine ->
         when (engine.backupLocalModel(path)) {
             ModelBackupResult.SAVED -> storageNotice("نسخه ماندگار با بررسی SHA-256 ذخیره شد.", "Persistent copy verified with SHA-256.")
-            ModelBackupResult.NOT_CONFIGURED -> storageNotice("اول پوشه NOVA/Agents را انتخاب کن.", "Select NOVA/Agents first.")
+            ModelBackupResult.NOT_CONFIGURED -> storageNotice("ابتدا دسترسی پوشه NOVA AGENT DOWNLOAD را فعال کن.", "Enable NOVA AGENT DOWNLOAD first.")
             ModelBackupResult.FAILED -> storageNotice("پشتیبان ذخیره نشد؛ فضای آزاد یا فایل هم‌نام را بررسی کن.", "Backup failed; check free space or conflicting file.")
         }
     }
@@ -228,9 +251,11 @@ class NovaStateHolder(
 
     fun setLanguageBridgeMode(modelName: String, mode: LanguageBridgeMode) {
         if (localEngineStatus.value.loadedModelName != modelName) return
-        if (mode in setOf(LanguageBridgeMode.AUTO, LanguageBridgeMode.ENHANCED) && languageBridgeStatus.value != BridgePackStatus.READY) return
         val prefs = preferencesStore ?: return
-        viewModelScope.launch { prefs.saveLanguageBridgeMode(modelName, mode) }
+        viewModelScope.launch {
+            if (mode in setOf(LanguageBridgeMode.AUTO, LanguageBridgeMode.ENHANCED) && languageBridge?.ready() != true) return@launch
+            if (localEngineStatus.value.loadedModelName == modelName) prefs.saveLanguageBridgeMode(modelName, mode)
+        }
     }
 
     fun refreshLanguageBridge() {
@@ -255,8 +280,8 @@ class NovaStateHolder(
     fun testLanguageBridge() {
         if (bridgeDownloadJob?.isActive == true || bridgeDownloadRunning.value) return
         val bridge = languageBridge ?: return
-        if (bridge.status.value != BridgePackStatus.READY) return
         bridgeDownloadJob = viewModelScope.launch {
+            if (!bridge.ready()) return@launch
             _bridgeProbe.value = BridgeProbeResult(BridgeProbeStatus.RUNNING)
             try {
                 _bridgeProbe.value = BridgeProbePolicy.run(timeoutMillis = maxOf(30_000L, bridge.translationBudgetMillis()), translate = bridge::translate)
@@ -295,7 +320,12 @@ class NovaStateHolder(
         val engine = localInferenceEngine ?: return
         if (modelDownloadRunning.value || modelStorageBusy.value || !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
             engine.models.value.any { it.name == spec.fileName }) return
-        downloadCoordinator?.startModel(modelId)
+        val coordinator = downloadCoordinator ?: return
+        coordinator.startModel(modelId)
+        viewModelScope.launch {
+            coordinator.modelRunning.first { !it }
+            if (engine.status.value.loadedModelName == spec.fileName) updateProvider("local_mediapipe")
+        }
     }
 
     fun cancelDirectModelDownload() {

@@ -240,5 +240,20 @@ class GemmaTextStoragePolicyTest {
         assertFalse(GemmaTextStoragePolicy.shouldDownload(false, false))
         assertFalse(GemmaTextStoragePolicy.shouldDownload(true, true))
         assertTrue(GemmaTextStoragePolicy.shouldDownload(true, false))
+        assertFalse(GemmaTextStoragePolicy.shouldDownload(true, false, com.example.novaaiagent.platform.localai.ModelRestoreResult.RESTORED))
+        assertFalse(GemmaTextStoragePolicy.shouldDownload(true, false, com.example.novaaiagent.platform.localai.ModelRestoreResult.INVALID_OR_UNAVAILABLE))
+    }
+}
+
+class NovaDownloadFolderTest {
+    @Test fun folderNamesAreStableAndPathCheckRejectsSibling() {
+        val policy = com.example.novaaiagent.platform.localai.NovaDownloadFolder
+        assertEquals("NOVA AGENT DOWNLOAD", policy.NAME)
+        assertEquals("Agents", policy.AGENTS)
+        assertEquals("Translation", policy.TRANSLATION)
+        val root = java.io.File("/storage/emulated/0/NOVA AGENT DOWNLOAD")
+        assertTrue(policy.contained(root, java.io.File(root, "Agents/model.task")))
+        assertFalse(policy.contained(root, java.io.File(root, "../other/model.task")))
+        assertFalse(policy.contained(root, java.io.File(root.path + "-other/model.task")))
     }
 }

@@ -38,6 +38,113 @@ import java.security.MessageDigest
 import java.io.InputStream
 import java.io.OutputStream
 
+/** Direct shared storage is opt-in. All access stays within this exact NOVA directory. */
+object NovaDownloadFolder {
+    const val NAME = "NOVA AGENT DOWNLOAD"
+    const val AGENTS = "Agents"
+    const val TRANSLATION = "Translation"
+    fun hasAccess(context: Context): Boolean =
+        if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()
+        else androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_EXTERNAL_STORAGE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+
+    fun root(): File = File(Environment.getExternalStorageDirectory(), NAME)
+    fun uri(): Uri = Uri.fromFile(root())
+    fun isDefault(uri: Uri): Boolean = uri.scheme == "file" &&
+        runCatching { File(requireNotNull(uri.path)).absoluteFile == root().absoluteFile }.getOrDefault(false)
+
+    fun contained(root: File, child: File): Boolean = runCatching {
+        child.canonicalPath.startsWith(root.canonicalPath + File.separator)
+    }.getOrDefault(false)
+
+    fun prepare(context: Context): File {
+        check(hasAccess(context)) { "Storage permission required" }
+        val root = root()
+        require(root.canonicalFile.parentFile == Environment.getExternalStorageDirectory().canonicalFile)
+        require(root.canonicalFile.name == NAME)
+        require((root.isDirectory || root.mkdirs()) && root.canRead() && root.canWrite())
+        for (name in listOf(AGENTS, TRANSLATION)) {
+            val folder = File(root, name)
+            require(contained(root, folder) && folder.canonicalFile.parentFile == root.canonicalFile &&
+                (folder.isDirectory || folder.mkdirs()) && folder.canRead() && folder.canWrite())
+        }
+        return root
+    }
+
+    suspend fun scan(context: Context): SharedModelScan = withContext(Dispatchers.IO) {
+        val root = prepare(context)
+        val queue = ArrayDeque<Pair<File, Int>>()
+        queue.add(root to 0)
+        val found = mutableListOf<SharedModelCandidate>()
+        val visited = mutableSetOf<String>()
+        var entries = 0
+        var truncated = false
+        while (queue.isNotEmpty() && entries < 4000) {
+            currentCoroutineContext().ensureActive()
+            val (parent, depth) = queue.removeFirst()
+            if (!visited.add(parent.canonicalPath)) continue
+            val children = parent.listFiles() ?: throw java.io.IOException("NOVA folder unavailable")
+            for (child in children) {
+                currentCoroutineContext().ensureActive()
+                if (++entries > 4000) { truncated = true; break }
+                if (!contained(root, child) || child.canonicalFile.parentFile != parent.canonicalFile) continue
+                if (child.isDirectory) {
+                    if (depth < 12) queue.add(child to depth + 1) else truncated = true
+                } else if (child.isFile && child.length() > 0 && SharedModelPolicy.isCandidate(child.name)) {
+                    found.add(SharedModelCandidate(Uri.fromFile(child), child.name, child.length()))
+                }
+            }
+        }
+        SharedModelScan(found.distinctBy { it.uri }.sortedBy { it.name.lowercase() }, truncated || queue.isNotEmpty())
+    }
+
+    private suspend fun digest(file: File, output: OutputStream? = null): String {
+        val hash = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count > 0) { hash.update(buffer, 0, count); output?.write(buffer, 0, count) }
+            }
+        }
+        output?.flush()
+        return hash.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** No overwrite, no deletion of user files. Stage then atomically publish a verified copy. */
+    suspend fun save(context: Context, source: File, category: String, expectedHash: String): ModelBackupResult =
+        withContext(Dispatchers.IO) {
+            var staging: File? = null
+            try {
+                val root = prepare(context)
+                require(category == AGENTS || category == TRANSLATION)
+                require(source.isFile && SharedModelPolicy.safeName(source.name) == source.name)
+                val destination = File(File(root, category), source.name)
+                require(contained(root, destination))
+                if (destination.isFile) return@withContext if (digest(destination) == expectedHash)
+                    ModelBackupResult.SAVED else ModelBackupResult.FAILED
+                val scan = scan(context)
+                for (candidate in scan.files.filter { it.name == source.name && it.sizeBytes == source.length() }) {
+                    val existing = File(requireNotNull(candidate.uri.path))
+                    if (digest(existing) == expectedHash) return@withContext ModelBackupResult.SAVED
+                }
+                if (scan.truncated || destination.parentFile!!.usableSpace < source.length()) return@withContext ModelBackupResult.FAILED
+                val temp = File.createTempFile("nova-", ".saving", destination.parentFile)
+                staging = temp
+                val copied = temp.outputStream().use { digest(source, it) }
+                if (copied != expectedHash || digest(temp) != expectedHash) return@withContext ModelBackupResult.FAILED
+                java.nio.file.Files.move(temp.toPath(), destination.toPath())
+                ModelBackupResult.SAVED
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { ModelBackupResult.FAILED }
+            finally { staging?.delete() }
+        }
+}
+
 data class LocalModelSpec(
     val id: String,
     val displayName: String,
@@ -149,28 +256,13 @@ class LocalInferenceEngine(context: Context) {
     suspend fun scanDeviceForModels(): List<LocalModelFile> = withContext(Dispatchers.IO) {
         val found = scanModels().toMutableList()
         val existingPaths = found.map { it.path }.toMutableSet()
-        val candidateDirs = listOfNotNull(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
-        )
-        candidateDirs.forEach { dir ->
-            runCatching {
-                if (dir.exists() && dir.canRead()) {
-                    dir.listFiles()?.forEach { file ->
-                        val lower = file.name.lowercase()
-                        if (file.isFile && isSupportedExtension(lower) && existingPaths.add(file.absolutePath)) {
-                            found.add(
-                                LocalModelFile(
-                                    name = file.name,
-                                    path = file.absolutePath,
-                                    sizeMb = file.length() / (1024L * 1024L),
-                                    isMediaPipeCompatible = SharedModelPolicy.isMediaPipeCandidate(lower),
-                                    isManaged = false
-                                )
-                            )
-                        }
-                    }
-                }
+        // Broad OS permission is used only for NOVA; other folders are imported with SAF.
+        if (NovaDownloadFolder.hasAccess(appContext)) {
+            val candidates = try { NovaDownloadFolder.scan(appContext).files } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { emptyList() }
+            candidates.forEach { candidate ->
+                val path = requireNotNull(candidate.uri.path)
+                if (existingPaths.add(path)) found.add(LocalModelFile(candidate.name, path,
+                    candidate.sizeBytes / (1024L * 1024L), candidate.isMediaPipeCandidate, false))
             }
         }
         val sorted = found.sortedBy { it.name.lowercase() }
@@ -202,8 +294,9 @@ class LocalInferenceEngine(context: Context) {
             .orEmpty()
     }
 
-    /** SAF: traverse only a user-selected tree; never request all-files or other app private data. */
+    /** Traverse only the NOVA folder or a separately user-selected tree. */
     suspend fun scanSharedFolder(tree: Uri): SharedModelScan = withContext(Dispatchers.IO) {
+        if (NovaDownloadFolder.isDefault(tree)) return@withContext NovaDownloadFolder.scan(appContext)
         require(DocumentsContract.isTreeUri(tree))
         val resolver = appContext.contentResolver
         val root = DocumentsContract.getTreeDocumentId(tree)
@@ -241,6 +334,19 @@ class LocalInferenceEngine(context: Context) {
             truncated || pending.isNotEmpty())
     }
 
+    suspend fun configureDefaultBackupFolder(syncTranslation: Boolean = true): Boolean = withContext(Dispatchers.IO) {
+        try {
+            NovaDownloadFolder.prepare(appContext)
+            val defaultUri = NovaDownloadFolder.uri().toString()
+            val previous = _backupFolder.value
+            storagePrefs.edit().putString("tree_uri", defaultUri).apply()
+            _backupFolder.value = defaultUri
+            if (previous != defaultUri) _backupResult.value = null
+            if (syncTranslation) GemmaTextPack.syncIfNeeded(appContext, defaultUri)
+            true
+        } catch (_: Exception) { false }
+    }
+
     /** Persist access for future downloads; the user must select again after uninstall. */
     suspend fun configureBackupFolder(tree: Uri): Boolean = withContext(Dispatchers.IO) {
         try {
@@ -265,8 +371,12 @@ class LocalInferenceEngine(context: Context) {
     suspend fun describeBackupFolder(isFa: Boolean): String = withContext(Dispatchers.IO) {
         val tree = _backupFolder.value?.let(Uri::parse)
         if (tree == null) return@withContext if (isFa)
-            "هنوز پوشه ماندگار مدل‌های نوا انتخاب نشده است. در بخش مدل‌های آفلاین، پوشه NOVA/Agents را بساز و انتخاب کن."
-            else "No persistent model folder selected. Create and select NOVA/Agents in Offline Models."
+            "هنوز پوشه ماندگار مدل‌های نوا انتخاب نشده است. در بخش مدل‌های آفلاین، دسترسی پوشه NOVA AGENT DOWNLOAD را فعال کن."
+            else "No persistent model folder selected. Enable access to NOVA AGENT DOWNLOAD in Offline Models."
+        if (NovaDownloadFolder.isDefault(tree)) return@withContext try {
+            val path = NovaDownloadFolder.prepare(appContext).absolutePath
+            if (isFa) "پوشه ماندگار نوا: $path" else "NOVA persistent folder: $path"
+        } catch (_: Exception) { if (isFa) "دسترسی به پوشه نوا برقرار نیست." else "NOVA folder access is unavailable." }
         val resolver = appContext.contentResolver
         try {
             val granted = resolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission && it.isWritePermission }
@@ -315,6 +425,7 @@ class LocalInferenceEngine(context: Context) {
     }
 
     private fun documentSize(uri: Uri): Long = runCatching {
+        if (uri.scheme == "file") return@runCatching File(requireNotNull(uri.path)).length()
         appContext.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
             if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else -1L
         } ?: -1L
@@ -323,6 +434,8 @@ class LocalInferenceEngine(context: Context) {
     /** Import never overwrites an existing model and does not rename arbitrary files to .task. */
     suspend fun importModel(uri: Uri, displayName: String): String? = withContext(Dispatchers.IO) {
         mutex.withLock {
+            if (uri.scheme == "file" && (!NovaDownloadFolder.hasAccess(appContext) ||
+                    !NovaDownloadFolder.contained(NovaDownloadFolder.root(), File(requireNotNull(uri.path))))) return@withLock null
             val targetName = SharedModelPolicy.safeName(displayName) ?: return@withLock null
             val dest = File(modelsDir, targetName)
             var temp: File? = null
@@ -404,6 +517,10 @@ class LocalInferenceEngine(context: Context) {
                 if (source.parentFile != modelsDir.canonicalFile || !source.isFile ||
                     !SharedModelPolicy.isCandidate(source.name)) return@withLock ModelBackupResult.FAILED
                 val digest = sha256(source)
+                if (NovaDownloadFolder.isDefault(tree)) {
+                    result = NovaDownloadFolder.save(appContext, source, NovaDownloadFolder.AGENTS, digest)
+                    return@withLock result
+                }
                 val scan = scanSharedFolder(tree)
                 val matching = scan.files.filter { it.name == source.name }
                 if (matching.isNotEmpty()) {
@@ -494,6 +611,11 @@ class LocalInferenceEngine(context: Context) {
                 return@withLock false
             }
             val lower = file.name.lowercase()
+            val catalogSpec = DirectModelCatalog.models.firstOrNull { it.fileName == file.name }
+            if (catalogSpec != null && (file.length() != catalogSpec.sizeBytes || !sha256(file).equals(catalogSpec.sha256, true))) {
+                _status.value = _status.value.copy(messageFa = "فایل مدل با هش رسمی تطبیق ندارد.", messageEn = "Model failed catalog integrity check.")
+                return@withLock false
+            }
             if (!validateOrCreateManifest(file)) {
                 _status.value = _status.value.copy(
                     messageFa = "اعتبارسنجی SHA-256 مدل ناموفق بود؛ فایل یا manifest تغییر کرده است.",
@@ -673,6 +795,7 @@ class MlKitLanguageBridge(context: Context) {
 
     // Ordinary chat never queues a download or waits behind an ongoing one.
     suspend fun ready(): Boolean {
+        if (GemmaTextPack.selectedAndVerified(appContext)) return true
         val before = _status.value
         if (before == BridgePackStatus.DOWNLOADING || before == BridgePackStatus.CHECKING) return false
         return try {
@@ -756,14 +879,15 @@ class MlKitLanguageBridge(context: Context) {
         if (GemmaTextPack.prefs(appContext).getString("mode", "fast") == "fast") 20_000L else 120_000L
 
     suspend fun translate(text: String, toEnglish: Boolean): String {
-        check(ready()) { "Translation pack not installed" }
-        val advanced = GemmaTextRuntime.run(appContext, text, toEnglish)
+        val fallbackReady = try { installed() == true } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { false }
+        val advanced = GemmaTextRuntime.run(appContext, text, toEnglish, forceAdvanced = !fallbackReady)
         val usage = currentCoroutineContext()[com.example.novaaiagent.core.ai.TranslationUsage]
         if (advanced != null) {
             usage?.gemma = true
             GemmaTextPack.activity.value = "آخرین ترجمه با TranslateGemma"
             return advanced
         }
+        check(fallbackReady) { "ML Kit fallback not installed and advanced translation unavailable" }
         usage?.mlKit = true
         if (!GemmaTextPack.activity.value.contains("حافظه"))
             GemmaTextPack.activity.value = "استفاده از ML Kit"
@@ -787,13 +911,46 @@ internal object GemmaTextPack {
     fun file(context: Context) = File(context.noBackupFilesDir, GemmaTextStoragePolicy.FILE_NAME)
     fun prefs(context: Context) = context.getSharedPreferences(WORK, Context.MODE_PRIVATE)
     val activity = MutableStateFlow("")
+    val available = MutableStateFlow(false)
+    val selected = MutableStateFlow("fast")
+    private val verifyLock = Mutex()
+    fun supported() = Build.VERSION.SDK_INT >= 29 && "arm64-v8a" in Build.SUPPORTED_ABIS
+    private fun fingerprint(file: File) = listOf(SHA, file.length(), file.lastModified()).joinToString(":")
+    fun markVerified(context: Context) {
+        prefs(context).edit().putString("verified", fingerprint(file(context))).apply()
+        available.value = supported()
+    }
+    suspend fun verifyLocal(context: Context): Boolean = withContext(Dispatchers.IO) {
+        verifyLock.withLock {
+            val target = file(context)
+            val ok = try {
+                target.isFile && target.length() in 1L..GemmaTextStoragePolicy.MAX_BYTES &&
+                    (prefs(context).getString("verified", null) == fingerprint(target) ||
+                        target.inputStream().use { GemmaTextStorage.digest(it) } == SHA)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { false }
+            if (ok) markVerified(context) else {
+                prefs(context).edit().remove("verified").apply()
+                available.value = false
+            }
+            ok
+        }
+    }
+    suspend fun selectedAndVerified(context: Context): Boolean {
+        selected.value = prefs(context).getString("mode", "fast") ?: "fast"
+        return selected.value != "fast" && supported() && verifyLocal(context)
+    }
+    fun setMode(context: Context, mode: String) {
+        prefs(context).edit().putString("mode", mode).apply()
+        selected.value = mode
+    }
     fun syncIfNeeded(context: Context, folder: String?) {
-        if (GemmaTextStoragePolicy.shouldSync(folder, file(context).isFile, prefs(context).getString("saved_folder", null)))
+        if (GemmaTextStoragePolicy.shouldSync(folder, file(context).isFile && prefs(context).getString("verified", null) == fingerprint(file(context)), prefs(context).getString("saved_folder", null)))
             enqueue(context, allowNetwork = false)
     }
-    fun enqueue(context: Context, allowNetwork: Boolean = true) {
+    fun enqueue(context: Context, allowNetwork: Boolean = true, activate: Boolean = false) {
         val request = androidx.work.OneTimeWorkRequest.Builder(GemmaTextWorker::class.java)
-            .setInputData(androidx.work.workDataOf("allow_network" to allowNetwork))
+            .setInputData(androidx.work.workDataOf("allow_network" to allowNetwork, "activate" to activate))
             .setConstraints(androidx.work.Constraints.Builder()
                 .setRequiresStorageNotLow(true).build()).build()
         androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
@@ -806,11 +963,19 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val target = GemmaTextPack.file(applicationContext)
         val canDownload = inputData.getBoolean("allow_network", false)
-        if (target.isFile) return@withContext finishInstalled(target)
+        if (canDownload && !(applicationContext as com.example.novaaiagent.NovaApp)
+                .localInferenceEngine.configureDefaultBackupFolder(syncTranslation = false))
+            return@withContext Result.failure(androidx.work.workDataOf("storage" to "PERMISSION_REQUIRED"))
+        if (GemmaTextPack.verifyLocal(applicationContext)) return@withContext finishInstalled(target)
+        if (target.exists() && !target.delete()) return@withContext Result.failure(
+            androidx.work.workDataOf("error" to "فایل خصوصی نامعتبر قابل جایگزینی نیست"))
         val restored = GemmaTextStorage.restore(applicationContext, target)
-        if (restored == ModelRestoreResult.RESTORED) return@withContext Result.success(
-            androidx.work.workDataOf("storage" to "RESTORED"))
-        if (!GemmaTextStoragePolicy.shouldDownload(canDownload, localVerified = false)) {
+        if (restored == ModelRestoreResult.RESTORED) {
+            GemmaTextPack.markVerified(applicationContext)
+            if (inputData.getBoolean("activate", false)) GemmaTextPack.setMode(applicationContext, "pro")
+            return@withContext Result.success(androidx.work.workDataOf("storage" to "RESTORED"))
+        }
+        if (!GemmaTextStoragePolicy.shouldDownload(canDownload, localVerified = false, restore = restored)) {
             GemmaTextPack.activity.value = if (restored == ModelRestoreResult.INVALID_OR_UNAVAILABLE)
                 "نسخه محلی معتبر یا قابل خواندن نبود؛ هیچ دانلودی شروع نشد"
             else "مترجم در پوشه انتخابی پیدا نشد؛ دانلود خودکار انجام نشد"
@@ -873,13 +1038,17 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
                 part.delete()
                 return@withContext Result.failure(androidx.work.workDataOf("error" to "فایل معتبر نیست"))
             }
-            if (part.renameTo(target)) finishInstalled(target) else Result.failure()
+            if (part.renameTo(target)) {
+                GemmaTextPack.markVerified(applicationContext)
+                finishInstalled(target)
+            } else Result.failure()
         } catch (_: java.io.IOException) {
             if (runAttemptCount < 3) Result.retry() else Result.failure()
         }
     }
 
     private suspend fun finishInstalled(target: File): Result {
+        if (inputData.getBoolean("activate", false)) GemmaTextPack.setMode(applicationContext, "pro")
         val backup = GemmaTextStorage.backup(applicationContext, target)
         GemmaTextPack.activity.value = when (backup) {
             ModelBackupResult.SAVED -> "مترجم نصب است و نسخه ماندگار آن در پوشه گوشی ذخیره شد"
@@ -898,12 +1067,13 @@ internal object GemmaTextStoragePolicy {
     fun matches(name: String) = name == FILE_NAME || name == ORIGINAL_NAME
     fun shouldSync(folder: String?, installed: Boolean, savedFolder: String?) =
         folder != null && (!installed || folder != savedFolder)
-    fun shouldDownload(allowNetwork: Boolean, localVerified: Boolean) = allowNetwork && !localVerified
+    fun shouldDownload(allowNetwork: Boolean, localVerified: Boolean, restore: ModelRestoreResult = ModelRestoreResult.NOT_FOUND) =
+        allowNetwork && !localVerified && restore == ModelRestoreResult.NOT_FOUND
 }
 
 private object GemmaTextStorage {
     private val columns = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-    private suspend fun digest(input: InputStream, output: OutputStream? = null): String {
+    suspend fun digest(input: InputStream, output: OutputStream? = null): String {
         val hash = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(256 * 1024)
         var total = 0L
@@ -924,12 +1094,18 @@ private object GemmaTextStorage {
     private fun engine(context: Context) = (context.applicationContext as com.example.novaaiagent.NovaApp).localInferenceEngine
     private fun tree(context: Context): Uri? {
         val uri = engine(context).backupFolder.value?.let(Uri::parse) ?: return null
-        if (uri.authority != "com.android.externalstorage.documents" || !DocumentsContract.isTreeUri(uri)) return null
-        return uri.takeIf { context.contentResolver.persistedUriPermissions.any { p -> p.uri == uri && p.isReadPermission && p.isWritePermission } }
+        if (NovaDownloadFolder.isDefault(uri)) {
+            check(NovaDownloadFolder.hasAccess(context))
+            return uri
+        }
+        require(uri.authority == "com.android.externalstorage.documents" && DocumentsContract.isTreeUri(uri))
+        require(context.contentResolver.persistedUriPermissions.any { p -> p.uri == uri && p.isReadPermission && p.isWritePermission })
+        return uri
     }
 
     suspend fun restore(context: Context, target: File): ModelRestoreResult {
-        val folder = tree(context) ?: return ModelRestoreResult.NOT_FOUND
+        val folder = try { tree(context) } catch (_: Exception) { return ModelRestoreResult.INVALID_OR_UNAVAILABLE }
+            ?: return ModelRestoreResult.NOT_FOUND
         val resolver = context.contentResolver
         return try {
             val scan = engine(context).scanSharedFolder(folder)
@@ -957,11 +1133,17 @@ private object GemmaTextStorage {
     }
 
     suspend fun backup(context: Context, source: File): ModelBackupResult {
-        val folder = tree(context) ?: return ModelBackupResult.NOT_CONFIGURED
+        val folder = try { tree(context) } catch (_: Exception) { return ModelBackupResult.FAILED }
+            ?: return ModelBackupResult.NOT_CONFIGURED
         val resolver = context.contentResolver
         var created: Uri? = null
         var saved = false
         try {
+            if (NovaDownloadFolder.isDefault(folder)) {
+                val result = NovaDownloadFolder.save(context, source, NovaDownloadFolder.TRANSLATION, GemmaTextPack.SHA)
+                saved = result == ModelBackupResult.SAVED
+                return result
+            }
             val scan = engine(context).scanSharedFolder(folder)
             val matches = scan.files.filter { GemmaTextStoragePolicy.matches(it.name) }
             for (candidate in matches) {
@@ -1026,7 +1208,7 @@ internal object GemmaTextPolicy {
 
 private object GemmaTextRuntime {
     private val lock = Mutex()
-    suspend fun run(context: Context, text: String, english: Boolean): String? {
+    suspend fun run(context: Context, text: String, english: Boolean, forceAdvanced: Boolean = false): String? {
         val mode = GemmaTextPack.prefs(context).getString("mode", "fast") ?: "fast"
         if (mode == "fast" || !lock.tryLock()) {
             GemmaTextPack.activity.value = "استفاده از ML Kit"
@@ -1035,11 +1217,11 @@ private object GemmaTextRuntime {
         return try {
             withContext(Dispatchers.IO) {
                 val model = GemmaTextPack.file(context)
-                if (!model.isFile || android.os.Build.VERSION.SDK_INT < 29 ||
+                if (!GemmaTextPack.verifyLocal(context) || android.os.Build.VERSION.SDK_INT < 29 ||
                     "arm64-v8a" !in android.os.Build.SUPPORTED_ABIS) return@withContext null
                 val info = ActivityManager.MemoryInfo()
                 context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
-                if (info.lowMemory || !GemmaTextPolicy.eligible(mode, text, info.availMem)) {
+                if (info.lowMemory || !GemmaTextPolicy.eligible(if (forceAdvanced) "pro" else mode, text, info.availMem)) {
                     GemmaTextPack.activity.value = if (info.lowMemory || info.availMem < 6_000_000_000L)
                         "حافظهٔ آزاد کم است؛ استفاده از ML Kit" else "انتخاب ML Kit برای این متن"
                     return@withContext null

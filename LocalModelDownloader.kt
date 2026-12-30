@@ -498,9 +498,14 @@ class NovaDownloadService : Service() {
                         coordinator.mutableModelRunning.value = true
                         modelJob = scope.launch(start = CoroutineStart.LAZY) {
                             try {
+                                if (!engine.configureDefaultBackupFolder(syncTranslation = true)) {
+                                    coordinator.mutableError.value = "STORAGE_PERMISSION"
+                                    return@launch
+                                }
                                 when (engine.restoreBeforeDownload(spec)) {
                                     ModelRestoreResult.RESTORED -> {
                                         engine.refresh()
+                                        engine.models.value.firstOrNull { it.name == spec.fileName && it.isManaged }?.let { engine.loadModel(it.path) }
                                     }
                                     ModelRestoreResult.INVALID_OR_UNAVAILABLE -> coordinator.mutableError.value = "BACKUP_INVALID"
                                     ModelRestoreResult.NOT_FOUND -> app.localModelDownloader.downloadModel(
@@ -509,6 +514,7 @@ class NovaDownloadService : Service() {
                                         onCompleted = { file ->
                                             engine.refresh()
                                             engine.backupLocalModel(file.absolutePath)
+                                            engine.loadModel(file.absolutePath)
                                         }
                                     )
                                 }
@@ -529,7 +535,9 @@ class NovaDownloadService : Service() {
                     coordinator.mutableBridgeRunning.value = true
                     bridgeJob = scope.launch(start = CoroutineStart.LAZY) {
                         try {
-                            app.languageBridge.download(command.getBooleanExtra(EXTRA_WIFI_ONLY, true))
+                            if (!app.localInferenceEngine.configureDefaultBackupFolder(syncTranslation = true)) {
+                                coordinator.mutableError.value = "STORAGE_PERMISSION"
+                            } else app.languageBridge.download(command.getBooleanExtra(EXTRA_WIFI_ONLY, true))
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
