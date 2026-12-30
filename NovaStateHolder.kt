@@ -781,6 +781,20 @@ class NovaStateHolder(
         return true
     }
 
+    private val noEntries = MutableStateFlow<List<com.example.novaaiagent.platform.localai.LibraryEntry>>(emptyList())
+    val libraryEntries = (localInferenceEngine?.entries ?: noEntries).asStateFlow()
+    val libraryNote = (localInferenceEngine?.libraryNote ?: _ramKillNotice).asStateFlow()
+    val libraryBusy = (localInferenceEngine?.libraryBusy ?: emptyModelRunning).asStateFlow()
+    fun chooseModelFolder(tree: Uri) {
+        viewModelScope.launch { localInferenceEngine?.selectLibrary(tree) }
+    }
+    fun backupLocalModel(path: String) {
+        viewModelScope.launch { localInferenceEngine?.backupModel(java.io.File(path)) }
+    }
+    fun copySharedModel(entry: com.example.novaaiagent.platform.localai.LibraryEntry) {
+        viewModelScope.launch { localInferenceEngine?.copyEntry(entry) }
+    }
+
     fun scanDeviceForLocalModels() {
         val engine = localInferenceEngine ?: return
         viewModelScope.launch {
@@ -823,7 +837,7 @@ class NovaStateHolder(
     fun importLocalModel(uri: Uri, displayName: String) {
         val engine = localInferenceEngine ?: return
         viewModelScope.launch {
-            engine.importModel(uri, displayName)
+            engine.copyEntry(com.example.novaaiagent.platform.localai.LibraryEntry(displayName, uri, null))
         }
     }
 
