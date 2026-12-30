@@ -498,10 +498,13 @@ class NovaDownloadService : Service() {
                         coordinator.mutableModelRunning.value = true
                         modelJob = scope.launch(start = CoroutineStart.LAZY) {
                             try {
-                                app.localModelDownloader.downloadModel(
+                                if (!engine.restoreBeforeDownload(spec)) app.localModelDownloader.downloadModel(
                                     modelId = spec.id, downloadUrl = spec.downloadUrl, fileName = spec.fileName,
                                     expectedSizeBytes = spec.sizeBytes, expectedSha256 = spec.sha256,
-                                    onCompleted = { engine.refresh() }
+                                    onCompleted = { file ->
+                                        engine.refresh()
+                                        if (engine.hasLibrary()) engine.backupModel(file)
+                                    }
                                 )
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
