@@ -51,6 +51,7 @@ import com.example.novaaiagent.core.ai.LanguageBridgePolicy
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import com.example.novaaiagent.platform.localai.GemmaTextPack
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -345,6 +346,9 @@ fun LocalModelsScreen(
                         Text(if (isFa) "فعال‌سازی مترجم برای چت آفلاین" else "Enable translator for offline chat",
                             fontWeight = FontWeight.SemiBold)
                         val activeModel = status.loadedModelName
+                        TranslationEnginePicker(isFa, packReady, bridgeBusy) {
+                            activeModel?.let { stateHolder.setLanguageBridgeMode(it, LanguageBridgeMode.ENHANCED) }
+                        }
                         val selectedMode = activeModel?.let { bridgeModes[it] } ?: LanguageBridgeMode.DIRECT
                         val configured = activeModel != null && selectedMode != LanguageBridgeMode.DIRECT
                         val enabledForModel = configured && (selectedMode == LanguageBridgeMode.CONTEXTUAL || selectedMode == LanguageBridgeMode.ENHANCED ||
@@ -375,7 +379,7 @@ fun LocalModelsScreen(
                                     LanguageBridgeMode.CONTEXTUAL -> if (isFa) "بافت و لحن محاوره‌ای (آزمایشی)" else "Context and tone (experimental)"
                                     LanguageBridgeMode.DIRECT -> if (isFa) "فارسی مستقیم (بدون مترجم)" else "Direct Persian (no translation)"
                                     LanguageBridgeMode.AUTO -> if (isFa) "خودکار (مدل‌ کوچک Qwen 2.5)" else "Auto (small Qwen 2.5)"
-                                    LanguageBridgeMode.ENHANCED -> if (isFa) "فارسی تقویت‌شده (ترجمه با گوگل)" else "Enhanced Persian (Translate with Google)"
+                                    LanguageBridgeMode.ENHANCED -> if (isFa) "فارسی تقویت‌شده (موتور انتخابی)" else "Enhanced Persian (selected engine)"
                                 }
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     RadioButton(selected = selectedMode == mode,
@@ -868,4 +872,55 @@ internal fun matchesBundle(name: String, expected: String): Boolean {
     val extension = Regex.escape(expected.substringAfterLast('.'))
     // Android's importer sanitizes " (1)" to "__1_".
     return Regex("$stem(?:__\\d+_| \\(\\d+\\))?\\.$extension", RegexOption.IGNORE_CASE).matches(name)
+}
+
+@Composable
+private fun TranslationEnginePicker(isFa: Boolean, packReady: Boolean, busy: Boolean, activate: (() -> Unit)?) {
+    val context = LocalContext.current
+    val prefs = remember { GemmaTextPack.prefs(context) }
+    var mode by remember { mutableStateOf(prefs.getString("mode", "fast")) }
+    val manager = remember { androidx.work.WorkManager.getInstance(context) }
+    val jobs by remember { manager.getWorkInfosForUniqueWorkFlow(GemmaTextPack.WORK) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val running = jobs.firstOrNull { !it.state.isFinished }
+    val installed = remember(jobs) { GemmaTextPack.file(context).isFile }
+    val status by GemmaTextPack.activity.collectAsStateWithLifecycle()
+    val supported = android.os.Build.VERSION.SDK_INT >= 29 && "arm64-v8a" in android.os.Build.SUPPORTED_ABIS
+    Text(if (isFa) "موتور ترجمهٔ متنی آفلاین" else "Offline text engine", fontWeight = FontWeight.Bold)
+    Text(if (isFa) "TranslateGemma 4B • نسخهٔ تبدیل‌شدهٔ barakplasma • ۲٫۰۱ گیگابایت • حداقل ۶ گیگابایت رم آزاد. بستهٔ ML Kit برای پشتیبانی لازم است."
+        else "TranslateGemma 4B • barakplasma conversion • 2.01 GB • 6 GB free RAM. Requires ML Kit for fallback.")
+    if (!supported) Text("Android 10+ • ARM64")
+    else if (!installed) {
+        if (running != null) {
+            Text("TranslateGemma • ${running.progress.getLong("mb", 0)} / 2010 MB • ${running.state}")
+            OutlinedButton(onClick = { manager.cancelUniqueWork(GemmaTextPack.WORK) }) {
+                Text(if (isFa) "توقف و نگهداری بخش دانلودشده" else "Pause and keep partial file")
+            }
+        } else {
+            jobs.firstOrNull { it.state == androidx.work.WorkInfo.State.FAILED }?.let {
+                Text(it.outputData.getString("error") ?: if (isFa) "دانلود ناموفق بود" else "Download failed")
+            }
+            OutlinedButton(onClick = { GemmaTextPack.enqueue(context) }) {
+                Text(if (isFa) "دانلود یا ادامه با اینترنت فعلی" else "Download or resume on current network")
+            }
+        }
+    } else Text(if (isFa) "فایل بررسی و نصب شد" else "File verified and installed")
+    listOf("fast" to (if (isFa) "سریع • ML Kit" else "Fast • ML Kit"),
+        "pro" to (if (isFa) "پیشرفته • TranslateGemma" else "Advanced • TranslateGemma"),
+        "auto" to (if (isFa) "هوشمند • بر اساس طول متن و رم" else "Smart • length and RAM")
+    ).forEach { (key, label) ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = mode == key, enabled = !busy && (key == "fast" || (supported && installed && packReady)),
+                onClick = {
+                    prefs.edit().putString("mode", key).apply()
+                    mode = key
+                    GemmaTextPack.activity.value = ""
+                    if (key != "fast") activate?.invoke()
+                })
+            Text(label)
+        }
+    }
+    Text(if (isFa) "انتخاب موتور برای همهٔ مدل‌هاست. انتخاب پیشرفته یا هوشمند، ترجمهٔ تقویت‌شده را برای مدل فعال روشن می‌کند. در کمبود حافظه از ML Kit استفاده می‌شود."
+        else "Global engine. Advanced or Smart enables enhanced translation for the loaded model. Low memory uses ML Kit.")
+    if (status.isNotBlank()) Text(status)
 }

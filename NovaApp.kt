@@ -133,7 +133,7 @@ class NovaApp : Application() {
             modeFor = { model -> preferencesStore.languageBridgeModesFlow.first()[model] ?: LanguageBridgeMode.DIRECT },
             packReady = languageBridge::ready,
             translate = languageBridge::translate
-        )
+        ).apply { translationBudget = languageBridge::translationBudgetMillis }
         val localMediaPipeProvider = LocalInferenceProvider(localInferenceEngine, bridge) { command, fa ->
             val intent = NovaCoreEngine.classify(command).intent
             val group = when (intent) {

@@ -193,6 +193,7 @@ object BridgeProbePolicy {
 }
 
 object LanguageBridgePolicy {
+    const val GEMMA = "TranslateGemma 4B"
     const val ATTRIBUTION = "Powered by Google Translate (ML Kit)"
     private val persian = Regex("[\u0600-\u06FF]")
     // Conservatively bypass technical requests; never pass translated commands to tools.
@@ -212,7 +213,7 @@ object LanguageBridgePolicy {
         val name = model.lowercase()
         return "qwen2.5" in name && ("0.5b" in name || "1.5b" in name)
     }
-    fun stripAttribution(text: String) = text.removeSuffix("\n\n$ATTRIBUTION")
+    fun stripAttribution(text: String) = text.removeSuffix("\n\n$ATTRIBUTION").removeSuffix("\n\n$GEMMA")
 }
 
 data class BridgePrepared(
@@ -221,12 +222,25 @@ data class BridgePrepared(
     val notice: String? = null
 )
 
+internal class TranslationUsage : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<TranslationUsage>
+    var gemma = false
+    var mlKit = false
+    fun label() = when {
+        gemma && mlKit -> LanguageBridgePolicy.GEMMA + "\n\n" + LanguageBridgePolicy.ATTRIBUTION
+        gemma -> LanguageBridgePolicy.GEMMA
+        else -> LanguageBridgePolicy.ATTRIBUTION
+    }
+}
+
 /** Translation happens before language inference, never before deterministic diagnostics. */
 class NovaLanguageBridge(
     private val modeFor: suspend (String) -> LanguageBridgeMode,
     private val packReady: suspend () -> Boolean,
     private val translate: suspend (String, Boolean) -> String
 ) {
+    internal var translationBudget: () -> Long = { 20_000L }
+
     suspend fun prepare(request: AiRequest, loadedModel: String, isFa: Boolean, interpret: (suspend (String) -> String)? = null): BridgePrepared {
         val englishInstruction = request.bridgeSystemInstructionEn ?: return BridgePrepared(request)
         if (!isFa) return BridgePrepared(request)
@@ -263,7 +277,7 @@ class NovaLanguageBridge(
                     userPrompt = "English interpretation ($tone): $english\nپیام اصلی: " + request.userPrompt
                 ))
             }
-            val converted = withTimeoutOrNull(20_000L) {
+            val converted = withTimeoutOrNull(translationBudget()) {
                 if (!packReady()) return@withTimeoutOrNull null
                 val history = request.history.filterNot { LocalInferenceProvider.hasSetupNotice(it.text) }.takeLast(2)
                 if (history.any { LanguageBridgePolicy.protect(LanguageBridgePolicy.stripAttribution(it.text)) }) {
@@ -297,10 +311,11 @@ class NovaLanguageBridge(
     suspend fun complete(prepared: BridgePrepared, raw: String): String {
         if (!prepared.translated) return listOfNotNull(raw, prepared.notice).joinToString("\n\n")
         return try {
+            val usage = TranslationUsage()
             var translatedAny = false
             var keptTechnical = false
             var inCode = false
-            val result = withTimeoutOrNull(20_000L) {
+            val result = withTimeoutOrNull(translationBudget()) {
                 raw.split('\n').map { line ->
                     if (line.trimStart().startsWith("```")) {
                         inCode = !inCode
@@ -312,7 +327,7 @@ class NovaLanguageBridge(
                         keptTechnical = true
                         line
                     } else {
-                        val translated = translate(line, false)
+                        val translated = kotlinx.coroutines.withContext(usage) { translate(line, false) }
                         if (translated.isBlank()) return@withTimeoutOrNull null
                         translatedAny = true
                         translated
@@ -321,7 +336,7 @@ class NovaLanguageBridge(
             } ?: return "$raw\n\nترجمهٔ فارسی کامل نشد؛ متن اصلی حفظ شده است."
             listOfNotNull(result,
                 if (keptTechnical) "بخش‌های فنی بدون ترجمه حفظ شده‌اند." else null,
-                if (translatedAny) LanguageBridgePolicy.ATTRIBUTION else null
+                if (translatedAny) usage.label() else null
             ).joinToString("\n\n")
         } catch (cancelled: CancellationException) {
             throw cancelled

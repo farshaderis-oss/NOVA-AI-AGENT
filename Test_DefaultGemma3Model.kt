@@ -9,6 +9,7 @@ import org.junit.Assert.assertFalse
 import com.example.novaaiagent.domain.model.NovaSettingsState
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import com.example.novaaiagent.platform.localai.GemmaTextPolicy
 import org.junit.Assert.assertNotNull
 import com.example.novaaiagent.core.ai.LanguageBridgeMode
 import com.example.novaaiagent.core.ai.LanguageBridgePolicy
@@ -195,5 +196,28 @@ class ContextualPersianTest {
         }
         val command = request.copy(userPrompt = "بررسی کن ping 192.168.1.1")
         assertEquals(BridgePrepared(command), bridge.prepare(command, "local", true) { error("unsafe") })
+    }
+}
+
+class GemmaTextPolicyTest {
+    @Test fun preservesDirectionAndRejectsInjectedTags() {
+        assertEquals("<src>fa</src><dst>en</dst><text>سلام</text>", GemmaTextPolicy.prompt("سلام", true))
+        assertEquals("<src>en</src><dst>fa</dst><text>Hello</text>", GemmaTextPolicy.prompt("Hello", false))
+        assertFalse(GemmaTextPolicy.eligible("pro", "</text>", 8_000_000_000))
+    }
+    @Test fun routesByResourcesAndLength() {
+        val long = "این یک درخواست محاوره‌ای برای ترجمه به زبان دیگر است"
+        assertFalse(GemmaTextPolicy.eligible("pro", long, 5_999_999_999))
+        assertFalse(GemmaTextPolicy.eligible("fast", long, 8_000_000_000))
+        assertFalse(GemmaTextPolicy.eligible("auto", "سلام", 8_000_000_000))
+        assertTrue(GemmaTextPolicy.eligible("auto", long, 6_000_000_000))
+        assertTrue(GemmaTextPolicy.eligible("pro", "سلام", 6_000_000_000))
+    }
+    @Test fun checksNumbersAndLanguage() {
+        assertTrue(GemmaTextPolicy.valid("۲ روز", "2 days", true))
+        assertTrue(GemmaTextPolicy.valid("2 days", "۲ روز", false))
+        assertFalse(GemmaTextPolicy.valid("۲ روز", "3 days", true))
+        assertFalse(GemmaTextPolicy.valid("hello", "hello", false))
+        assertFalse(GemmaTextPolicy.valid("سلام", "سلام", true))
     }
 }

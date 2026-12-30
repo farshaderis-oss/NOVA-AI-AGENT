@@ -78,10 +78,10 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.8.5")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Stage 3: Room Database (KSP 2.1.0-1.0.29 + Room 2.6.1)
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
+    // Stage 3: Room Database (KSP 2.2.21-2.0.4 + Room 2.7.2)
+    implementation("androidx.room:room-runtime:2.7.2")
+    implementation("androidx.room:room-ktx:2.7.2")
+    ksp("androidx.room:room-compiler:2.7.2")
 
     // Stage 3: Preferences DataStore
     implementation("androidx.datastore:datastore-preferences:1.1.2")

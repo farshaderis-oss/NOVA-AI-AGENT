@@ -750,13 +750,19 @@ class MlKitLanguageBridge(context: Context) {
         }
     }
 
+    fun translationBudgetMillis() =
+        if (GemmaTextPack.prefs(appContext).getString("mode", "fast") == "fast") 20_000L else 120_000L
+
     suspend fun translate(text: String, toEnglish: Boolean): String {
         check(ready()) { "Translation pack not installed" }
         val advanced = GemmaTextRuntime.run(appContext, text, toEnglish)
+        val usage = currentCoroutineContext()[com.example.novaaiagent.core.ai.TranslationUsage]
         if (advanced != null) {
+            usage?.gemma = true
             GemmaTextPack.activity.value = "آخرین ترجمه با TranslateGemma"
             return advanced
         }
+        usage?.mlKit = true
         if (!GemmaTextPack.activity.value.contains("حافظه"))
             GemmaTextPack.activity.value = "استفاده از ML Kit"
         val options = TranslatorOptions.Builder()
