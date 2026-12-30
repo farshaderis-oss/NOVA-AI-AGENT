@@ -36,6 +36,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -56,6 +57,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.data.NovaStateHolder
+import com.example.novaaiagent.platform.localai.DirectModelCatalog
+import com.example.novaaiagent.platform.localai.DirectModelSpec
+import com.example.novaaiagent.platform.localai.ModelDownloadStatus
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.ui.theme.NovaBlue
 import com.example.novaaiagent.ui.theme.NovaGreen
@@ -324,7 +328,7 @@ fun LocalModelsScreen(
             // Curated pool of 10 real Hugging Face offline models matching 20726.jpg
             item {
                 Text(
-                    text = if (isFa) "مخزن ۱۰ مدل سبک آفلاین (لینک واقعی Hugging Face)" else "Top 10 Verified Lightweight Offline Models",
+                    text = if (isFa) "مدل‌های آفلاین و دانلود مستقیم" else "Offline models and direct downloads",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold
                 )
@@ -364,6 +368,10 @@ fun LocalModelsScreen(
                             color = if (model.isMediaPipeDirect) NovaGreen else NovaBlue
                         )
                         Spacer(Modifier.height(2.dp))
+                        val directSpec = DirectModelCatalog.find(model.id)
+                        if (directSpec != null) {
+                            DirectModelControls(stateHolder, directSpec, isFa, allowDelete = true)
+                        } else {
                         val gatedFile = model.downloadUrl.substringAfter("/blob/main/", "")
                         val modelKey = model.id.substringBefore('-').lowercase()
                         val localMatch = scannedFiles.firstOrNull { file ->
@@ -395,7 +403,7 @@ fun LocalModelsScreen(
                             Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(if (gatedFile.isNotEmpty()) {
-                                if (isFa) "۲. صفحهٔ دانلود فایل" else "2. Open download page"
+                                if (isFa) "۲. صفحهٔ منبع (نیازمند مجوز)" else "2. Source page (access required)"
                             } else if (isFa) "مشاهدهٔ مخزن" else "View repository")
                         }
                         if (gatedFile.isNotEmpty()) {
@@ -433,6 +441,7 @@ fun LocalModelsScreen(
                                 Text(if (isFa) "توقف" else "Stop", maxLines = 1)
                             }
                         }
+                        }
                     }
                 }
             }
@@ -441,7 +450,7 @@ fun LocalModelsScreen(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = if (isFa) {
-                        "دانلودها فقط روی همین دستگاه ذخیره می‌شوند و پس از دانلود می‌توانید با دکمه اسکن گوشی یا آیکون بارگذاری بالا آن‌ها را وارد کنید."
+                        "مدل‌های دارای دانلود مستقیم در خود نوا اعتبارسنجی و ذخیره می‌شوند. مدل‌های محدود یا ناسازگار فقط برای مراجعه به منبع یا وارد کردن فایل مجاز نمایش داده می‌شوند."
                     } else {
                         "Downloads are verified and stored only on this device."
                     },
@@ -450,6 +459,92 @@ fun LocalModelsScreen(
                     modifier = Modifier.padding(bottom = 28.dp)
                 )
             }
+        }
+    }
+}
+
+// Shared by chat and Offline Models: a single ViewModel-owned transfer, no browser.
+@Composable
+fun DirectModelControls(
+    stateHolder: NovaStateHolder,
+    spec: DirectModelSpec,
+    isFa: Boolean,
+    allowDelete: Boolean
+) {
+    val download by stateHolder.modelDownloadState.collectAsStateWithLifecycle()
+    val running by stateHolder.modelDownloadRunning.collectAsStateWithLifecycle()
+    val status by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
+    val models by stateHolder.localModels.collectAsStateWithLifecycle()
+    val localFile = models.firstOrNull { it.name == spec.fileName && it.isMediaPipeCompatible }
+    val active = localFile != null && status.loadedModelPath == localFile.path
+    val thisDownload = running && download.modelId == spec.id
+    Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (thisDownload) {
+            val verifying = download.status == ModelDownloadStatus.VERIFYING
+            if (verifying || download.totalBytes <= 0L) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            } else {
+                LinearProgressIndicator(progress = { download.progressPercent / 100f }, modifier = Modifier.fillMaxWidth())
+            }
+            Text(
+                if (verifying) {
+                    if (isFa) "در حال بررسی سلامت فایل…" else "Verifying file integrity…"
+                } else {
+                    val mb = download.downloadedBytes / 1_000_000L
+                    if (isFa) "دریافت: $mb MB • ${download.progressPercent}٪" else "Downloaded: $mb MB • ${download.progressPercent}%"
+                },
+                style = MaterialTheme.typography.bodySmall
+            )
+            OutlinedButton(onClick = stateHolder::cancelDirectModelDownload, modifier = Modifier.fillMaxWidth()) {
+                Text(if (isFa) "لغو دانلود" else "Cancel download")
+            }
+        } else if (localFile != null) {
+            Button(
+                onClick = { stateHolder.activateDirectModel(spec.id) },
+                enabled = !active && !status.isBusy && !running && status.isArm64Supported,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (active) {
+                    if (isFa) "مدل فعال است" else "Model active"
+                } else if (isFa) "فعال‌سازی مدل" else "Use model")
+            }
+            if (allowDelete) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (active) {
+                        OutlinedButton(onClick = stateHolder::unloadLocalModel, enabled = !status.isBusy && !running, modifier = Modifier.weight(1f)) {
+                            Text(if (isFa) "توقف" else "Unload")
+                        }
+                    }
+                    OutlinedButton(onClick = { stateHolder.deleteLocalModel(localFile.path) },
+                        enabled = !active && !status.isBusy && !running, modifier = Modifier.weight(1f)) {
+                        Text(if (isFa) "حذف" else "Delete")
+                    }
+                }
+            }
+            if (status.isBusy || (!active && status.loadedModelName == null)) {
+                Text(if (status.isBusy) {
+                    if (isFa) "در حال بارگذاری مدل…" else "Loading model…"
+                } else if (isFa) status.messageFa else status.messageEn, style = MaterialTheme.typography.bodySmall)
+            }
+        } else {
+            Button(
+                onClick = { stateHolder.downloadDirectModel(spec.id) },
+                enabled = !running && !status.isBusy && status.isArm64Supported,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (isFa) "دانلود ${spec.name} • ${spec.sizeLabel}" else "Download ${spec.name} • ${spec.sizeLabel}")
+            }
+            if (download.modelId == spec.id && !running &&
+                download.status in setOf(ModelDownloadStatus.FAILED, ModelDownloadStatus.AUTH_REQUIRED, ModelDownloadStatus.CANCELLED)) {
+                Text(
+                    if (isFa) download.messageFa.orEmpty() else "Download: ${download.status.name} (${download.errorCode.orEmpty()})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        if (!status.isArm64Supported) {
+            Text(if (isFa) "اجرای محلی به دستگاه ARM64 نیاز دارد." else "On-device execution requires ARM64.", style = MaterialTheme.typography.bodySmall)
         }
     }
 }
