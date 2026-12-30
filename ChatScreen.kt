@@ -190,6 +190,7 @@ fun ChatScreen(
     val totalTokensUsed by stateHolder.totalTokensUsed.collectAsStateWithLifecycle()
     val agentMonitor by stateHolder.liveMonitor.collectAsStateWithLifecycle()
     val chatActivity by stateHolder.chatActivity.collectAsStateWithLifecycle()
+    val routedTool by stateHolder.chatToolPlan.collectAsStateWithLifecycle()
     val showAgent = agentState.lifecycle in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING,
         AgentLifecycleState.RETRYING, AgentLifecycleState.WAITING_APPROVAL, AgentLifecycleState.WAITING_USER, AgentLifecycleState.PAUSED)
     val chatMonitor = chatActivity.takeUnless { showAgent }
@@ -213,8 +214,8 @@ fun ChatScreen(
         if (liveMonitor.previewImage != null || !liveMonitor.previewHtml.isNullOrBlank()) showLivePreview = true
     }
     val explicitWeb = com.example.novaaiagent.agent.AgentOrchestrator.parseExplicitWebCommand(agentState.userRequest)
-    LaunchedEffect(showAgent, explicitWeb?.url) {
-        if (showAgent && explicitWeb?.url != null) showLivePreview = true
+    LaunchedEffect(showAgent, explicitWeb?.url, routedTool?.choiceId) {
+        if (showAgent && (explicitWeb?.url != null || routedTool != null)) showLivePreview = true
     }
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
@@ -360,13 +361,14 @@ fun ChatScreen(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris -> addAttachments(uris) }
 
-    if (agentState.lifecycle == AgentLifecycleState.WAITING_APPROVAL && explicitWeb?.url != null) {
+    if (agentState.lifecycle == AgentLifecycleState.WAITING_APPROVAL && (routedTool != null || explicitWeb?.url != null)) {
         AlertDialog(
             onDismissRequest = { stateHolder.cancelAgent() },
-            title = { Text(if (isFa) "تأیید باز کردن سایت" else "Approve website access") },
-            text = { Text(explicitWeb.url.orEmpty()) },
+            title = { Text(if (isFa) "تأیید اجرای ابزار" else "Approve tool execution") },
+            text = { Text(routedTool?.let { plan -> (if (isFa) plan.titleFa else plan.titleEn) +
+                (plan.input.params["url"]?.let { "\n$it" } ?: "") } ?: explicitWeb?.url.orEmpty()) },
             confirmButton = {
-                TextButton(onClick = stateHolder::approveAgentAction) { Text(if (isFa) "باز کن" else "Open") }
+                TextButton(onClick = stateHolder::approveAgentAction) { Text(if (isFa) "اجرا کن" else "Run") }
             },
             dismissButton = {
                 TextButton(onClick = stateHolder::cancelAgent) { Text(if (isFa) "لغو" else "Cancel") }

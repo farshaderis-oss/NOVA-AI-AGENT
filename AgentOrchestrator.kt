@@ -89,7 +89,9 @@ class AgentOrchestrator(
         model: String,
         requireApprovalForRisky: Boolean = true,
         providerId: String? = null,
-        conversationId: String? = null
+        conversationId: String? = null,
+        chatPlan: ChatToolPlan? = null,
+        localReportFormat: (suspend (ToolOutput) -> String?)? = null
     ) {
         cancelAll()
         lastRequest = userRequest.trim().ifEmpty {
@@ -101,7 +103,9 @@ class AgentOrchestrator(
         lastConversationId = conversationId
         val runId = "run-${UUID.randomUUID()}"
         val startMillis = System.currentTimeMillis()
-        val plannedTools = selectToolsForIntent(lastRequest)
+        val verifiedPlan = chatPlan?.takeIf { it in ChatToolRouter.candidates(lastRequest) }
+        val plannedTools = if (chatPlan != null) listOfNotNull(verifiedPlan?.let { toolRegistry.get(it.toolId) })
+            else selectToolsForIntent(lastRequest)
 
         val steps = plannedTools.mapIndexed { idx, tool ->
             AgentStep(
@@ -126,7 +130,7 @@ class AgentOrchestrator(
             statusNoteEn = "Stages 1–3: Intent, Context, and Planning…"
         )
         val explicitWeb = parseExplicitWebCommand(lastRequest)
-        val detectedUrl = explicitWeb?.url ?: extractHttpsUrl(lastRequest)
+        val detectedUrl = verifiedPlan?.input?.params?.get("url") ?: explicitWeb?.url ?: extractHttpsUrl(lastRequest)
         _liveMonitor.value = LiveMonitorState(
             isVisible = true,
             isExpanded = false,
@@ -157,9 +161,9 @@ class AgentOrchestrator(
         runJob = scope.launch {
             persistRun(runId, lastRequest, AgentLifecycleState.PLANNING, startMillis, steps)
             val collectedOutputs = mutableListOf<ToolOutput>()
-            if (explicitWeb != null && plannedTools.isEmpty()) collectedOutputs += ToolOutput(
-                "web_fetch_preview", false, "مرورگر وب در دسترس نیست یا نشانی معتبر HTTPS نیست.",
-                "Web tool unavailable or invalid HTTPS address.", errorCode = "WEB_UNAVAILABLE")
+            if ((explicitWeb != null || chatPlan != null) && plannedTools.isEmpty()) collectedOutputs += ToolOutput(
+                chatPlan?.toolId ?: "web_fetch_preview", false, "ابزار یا فرمان معتبر در دسترس نیست؛ هیچ کاری اجرا نشد.",
+                "Tool or valid command unavailable; no action executed.", errorCode = "TOOL_UNAVAILABLE")
             var reportUrl: String? = null
             var reportHtml: String? = null
             var reportImage: ByteArray? = null
@@ -223,7 +227,7 @@ class AgentOrchestrator(
                     )
                 }
 
-                val toolInput = buildToolInput(tool, lastRequest)
+                val toolInput = verifiedPlan?.input ?: buildToolInput(tool, lastRequest)
                 val stepUrl = toolInput.params["url"]?.takeIf { it.startsWith("https://") } ?: extractHttpsUrl(lastRequest)
                 val isWebTool = tool.id.contains("web", ignoreCase = true) || stepUrl != null
                 pushMonitorEvent(
@@ -327,7 +331,17 @@ class AgentOrchestrator(
 
             // Stage 9–10: Final Response (Gemini if key set, else deterministic summary)
             // Explicit browsing reports the verified tool result, never a model's invented success.
-            val finalNote = if (explicitWeb != null) {
+            val finalNote = if (chatPlan != null && collectedOutputs.size == 1) {
+                val result = collectedOutputs.single()
+                if (result.success && localReportFormat != null) pushMonitorEvent(
+                    kind = AgentActionKind.THINKING, statusFa = "در حال تنظیم گزارش واقعی…", statusEn = "Formatting verified report…",
+                    titleFa = "تنظیم گزارش از نتیجه ابزار", titleEn = "Formatting tool result", isTyping = true
+                )
+                val format = if (result.success && localReportFormat != null) try {
+                    withTimeoutOrNull(10_000L) { localReportFormat(result) }
+                } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null } else null
+                ChatToolRouter.verifiedReport(result, format)
+            } else if (explicitWeb != null) {
                 collectedOutputs.joinToString(" • ") { it.summaryFa } to collectedOutputs.joinToString(" • ") { it.summaryEn }
             } else buildFinalSummary(collectedOutputs, language, model, providerId)
             val finalLifecycle = if (collectedOutputs.all { it.success }) {

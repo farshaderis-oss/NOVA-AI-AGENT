@@ -8,6 +8,9 @@ import androidx.lifecycle.viewModelScope
 import com.example.novaaiagent.agent.AgentOrchestrator
 import com.example.novaaiagent.agent.AgentEvent
 import com.example.novaaiagent.agent.ToolRegistry
+import com.example.novaaiagent.agent.ChatToolPlan
+import com.example.novaaiagent.agent.ChatToolRouter
+import kotlinx.coroutines.withTimeoutOrNull
 import com.example.novaaiagent.core.ai.AiMessage
 import com.example.novaaiagent.core.ai.LanguageBridgeMode
 import com.example.novaaiagent.core.ai.BridgePackStatus
@@ -334,6 +337,8 @@ class NovaStateHolder(
     private var replyJob: Job? = null
     private val _chatActivity = MutableStateFlow<LiveMonitorState?>(null)
     val chatActivity = _chatActivity.asStateFlow()
+    private val _chatToolPlan = MutableStateFlow<ChatToolPlan?>(null)
+    val chatToolPlan = _chatToolPlan.asStateFlow()
 
     fun stopReply() {
         replyJob?.cancel()
@@ -1085,7 +1090,7 @@ class NovaStateHolder(
     fun sendUserMessage(text: String, attachmentLabel: String? = null, speakReplyOverride: Boolean = false) {
         if (attachmentLabel == null && com.example.novaaiagent.core.ai.NovaCoreEngine.isStop(text)) {
             stopReply()
-            if (AgentOrchestrator.parseExplicitWebCommand(_agentState.value.userRequest) != null) cancelAgent()
+            if (_chatToolPlan.value != null || AgentOrchestrator.parseExplicitWebCommand(_agentState.value.userRequest) != null) cancelAgent()
             return
         }
         if (_isSendingMessage.value || attachmentLabel != null) return
@@ -1133,18 +1138,43 @@ class NovaStateHolder(
                 database.messageDao().upsert(userEntity)
 
                 val webCommand = AgentOrchestrator.parseExplicitWebCommand(content)
-                if (webCommand != null && webCommand.url != null && orchestrator != null &&
-                    _agentState.value.lifecycle !in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING,
-                        AgentLifecycleState.RETRYING, AgentLifecycleState.WAITING_APPROVAL,
-                        AgentLifecycleState.WAITING_USER, AgentLifecycleState.PAUSED)) {
-                    // Dispatch real tool execution after saving the initiating message.
-                    // Agent's RunReport persists actual result and keeps this conversation's ID.
+                val unsupportedWebAction = ChatToolRouter.requiresUnsupportedWebAction(content)
+                val candidates = ChatToolRouter.candidates(content)
+                val eligible = candidates.filter { candidate ->
+                    toolRegistry?.get(candidate.toolId)?.let { isAgentToolEnabled(it.category) } == true
+                }
+                val busyAgent = _agentState.value.lifecycle in setOf(AgentLifecycleState.PLANNING,
+                    AgentLifecycleState.RUNNING, AgentLifecycleState.RETRYING,
+                    AgentLifecycleState.WAITING_APPROVAL, AgentLifecycleState.WAITING_USER, AgentLifecycleState.PAUSED)
+                val engine = localInferenceEngine?.takeIf {
+                    requestSettings.aiProvider == "local_mediapipe" && it.status.value.loadedModelName != null
+                }
+                val selectedPlan = when {
+                    eligible.size == 1 && candidates.size == 1 -> eligible.single()
+                    eligible.size > 1 && eligible.size == candidates.size && engine != null && !busyAgent -> {
+                        recordChatStep(userEntity, AgentActionKind.THINKING,
+                            "در حال انتخاب ابزار مرتبط…", "Selecting a relevant tool…")
+                        val selection = withTimeoutOrNull(12_000L) {
+                            engine.generate(ChatToolRouter.selectionPrompt(content, eligible)).getOrNull()
+                        }
+                        selection?.let { ChatToolRouter.acceptSelection(eligible, it) }
+                    }
+                    else -> null
+                }
+                ensureActive()
+                if (selectedPlan != null && orchestrator != null && !busyAgent) {
                     _chatActivity.value = null
+                    _chatToolPlan.value = selectedPlan
                     orchestrator.startTask(
                         userRequest = content, language = requestSettings.language,
                         model = requestSettings.selectedModel,
                         requireApprovalForRisky = requestSettings.automationRequireApproval,
-                        providerId = requestSettings.aiProvider, conversationId = userEntity.conversationId
+                        providerId = requestSettings.aiProvider, conversationId = userEntity.conversationId,
+                        chatPlan = selectedPlan,
+                        localReportFormat = if (engine != null) { result ->
+                            // Only select the format of the verified data; no generated facts or further tool calls.
+                            engine.generate(ChatToolRouter.reportPrompt(content, result)).getOrNull()
+                        } else null
                     )
                     return@launch
                 }
@@ -1160,11 +1190,15 @@ class NovaStateHolder(
                 var answeredModel: String? = null
                 var failoverCount = 0
 
-                if (webCommand != null) {
+                if (webCommand != null || candidates.isNotEmpty() || unsupportedWebAction) {
                     replyText = when {
-                        webCommand.url == null -> if (isFa) "نشانی معتبر HTTPS وارد کن؛ هیچ سایتی باز نشد." else "Enter a valid HTTPS address; no site was opened."
-                        orchestrator == null -> if (isFa) "ابزار وب در دسترس نیست؛ سایت باز نشد." else "The web tool is unavailable; the site was not opened."
-                        else -> if (isFa) "یک مأموریت دیگر در حال اجراست؛ ابتدا آن را متوقف کن یا صبر کن." else "Another task is running; stop it or wait for completion."
+                        unsupportedWebAction -> if (isFa) "کنترل خودکار کلیک و فرم هنوز به ابزارهای نوا متصل نیست؛ هیچ کاری اجرا نشد. در مرورگر داخلی می‌توانی دستی ادامه بدهی." else "Automatic clicks and form actions are not connected yet; no action executed. Continue manually in the internal browser."
+                        webCommand != null && webCommand.url == null -> if (isFa) "نشانی معتبر HTTPS وارد کن؛ هیچ سایتی باز نشد." else "Enter a valid HTTPS address; no site was opened."
+                        orchestrator == null || eligible.isEmpty() -> if (isFa) "ابزار در دسترس نیست یا در تنظیمات غیرفعال است؛ کاری اجرا نشد." else "Tool unavailable or disabled; no action executed."
+                        busyAgent -> if (isFa) "یک مأموریت دیگر در حال اجراست؛ ابتدا آن را متوقف کن یا صبر کن." else "Another task is running; stop it or wait for completion."
+                        else -> if (isFa) "بین چند ابزار تردید دارم؛ لطفاً مشخص کن کدام کار را انجام بدهم: " +
+                            candidates.joinToString("، ") { it.titleFa } else "Multiple possible tools; please choose: " +
+                            candidates.joinToString(", ") { it.titleEn }
                     }
                     usedTokens = 0
                 } else if (com.example.novaaiagent.core.ai.NovaCoreEngine.isModelFolderQuery(content)) {
@@ -1336,6 +1370,7 @@ class NovaStateHolder(
     }
 
     fun startAgentTask(requestText: String) {
+        _chatToolPlan.value = null
         _chatActivity.value = null
         orchestrator?.let {
             val (providerLabel, _, modelLabel) = activeConnectionSummary()
