@@ -25,6 +25,20 @@ import java.net.HttpURLConnection
 class Test_LocalModelDownloader {
 
     @Test
+    fun sharedStorageRecognizesModelsWithoutPromotingEveryFileToMediaPipe() {
+        val policy = com.example.novaaiagent.platform.localai.SharedModelPolicy
+        assertTrue(policy.isCandidate("model.GGUF"))
+        assertTrue(policy.isCandidate("model.onnx"))
+        assertFalse(policy.isMediaPipeCandidate("model.gguf"))
+        assertTrue(policy.isMediaPipeCandidate("model.task"))
+        assertFalse(policy.isCandidate("agent.apk"))
+        assertFalse(policy.isCandidate("model.task.part"))
+        assertEquals("model_name.task", policy.safeName("model name.task"))
+        assertEquals(null, policy.safeName("../model.task"))
+        assertEquals(null, policy.safeName("model.apk"))
+    }
+
+    @Test
     fun directCatalogUsesPinnedDigestsAndRealMediaPipeBundles() {
         val recommended = requireNotNull(DirectModelCatalog.find(DirectModelCatalog.RECOMMENDED_ID))
         assertEquals(546660344L, recommended.sizeBytes)

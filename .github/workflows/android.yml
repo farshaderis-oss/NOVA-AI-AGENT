@@ -214,3 +214,23 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
+
+      - name: Build and verify compact ARM64 test APK
+        run: |
+          set -euo pipefail
+          gradle testCompactUnitTest lintCompact assembleCompact --no-daemon --stacktrace
+          apk=app/build/outputs/apk/compact/app-compact.apk
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+          debug=$(stat -c %s app/build/outputs/apk/debug/app-debug.apk)
+          compact=$(stat -c %s "$apk")
+          echo "Debug $debug bytes, compact $compact bytes, saved $((debug-compact)) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          unzip -Z1 "$apk" | grep '^lib/arm64-v8a/'
+          test "$compact" -lt "$debug"
+
+      - name: Upload compact test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-compact-arm64-test
+          path: app/build/outputs/apk/compact/app-compact.apk*
+          if-no-files-found: error

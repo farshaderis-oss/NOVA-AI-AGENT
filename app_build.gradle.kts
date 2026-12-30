@@ -31,6 +31,14 @@ android {
                 "proguard-rules.pro"
             )
         }
+        // Separate test installation, never used for production signing.
+        create("compact") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".compact"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            ndk { abiFilters.add("arm64-v8a") }
+        }
         debug {
             applicationIdSuffix = ".debug"
             isDebuggable = true
@@ -78,10 +86,10 @@ dependencies {
     implementation("androidx.navigation:navigation-compose:2.8.5")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
-    // Stage 3: Room Database (KSP 2.1.0-1.0.29 + Room 2.6.1)
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
+    // Stage 3: Room Database (KSP 2.2.21-2.0.4 + Room 2.7.2)
+    implementation("androidx.room:room-runtime:2.7.2")
+    implementation("androidx.room:room-ktx:2.7.2")
+    ksp("androidx.room:room-compiler:2.7.2")
 
     // Stage 3: Preferences DataStore
     implementation("androidx.datastore:datastore-preferences:1.1.2")
@@ -94,6 +102,7 @@ dependencies {
 
     // v0.8.0-Pro: On-device offline inference (arm64-v8a; graceful fallback otherwise)
     implementation("com.google.mediapipe:tasks-genai:0.10.22")
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.10.0")
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
