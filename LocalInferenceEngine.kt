@@ -17,6 +17,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import android.content.Context
 import android.net.Uri
+import android.provider.DocumentsContract as Docs
+import android.provider.DocumentsContract.Document as Doc
+import kotlinx.coroutines.ensureActive
 import android.os.Build
 import android.os.Environment
 import com.google.mediapipe.tasks.genai.llminference.LlmInference
@@ -30,6 +33,10 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+
+data class LibraryEntry(val name: String, val uri: Uri, val size: Long?)
+fun matchesBackup(name: String, bytes: Long?, spec: DirectModelSpec) =
+    name == spec.fileName && (bytes == null || bytes == spec.sizeBytes)
 
 data class LocalModelSpec(
     val id: String,
@@ -175,47 +182,142 @@ class LocalInferenceEngine(context: Context) {
             .orEmpty()
     }
 
-    suspend fun importModel(uri: Uri, displayName: String): String? = withContext(Dispatchers.IO) {
+    private val libraryPrefs = appContext.getSharedPreferences("portable_models", Context.MODE_PRIVATE)
+    private val resolver get() = appContext.contentResolver
+    private fun tree() = libraryPrefs.getString("tree", null)?.let { Uri.parse(it) }
+    val entries = MutableStateFlow<List<LibraryEntry>>(emptyList())
+    val libraryNote = MutableStateFlow("")
+    val libraryBusy = MutableStateFlow(false)
+
+    private fun scan(root: Uri): List<LibraryEntry> {
+        val found = mutableListOf<LibraryEntry>()
+        val pending = ArrayDeque<String>()
+        val seen = hashSetOf<String>()
+        pending.add(Docs.getTreeDocumentId(root))
+        var rows = 0
+        while (pending.isNotEmpty()) {
+            val parent = pending.removeFirst()
+            if (!seen.add(parent)) continue
+            val children = Docs.buildChildDocumentsUriUsingTree(root, parent)
+            val columns = arrayOf(Doc.COLUMN_DOCUMENT_ID, Doc.COLUMN_DISPLAY_NAME, Doc.COLUMN_MIME_TYPE, Doc.COLUMN_SIZE)
+            checkNotNull(resolver.query(children, columns, null, null, null)).use {
+                while (it.moveToNext()) {
+                    check(++rows <= 20000)
+                    val id = it.getString(0) ?: continue
+                    val name = it.getString(1) ?: continue
+                    if (it.getString(2) == Doc.MIME_TYPE_DIR) pending.add(id)
+                    else if (isSupportedExtension(name)) found.add(LibraryEntry(name,
+                        Docs.buildDocumentUriUsingTree(root, id), if (it.isNull(3)) null else it.getLong(3)))
+                }
+                check(!it.extras.getBoolean(Docs.EXTRA_LOADING))
+            }
+        }
+        entries.value = found.distinctBy { it.uri }
+        return entries.value
+    }
+
+    private suspend fun operation(block: suspend () -> String): Boolean = withContext(Dispatchers.IO) {
+        if (!libraryBusy.compareAndSet(false, true)) return@withContext false
+        libraryNote.value = "در حال بررسی و پردازش فایل‌ها…"
+        try {
+            libraryNote.value = block()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            libraryNote.value = "عملیات تأیید نشد. پوشه، دسترسی، نام تکراری، سلامت فایل و فضای خالی را بررسی کن."
+            false
+        } finally {
+            libraryBusy.value = false
+        }
+    }
+
+    suspend fun selectLibrary(uri: Uri) = operation {
+        resolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or
+            android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        val count = scan(uri).size
+        libraryPrefs.edit().putString("tree", uri.toString()).apply()
+        "$count فایل یافت شد. پوشه برای دانلودهای بعدی ذخیره شد."
+    }
+
+    suspend fun restoreBeforeDownload(spec: DirectModelSpec): Boolean {
+        val root = tree() ?: return false
+        var missing = false
+        val success = operation {
+            val files = scan(root)
+            val match = files.firstOrNull { matchesBackup(it.name, it.size, spec) }
+            if (match == null) {
+                check(files.none { it.name == spec.fileName })
+                missing = true
+                "مدل در پوشه نبود. دانلود شروع می‌شود."
+            } else {
+                check(importModel(match.uri, match.name, spec.sizeBytes, spec.sha256) != null)
+                "مدل بدون دانلود بازیابی و صحت آن بررسی شد."
+            }
+        }
+        return !success || !missing
+    }
+
+    suspend fun backupModel(file: File) = operation {
+        val root = checkNotNull(tree())
+        require(file.canonicalFile.parentFile == modelsDir.canonicalFile && file.length() > 0)
+        val hash = sha256(file)
+        val existing = scan(root).firstOrNull { it.name == file.name }
+        val parent = Docs.buildDocumentUriUsingTree(root, Docs.getTreeDocumentId(root))
+        val dest = existing?.uri ?: checkNotNull(Docs.createDocument(resolver, parent,
+            "application/octet-stream", file.name))
+        if (existing == null) {
+            checkNotNull(resolver.openOutputStream(dest)).use { out ->
+                file.inputStream().use { input -> check(input.copyTo(out, 1048576) == file.length()) }
+            }
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        checkNotNull(resolver.openInputStream(dest)).use { input ->
+            val buffer = ByteArray(1048576)
+            while (true) {
+                val n = input.read(buffer)
+                if (n < 0) break
+                digest.update(buffer, 0, n)
+            }
+        }
+        check(hash == digest.digest().joinToString("") { "%02x".format(it) })
+        check(scan(root).any { it.name == file.name && it.uri == dest })
+        "نسخهٔ پشتیبان ذخیره و تأیید شد."
+    }
+
+    fun hasLibrary() = tree() != null
+
+    suspend fun copyEntry(entry: LibraryEntry) = operation {
+        val spec = DirectModelCatalog.models.find { it.fileName == entry.name }
+        check(importModel(entry.uri, entry.name, spec?.sizeBytes ?: entry.size, spec?.sha256) != null)
+        "مدل کپی شد. برای اجرا بارگذاری را بزن."
+    }
+
+    suspend fun importModel(uri: Uri, displayName: String, bytes: Long? = null, hash: String? = null): String? = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val cleanedName = displayName
-                .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                .trim('.', '_')
-                .ifBlank { "imported_model" }
-            val targetName = if (isSupportedExtension(cleanedName)) cleanedName else "$cleanedName.task"
-            val dest = File(modelsDir, targetName)
-            val temp = File(modelsDir, "$targetName.importing")
-            val backup = File(modelsDir, "$targetName.previous")
-
-            runCatching {
-                if (_status.value.loadedModelPath == dest.absolutePath) {
-                    unloadModelLocked()
-                    _status.value = _status.value.copy(loadedModelPath = null, loadedModelName = null)
+            val name = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.', '_')
+            if (!isSupportedExtension(name)) return@withLock null
+            val dest = File(modelsDir, name)
+            if (dest.exists() || (bytes != null && bytes > modelsDir.usableSpace)) return@withLock null
+            val temp = File(modelsDir, "$name.importing")
+            try {
+                checkNotNull(resolver.openInputStream(uri)).use { input ->
+                    temp.outputStream().use { output -> input.copyTo(output, 1048576) }
                 }
-                temp.delete()
-                appContext.contentResolver.openInputStream(uri)?.use { input ->
-                    temp.outputStream().use { output -> input.copyTo(output) }
-                } ?: return@withLock null
-
-                if (!temp.isFile || temp.length() == 0L) {
-                    temp.delete()
-                    return@withLock null
-                }
-
-                backup.delete()
-                if (dest.exists() && !dest.renameTo(backup)) {
-                    temp.delete()
-                    return@withLock null
-                }
-                if (!temp.renameTo(dest)) {
-                    backup.renameTo(dest)
-                    temp.delete()
-                    return@withLock null
-                }
-                backup.delete()
+                ensureActive()
+                check(temp.length() > 0 && (bytes == null || bytes == temp.length()))
+                if (hash != null) check(sha256(temp).equals(hash, true))
+                java.nio.file.Files.move(temp.toPath(), dest.toPath())
                 writeModelManifest(dest)
                 refresh()
                 dest.absolutePath
-            }.getOrNull()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            } finally {
+                temp.delete()
+            }
         }
     }
 
