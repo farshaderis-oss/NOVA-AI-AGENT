@@ -64,6 +64,7 @@ import com.example.novaaiagent.platform.localai.DirectModelCatalog
 import com.example.novaaiagent.platform.localai.DirectModelSpec
 import com.example.novaaiagent.platform.localai.ModelDownloadStatus
 import com.example.novaaiagent.platform.localai.ModelDownloadValidator
+import com.example.novaaiagent.platform.localai.ModelBackupResult
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.ui.theme.NovaBlue
 import com.example.novaaiagent.ui.theme.NovaGreen
@@ -98,6 +99,12 @@ fun LocalModelsScreen(
     val poolModels by stateHolder.localModelCatalog.collectAsStateWithLifecycle()
     val scannedFiles by stateHolder.localModels.collectAsStateWithLifecycle()
     val ramKillNote by stateHolder.ramKillNotice.collectAsStateWithLifecycle()
+    val sharedCandidates by stateHolder.sharedModelCandidates.collectAsStateWithLifecycle()
+    val storageBusy by stateHolder.modelStorageBusy.collectAsStateWithLifecycle()
+    val storageNote by stateHolder.modelStorageNotice.collectAsStateWithLifecycle()
+    val backupFolder by stateHolder.modelBackupFolder.collectAsStateWithLifecycle()
+    val backupResult by stateHolder.modelBackupResult.collectAsStateWithLifecycle()
+    val modelRunning by stateHolder.modelDownloadRunning.collectAsStateWithLifecycle()
     var searchQuery by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
@@ -113,9 +120,16 @@ fun LocalModelsScreen(
                 context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                     if (cursor.moveToFirst()) cursor.getString(0) else null
                 }
-            }.getOrNull() ?: "model.task"
+            }.getOrNull() ?: ""
             stateHolder.importLocalModel(uri, displayName)
         }
+    }
+
+    val discoveryPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        uri?.let(stateHolder::scanSharedModelFolder)
+    }
+    val backupPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        uri?.let(stateHolder::configureModelBackupFolder)
     }
 
     val filteredPool = remember(poolModels, searchQuery) {
@@ -142,7 +156,7 @@ fun LocalModelsScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }) {
+                    IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }, enabled = !storageBusy && !modelRunning) {
                         Icon(Icons.Rounded.UploadFile, contentDescription = if (isFa) "وارد کردن مدل" else "Import model")
                     }
                 }
@@ -232,7 +246,7 @@ fun LocalModelsScreen(
                             BridgePackStatus.ERROR -> if (isFa) "بررسی یا دریافت بسته ناموفق بود. اتصال به اینترنت و دسترسی گوگل را بررسی کن." else "Pack check or download failed. Check connectivity and Google access."
                         }
                         Text(packLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        serviceError?.let { code ->
+                        serviceError?.takeUnless { it == "BACKUP_INVALID" }?.let { code ->
                             Text(if (isFa) "سرویس دانلود متوقف شد یا راه‌اندازی نشد: $code" else "Download service stopped or could not start: $code",
                                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                         }
@@ -353,6 +367,68 @@ fun LocalModelsScreen(
                 )
             }
 
+            // User-selected shared storage: no broad storage permission, no automatic deletion.
+            item {
+                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(if (isFa) "کشف و نگهداری مدل‌ها" else "Discover & keep models", fontWeight = FontWeight.Bold)
+                        Text(if (isFa) "در حافظه داخلی گوشی پوشه NOVA/Agents را بساز و انتخاب کن. فایل‌های این پوشه با حذف نوا پاک نمی‌شوند. بعد از نصب، دوباره همان پوشه را انتخاب کن. نوا قبل از دانلود، فایل سالم موجود را بازیابی می‌کند." else
+                            "Create and select NOVA/Agents in local phone storage. Files survive uninstall. Select the same folder after reinstall. NOVA checks for a verified copy before downloading.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Text(if (isFa) "برای اجرا یک کپی در حافظه خصوصی نوا لازم است؛ فضای کافی برای دو نسخه را در نظر بگیر. حذف پوشه عمومی فقط دستی است." else
+                            "The runtime needs a private copy; allow space for both copies. Delete the shared folder manually when no longer needed.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Button(onClick = { backupPicker.launch(null) }, enabled = !storageBusy && !modelRunning,
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text(if (backupFolder != null) { if (isFa) "تغییر پوشه ماندگار" else "Change persistent folder" }
+                                else { if (isFa) "انتخاب پوشه ماندگار NOVA/Agents" else "Choose persistent NOVA/Agents folder" })
+                        }
+                        if (backupFolder != null) {
+                            Text(if (isFa) "پوشه ماندگار فعال است" else "Persistent folder enabled", color = NovaGreen)
+                            OutlinedButton(onClick = { stateHolder.scanSharedModelFolder(Uri.parse(backupFolder.orEmpty())) },
+                                enabled = !storageBusy && !modelRunning, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (isFa) "اسکن پوشه ماندگار" else "Scan persistent folder")
+                            }
+                            OutlinedButton(onClick = stateHolder::forgetModelBackupFolder, enabled = !storageBusy && !modelRunning,
+                                modifier = Modifier.fillMaxWidth()) { Text(if (isFa) "قطع اتصال پوشه (بدون حذف)" else "Disconnect folder (keep files)") }
+                        }
+                        OutlinedButton(onClick = { discoveryPicker.launch(null) }, enabled = !storageBusy && !modelRunning,
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text(if (isFa) "جست‌وجو در پوشه دیگر" else "Discover models in another folder")
+                        }
+                        Text(if (isFa) "مدل‌های خصوصی برنامه‌های دیگر قابل دسترسی نیستند؛ از Export آن برنامه استفاده کن." else
+                            "Other apps' private model files cannot be accessed; use their Export feature.",
+                            style = MaterialTheme.typography.bodySmall)
+                        if (storageBusy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (storageNote.isNotBlank()) Text(storageNote, style = MaterialTheme.typography.bodySmall)
+                        if (backupResult == ModelBackupResult.SAVED) Text(if (isFa) "آخرین پشتیبان با هش تأیید شد." else "Last backup passed hash verification.", color = NovaGreen)
+                        if (backupResult == ModelBackupResult.FAILED) Text(if (isFa) "آخرین ساخت پشتیبان ناموفق بود؛ فضای خالی و پوشه را بررسی کن." else "Last backup failed; check free storage and folder access.", color = NovaYellow)
+                    }
+                }
+            }
+            if (sharedCandidates.isNotEmpty()) {
+                item { Text(if (isFa) "مدل‌های کشف‌شده در پوشه" else "Models found in selected folder", fontWeight = FontWeight.Bold) }
+                items(sharedCandidates, key = { "shared:" + it.uri.toString() }) { candidate ->
+                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(candidate.name, fontWeight = FontWeight.Medium)
+                            val size = if (candidate.sizeBytes < 0L) "?" else (candidate.sizeBytes / 1_000_000L).toString()
+                            Text("$size MB • " + if (candidate.isMediaPipeCandidate) {
+                                if (isFa) "قابل آزمایش در MediaPipe؛ سازگاری قطعی نیست" else "MediaPipe candidate; compatibility unverified"
+                            } else if (isFa) "نیازمند موتور دیگر؛ فعلاً قابل اجرا نیست" else "Requires another runtime; not runnable here",
+                                style = MaterialTheme.typography.bodySmall)
+                            if (candidate.isMediaPipeCandidate) OutlinedButton(
+                                onClick = { stateHolder.importLocalModel(candidate.uri, candidate.name) },
+                                enabled = !storageBusy && !modelRunning,
+                                modifier = Modifier.fillMaxWidth()) {
+                                Text(if (isFa) "وارد کردن بدون دانلود" else "Import without downloading")
+                            }
+                        }
+                    }
+                }
+            }
+
             // Scanned local files on device
             if (scannedFiles.isNotEmpty()) {
                 item {
@@ -379,7 +455,7 @@ fun LocalModelsScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(file.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
                                     Text(
-                                        text = "${file.sizeMb} MB • ${if (file.isMediaPipeCompatible) "MediaPipe Ready" else "GGUF/LiteRT Reference"}",
+                                        text = "${file.sizeMb} MB • ${if (file.isMediaPipeCompatible) "MediaPipe candidate" else "External runtime reference"}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (file.isMediaPipeCompatible) NovaGreen else NovaYellow
                                     )
@@ -391,7 +467,7 @@ fun LocalModelsScreen(
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Button(
                                     onClick = { stateHolder.loadLocalModel(file.path) },
-                                    enabled = !status.isBusy && !isLoaded && file.isMediaPipeCompatible,
+                                    enabled = !status.isBusy && !isLoaded && file.isMediaPipeCompatible && !storageBusy && !modelRunning,
                                     shape = RoundedCornerShape(999.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
@@ -399,12 +475,19 @@ fun LocalModelsScreen(
                                 }
                                 OutlinedButton(
                                     onClick = { stateHolder.deleteLocalModel(file.path) },
+                                    enabled = file.isManaged && !storageBusy && !modelRunning,
                                     shape = RoundedCornerShape(999.dp)
                                 ) {
                                     Icon(Icons.Rounded.Delete, contentDescription = "Delete", modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
                                     Text(if (isFa) "حذف" else "Delete")
                                 }
+                            }
+                            if (file.isManaged && backupFolder != null) OutlinedButton(
+                                onClick = { stateHolder.backupLocalModel(file.path) },
+                                enabled = !storageBusy && !modelRunning,
+                                modifier = Modifier.fillMaxWidth()) {
+                                Text(if (isFa) "کپی به پوشه ماندگار" else "Back up to persistent folder")
                             }
                         }
                     }
@@ -559,6 +642,9 @@ fun DirectModelControls(
 ) {
     val download by stateHolder.modelDownloadState.collectAsStateWithLifecycle()
     val running by stateHolder.modelDownloadRunning.collectAsStateWithLifecycle()
+    val storageBusy by stateHolder.modelStorageBusy.collectAsStateWithLifecycle()
+    val backupFolder by stateHolder.modelBackupFolder.collectAsStateWithLifecycle()
+    val restoreError by stateHolder.downloadServiceError.collectAsStateWithLifecycle()
     val partialDownloads by stateHolder.partialModelDownloads.collectAsStateWithLifecycle()
     val savedBytes = partialDownloads[spec.id] ?: 0L
     val status by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
@@ -604,7 +690,7 @@ fun DirectModelControls(
                         }
                     }
                     OutlinedButton(onClick = { stateHolder.deleteLocalModel(localFile.path) },
-                        enabled = !active && !status.isBusy && !running, modifier = Modifier.weight(1f)) {
+                        enabled = localFile.isManaged && !active && !status.isBusy && !running && !storageBusy, modifier = Modifier.weight(1f)) {
                         Text(if (isFa) "حذف" else "Delete")
                     }
                 }
@@ -626,15 +712,28 @@ fun DirectModelControls(
             }
             Button(
                 onClick = { stateHolder.downloadDirectModel(spec.id) },
-                enabled = !running && !status.isBusy && status.isArm64Supported,
+                enabled = !running && !storageBusy && !status.isBusy && status.isArm64Supported,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(if (savedBytes > 0L) {
                     if (isFa) "ادامهٔ دانلود" else "Resume download"
                 } else {
-                    if (isFa) "دانلود ${spec.name} • ${spec.sizeLabel}" else "Download ${spec.name} • ${spec.sizeLabel}"
+                    if (backupFolder != null) {
+                        if (isFa) "بازیابی یا دانلود ${spec.name}" else "Restore or download ${spec.name}"
+                    } else if (isFa) "دانلود ${spec.name} • ${spec.sizeLabel}" else "Download ${spec.name} • ${spec.sizeLabel}"
                 })
             }
+            if (backupFolder == null && !running) Text(
+                if (isFa) "برای بازیابی قبل از دانلود، در On-device پوشه ماندگار را انتخاب کن." else "Choose a persistent folder in On-device to restore before downloading.",
+                style = MaterialTheme.typography.bodySmall)
+            if (running && !thisDownload && backupFolder != null) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(if (isFa) "در حال بررسی پوشه ماندگار…" else "Checking persistent folder…", style = MaterialTheme.typography.bodySmall)
+            }
+            if (restoreError == "BACKUP_INVALID" && !running) Text(
+                if (isFa) "پوشه ماندگار در دسترس نبود یا فایل هم‌نام سالم نبود؛ دانلود شروع نشد. پوشه یا فایل را بررسی کن." else
+                    "Backup folder unavailable or matching model invalid; no download started. Check the folder or file.",
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             if (download.modelId == spec.id && !running &&
                 download.status in setOf(ModelDownloadStatus.FAILED, ModelDownloadStatus.AUTH_REQUIRED, ModelDownloadStatus.CANCELLED)) {
                 Text(

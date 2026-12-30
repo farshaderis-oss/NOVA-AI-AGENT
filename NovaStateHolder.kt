@@ -29,6 +29,9 @@ import com.example.novaaiagent.data.local.LocalModelEntity
 import com.example.novaaiagent.platform.localai.LocalEngineStatus
 import com.example.novaaiagent.platform.localai.LocalInferenceEngine
 import com.example.novaaiagent.platform.localai.LocalModelFile
+import com.example.novaaiagent.platform.localai.SharedModelCandidate
+import com.example.novaaiagent.platform.localai.ModelBackupResult
+import kotlinx.coroutines.CancellationException
 import com.example.novaaiagent.platform.localai.LocalModelDownloader
 import com.example.novaaiagent.platform.localai.DirectModelCatalog
 import com.example.novaaiagent.platform.localai.ModelDownloadState
@@ -134,6 +137,65 @@ class NovaStateHolder(
     val localModels: StateFlow<List<LocalModelFile>>
         get() = localInferenceEngine?.models ?: _emptyLocalModels
 
+    private val _sharedModelCandidates = MutableStateFlow<List<SharedModelCandidate>>(emptyList())
+    val sharedModelCandidates = _sharedModelCandidates.asStateFlow()
+    private val _modelStorageBusy = MutableStateFlow(false)
+    val modelStorageBusy = _modelStorageBusy.asStateFlow()
+    private val _modelStorageNotice = MutableStateFlow("")
+    val modelStorageNotice = _modelStorageNotice.asStateFlow()
+    private val emptyBackupFolder = MutableStateFlow<String?>(null)
+    val modelBackupFolder: StateFlow<String?> get() = localInferenceEngine?.backupFolder ?: emptyBackupFolder
+    private val emptyBackupResult = MutableStateFlow<ModelBackupResult?>(null)
+    val modelBackupResult: StateFlow<ModelBackupResult?> get() = localInferenceEngine?.backupResult ?: emptyBackupResult
+
+    private fun storageOperation(block: suspend (LocalInferenceEngine) -> Unit) {
+        val engine = localInferenceEngine ?: return
+        if (modelDownloadRunning.value || !_modelStorageBusy.compareAndSet(false, true)) return
+        _modelStorageNotice.value = ""
+        viewModelScope.launch {
+            try { block(engine) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { storageNotice("دسترسی به پوشه یا فایل ممکن نبود.", "Could not access folder or file.") }
+            finally { _modelStorageBusy.value = false }
+        }
+    }
+
+    private fun storageNotice(fa: String, en: String) {
+        _modelStorageNotice.value = if (_settings.value.language == AppLanguage.FA) fa else en
+    }
+
+    fun scanSharedModelFolder(uri: Uri) = storageOperation { engine ->
+        _sharedModelCandidates.value = emptyList()
+        val result = engine.scanSharedFolder(uri)
+        _sharedModelCandidates.value = result.files
+        storageNotice(
+            "تعداد فایل‌های مدل: ${result.files.size}" + if (result.truncated) " (اسکن محدود؛ پوشه کوچک‌تر انتخاب کن)" else "",
+            "Model files found: ${result.files.size}" + if (result.truncated) " (scan bounded; choose a smaller folder)" else ""
+        )
+    }
+
+    fun configureModelBackupFolder(uri: Uri) = storageOperation { engine ->
+        if (engine.configureBackupFolder(uri)) {
+            val result = engine.scanSharedFolder(uri)
+            _sharedModelCandidates.value = result.files
+            storageNotice("پوشه ماندگار فعال شد؛ ${result.files.size} فایل یافت شد.", "Persistent model folder enabled; ${result.files.size} files found.")
+        } else storageNotice("پوشه محلی قابل‌نوشتن انتخاب کن؛ پوشه ابری مجاز نیست.", "Select a writable local folder; cloud folders are not supported.")
+    }
+
+    fun forgetModelBackupFolder() = storageOperation { engine ->
+        engine.forgetBackupFolder()
+        _sharedModelCandidates.value = emptyList()
+        storageNotice("اتصال پوشه قطع شد؛ هیچ فایلی حذف نشد.", "Folder disconnected; no files deleted.")
+    }
+
+    fun backupLocalModel(path: String) = storageOperation { engine ->
+        when (engine.backupLocalModel(path)) {
+            ModelBackupResult.SAVED -> storageNotice("نسخه ماندگار با بررسی SHA-256 ذخیره شد.", "Persistent copy verified with SHA-256.")
+            ModelBackupResult.NOT_CONFIGURED -> storageNotice("اول پوشه NOVA/Agents را انتخاب کن.", "Select NOVA/Agents first.")
+            ModelBackupResult.FAILED -> storageNotice("پشتیبان ذخیره نشد؛ فضای آزاد یا فایل هم‌نام را بررسی کن.", "Backup failed; check free space or conflicting file.")
+        }
+    }
+
     private val _languageBridgeModes = MutableStateFlow<Map<String, LanguageBridgeMode>>(emptyMap())
     val languageBridgeModes = _languageBridgeModes.asStateFlow()
     private val _emptyBridgeStatus = MutableStateFlow(BridgePackStatus.UNKNOWN)
@@ -176,7 +238,7 @@ class NovaStateHolder(
     fun downloadDirectModel(modelId: String) {
         val spec = DirectModelCatalog.find(modelId) ?: return
         val engine = localInferenceEngine ?: return
-        if (modelDownloadRunning.value || !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
+        if (modelDownloadRunning.value || modelStorageBusy.value || !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
             engine.models.value.any { it.name == spec.fileName }) return
         downloadCoordinator?.startModel(modelId)
     }
@@ -820,11 +882,10 @@ class NovaStateHolder(
         localInferenceEngine?.refresh()
     }
 
-    fun importLocalModel(uri: Uri, displayName: String) {
-        val engine = localInferenceEngine ?: return
-        viewModelScope.launch {
-            engine.importModel(uri, displayName)
-        }
+    fun importLocalModel(uri: Uri, displayName: String) = storageOperation { engine ->
+        val path = engine.importModel(uri, displayName)
+        if (path != null) storageNotice("مدل وارد شد؛ برای آزمایش بارگذاری را بزن.", "Imported. Tap Load to test runtime compatibility.")
+        else storageNotice("وارد کردن ناموفق؛ فرمت، سلامت، فضای خالی یا نام تکراری را بررسی کن.", "Import failed; check format, integrity, storage or duplicate name.")
     }
 
     fun loadLocalModel(modelPath: String) {

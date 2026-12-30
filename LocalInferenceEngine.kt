@@ -16,6 +16,11 @@ import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import android.content.Context
+import android.content.Intent
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -30,6 +35,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.security.MessageDigest
+import java.io.InputStream
+import java.io.OutputStream
 
 data class LocalModelSpec(
     val id: String,
@@ -44,8 +51,28 @@ data class LocalModelFile(
     val name: String,
     val path: String,
     val sizeMb: Long,
-    val isMediaPipeCompatible: Boolean = name.lowercase().endsWith(".task") || name.lowercase().endsWith(".bin")
+    val isMediaPipeCompatible: Boolean = name.lowercase().endsWith(".task") || name.lowercase().endsWith(".bin"),
+    val isManaged: Boolean = true
 )
+
+/** File extensions identify candidates, not proof of runtime compatibility. */
+object SharedModelPolicy {
+    fun isCandidate(name: String): Boolean =
+        name.substringAfterLast('.', "").lowercase() in setOf("task", "bin", "gguf", "litertlm", "onnx", "safetensors")
+    fun isMediaPipeCandidate(name: String): Boolean =
+        name.substringAfterLast('.', "").lowercase() in setOf("task", "bin")
+    fun safeName(name: String): String? {
+        if (!isCandidate(name) || name.contains('/') || name.contains('\\')) return null
+        return name.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.', '_').takeIf { it.isNotBlank() && isCandidate(it) }
+    }
+}
+
+data class SharedModelCandidate(val uri: Uri, val name: String, val sizeBytes: Long) {
+    val isMediaPipeCandidate get() = SharedModelPolicy.isMediaPipeCandidate(name)
+}
+data class SharedModelScan(val files: List<SharedModelCandidate>, val truncated: Boolean)
+enum class ModelRestoreResult { NOT_FOUND, RESTORED, INVALID_OR_UNAVAILABLE }
+enum class ModelBackupResult { NOT_CONFIGURED, SAVED, FAILED }
 
 data class LocalEngineStatus(
     val isArm64Supported: Boolean = false,
@@ -61,6 +88,11 @@ data class LocalEngineStatus(
 class LocalInferenceEngine(context: Context) {
     private val appContext = context.applicationContext
     private val modelsDir = File(appContext.filesDir, "local_models").apply { mkdirs() }
+    private val storagePrefs = appContext.getSharedPreferences("nova_model_storage", Context.MODE_PRIVATE)
+    private val _backupFolder = MutableStateFlow(storagePrefs.getString("tree_uri", null))
+    val backupFolder: StateFlow<String?> = _backupFolder.asStateFlow()
+    private val _backupResult = MutableStateFlow<ModelBackupResult?>(null)
+    val backupResult: StateFlow<ModelBackupResult?> = _backupResult.asStateFlow()
     private val resourceGovernor = ResourceGovernor(appContext)
     private val mutex = Mutex()
     private var llmInference: LlmInference? = null
@@ -132,7 +164,8 @@ class LocalInferenceEngine(context: Context) {
                                     name = file.name,
                                     path = file.absolutePath,
                                     sizeMb = file.length() / (1024L * 1024L),
-                                    isMediaPipeCompatible = lower.endsWith(".task") || lower.endsWith(".bin")
+                                    isMediaPipeCompatible = SharedModelPolicy.isMediaPipeCandidate(lower),
+                                    isManaged = false
                                 )
                             )
                         }
@@ -151,13 +184,7 @@ class LocalInferenceEngine(context: Context) {
         _status.value = _status.value.copy(availableRamMb = availMb, totalRamMb = totalMb)
     }
 
-    private fun isSupportedExtension(name: String): Boolean {
-        val lower = name.lowercase()
-        return lower.endsWith(".task") ||
-            lower.endsWith(".bin") ||
-            lower.endsWith(".gguf") ||
-            lower.endsWith(".litertlm")
-    }
+    private fun isSupportedExtension(name: String): Boolean = SharedModelPolicy.isCandidate(name)
 
     private fun scanModels(): List<LocalModelFile> {
         return modelsDir.listFiles()
@@ -175,47 +202,207 @@ class LocalInferenceEngine(context: Context) {
             .orEmpty()
     }
 
+    /** SAF: traverse only a user-selected tree; never request all-files or other app private data. */
+    suspend fun scanSharedFolder(tree: Uri): SharedModelScan = withContext(Dispatchers.IO) {
+        require(DocumentsContract.isTreeUri(tree))
+        val resolver = appContext.contentResolver
+        val root = DocumentsContract.getTreeDocumentId(tree)
+        val pending = ArrayDeque<Pair<String, Int>>()
+        pending.add(root to 0)
+        val visited = mutableSetOf<String>()
+        val files = mutableListOf<SharedModelCandidate>()
+        var count = 0
+        var truncated = false
+        while (pending.isNotEmpty() && count < 4000) {
+            currentCoroutineContext().ensureActive()
+            val (parent, depth) = pending.removeFirst()
+            if (!visited.add(parent)) continue
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent)
+            val columns = arrayOf(DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE)
+            resolver.query(children, columns, null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    currentCoroutineContext().ensureActive()
+                    if (++count > 4000) { truncated = true; break }
+                    val id = cursor.getString(0) ?: continue
+                    val name = cursor.getString(1) ?: continue
+                    if (cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        if (depth < 12) pending.add(id to depth + 1) else truncated = true
+                    } else if (SharedModelPolicy.isCandidate(name)) {
+                        val bytes = if (cursor.isNull(3)) -1L else cursor.getLong(3)
+                        if (bytes != 0L) files.add(SharedModelCandidate(
+                            DocumentsContract.buildDocumentUriUsingTree(tree, id), name, bytes))
+                    }
+                }
+            } ?: throw java.io.IOException("Folder unavailable")
+        }
+        SharedModelScan(files.distinctBy { it.uri }.sortedBy { it.name.lowercase() },
+            truncated || pending.isNotEmpty())
+    }
+
+    /** Persist access for future downloads; the user must select again after uninstall. */
+    suspend fun configureBackupFolder(tree: Uri): Boolean = withContext(Dispatchers.IO) {
+        try {
+            // Restrict automatic backup to local external storage, never a cloud document provider.
+            if (tree.authority != "com.android.externalstorage.documents" ||
+                !DocumentsContract.isTreeUri(tree)) return@withContext false
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            appContext.contentResolver.takePersistableUriPermission(tree, flags)
+            val previous = _backupFolder.value
+            _backupResult.value = null
+            storagePrefs.edit().putString("tree_uri", tree.toString()).apply()
+            _backupFolder.value = tree.toString()
+            if (previous != null && previous != tree.toString()) {
+                runCatching { appContext.contentResolver.releasePersistableUriPermission(Uri.parse(previous), flags) }
+            }
+            true
+        } catch (_: Exception) { false }
+    }
+
+    suspend fun forgetBackupFolder() = withContext(Dispatchers.IO) {
+        val old = _backupFolder.value
+        storagePrefs.edit().remove("tree_uri").apply()
+        _backupFolder.value = null
+        _backupResult.value = null
+        if (old != null) runCatching {
+            appContext.contentResolver.releasePersistableUriPermission(Uri.parse(old),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+        Unit
+    }
+
+    private suspend fun copyWithCancellation(input: InputStream, output: OutputStream, maximumBytes: Long = Long.MAX_VALUE): Long {
+        val buffer = ByteArray(256 * 1024)
+        var total = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val read = input.read(buffer)
+            if (read < 0) break
+            if (read == 0) continue
+            if (read.toLong() > maximumBytes - total) throw java.io.IOException("Model exceeds expected size")
+            output.write(buffer, 0, read)
+            total += read
+        }
+        output.flush()
+        return total
+    }
+
+    private fun documentSize(uri: Uri): Long = runCatching {
+        appContext.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else -1L
+        } ?: -1L
+    }.getOrDefault(-1L)
+
+    /** Import never overwrites an existing model and does not rename arbitrary files to .task. */
     suspend fun importModel(uri: Uri, displayName: String): String? = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val cleanedName = displayName
-                .replace(Regex("[^A-Za-z0-9._-]"), "_")
-                .trim('.', '_')
-                .ifBlank { "imported_model" }
-            val targetName = if (isSupportedExtension(cleanedName)) cleanedName else "$cleanedName.task"
+            val targetName = SharedModelPolicy.safeName(displayName) ?: return@withLock null
             val dest = File(modelsDir, targetName)
-            val temp = File(modelsDir, "$targetName.importing")
-            val backup = File(modelsDir, "$targetName.previous")
-
-            runCatching {
-                if (_status.value.loadedModelPath == dest.absolutePath) {
-                    unloadModelLocked()
-                    _status.value = _status.value.copy(loadedModelPath = null, loadedModelName = null)
+            var temp: File? = null
+            try {
+                val expected = documentSize(uri)
+                val catalog = DirectModelCatalog.models.firstOrNull { it.fileName == targetName }
+                if (dest.exists()) {
+                    // Verify a known catalog model before treating an existing file as usable.
+                    if (catalog != null && dest.length() == catalog.sizeBytes &&
+                        sha256(dest).equals(catalog.sha256, true)) return@withLock dest.absolutePath
+                    return@withLock null
                 }
-                temp.delete()
-                appContext.contentResolver.openInputStream(uri)?.use { input ->
-                    temp.outputStream().use { output -> input.copyTo(output) }
+                val required = catalog?.sizeBytes ?: expected
+                if (required == 0L || (required > 0L && required > modelsDir.usableSpace)) return@withLock null
+                val staging = File.createTempFile("nova-model-", ".importing", modelsDir)
+                temp = staging
+                val bytes = appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    staging.outputStream().use { output -> copyWithCancellation(input, output, required.takeIf { it > 0L } ?: modelsDir.usableSpace) }
                 } ?: return@withLock null
-
-                if (!temp.isFile || temp.length() == 0L) {
-                    temp.delete()
+                if (bytes <= 0L || (expected >= 0L && bytes != expected) ||
+                    (catalog != null && (bytes != catalog.sizeBytes || !sha256(staging).equals(catalog.sha256, true)))) {
                     return@withLock null
                 }
-
-                backup.delete()
-                if (dest.exists() && !dest.renameTo(backup)) {
-                    temp.delete()
+                if (dest.exists() || !staging.renameTo(dest)) return@withLock null
+                try { writeModelManifest(dest) } catch (_: Exception) {
+                    // Do not leave an unverified newly imported model listed as ready.
+                    dest.delete()
+                    manifestFile(dest).delete()
                     return@withLock null
                 }
-                if (!temp.renameTo(dest)) {
-                    backup.renameTo(dest)
-                    temp.delete()
-                    return@withLock null
-                }
-                backup.delete()
-                writeModelManifest(dest)
                 refresh()
                 dest.absolutePath
-            }.getOrNull()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
+            finally { temp?.delete() }
+        }
+    }
+
+    /** Catalog models are restored only with their pinned file size and SHA-256. */
+    suspend fun restoreBeforeDownload(spec: DirectModelSpec): ModelRestoreResult = withContext(Dispatchers.IO) {
+        val tree = _backupFolder.value?.let(Uri::parse) ?: return@withContext ModelRestoreResult.NOT_FOUND
+        try {
+            val scan = scanSharedFolder(tree)
+            val matches = scan.files.filter { it.name == spec.fileName }
+            if (matches.isEmpty()) return@withContext if (scan.truncated) ModelRestoreResult.INVALID_OR_UNAVAILABLE else ModelRestoreResult.NOT_FOUND
+            for (file in matches) {
+                if (file.sizeBytes >= 0L && file.sizeBytes != spec.sizeBytes) continue
+                val path = importModel(file.uri, file.name)
+                if (path != null) return@withContext ModelRestoreResult.RESTORED
+            }
+            ModelRestoreResult.INVALID_OR_UNAVAILABLE
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { ModelRestoreResult.INVALID_OR_UNAVAILABLE }
+    }
+
+    private suspend fun sha256Document(uri: Uri): String? {
+        val digest = MessageDigest.getInstance("SHA-256")
+        return appContext.contentResolver.openInputStream(uri)?.use { input ->
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                currentCoroutineContext().ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                if (count > 0) digest.update(buffer, 0, count)
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        }
+    }
+
+    /** Copies a managed model to a persistent local folder without deleting or overwriting sources. */
+    suspend fun backupLocalModel(modelPath: String): ModelBackupResult = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val tree = _backupFolder.value?.let(Uri::parse) ?: return@withLock ModelBackupResult.NOT_CONFIGURED
+            val resolver = appContext.contentResolver
+            var created: Uri? = null
+            var result = ModelBackupResult.FAILED
+            try {
+                val source = File(modelPath).canonicalFile
+                if (source.parentFile != modelsDir.canonicalFile || !source.isFile ||
+                    !SharedModelPolicy.isCandidate(source.name)) return@withLock ModelBackupResult.FAILED
+                val digest = sha256(source)
+                val scan = scanSharedFolder(tree)
+                val matching = scan.files.filter { it.name == source.name }
+                if (matching.isNotEmpty()) {
+                    result = if (matching.any { it.sizeBytes == source.length() && sha256Document(it.uri) == digest })
+                        ModelBackupResult.SAVED else ModelBackupResult.FAILED
+                    return@withLock result
+                }
+                if (scan.truncated) return@withLock ModelBackupResult.FAILED
+                val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+                val target = DocumentsContract.createDocument(resolver, root, "application/octet-stream", source.name)
+                    ?: return@withLock ModelBackupResult.FAILED
+                created = target
+                val bytes = resolver.openOutputStream(target, "w")?.use { out ->
+                    source.inputStream().use { input -> copyWithCancellation(input, out, source.length()) }
+                } ?: return@withLock ModelBackupResult.FAILED
+                if (bytes == source.length() && sha256Document(target) == digest) {
+                    result = ModelBackupResult.SAVED
+                }
+                result
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { ModelBackupResult.FAILED }
+            finally {
+                if (result != ModelBackupResult.SAVED) created?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
+                _backupResult.value = result
+            }
         }
     }
 
