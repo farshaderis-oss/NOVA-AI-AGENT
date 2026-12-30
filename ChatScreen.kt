@@ -640,13 +640,7 @@ fun ChatScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                if (!showLiveStatus) NovaLogoMark(
-                                    modifier = Modifier.clickable(onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView", onClick = onOpenWebView).padding(12.dp),
-                                    animated = true,
-                                    active = novaWorking,
-                                    markSize = 104.dp,
-                                    showWordmark = false
-                                )
+                                // The fixed header is the only crystal in the chat viewport.
                                 Text(
                                     text = if (novaWorking) (if (isFa) "نوا در حال فعالیت است" else "NOVA is working") else (if (isFa) "دستیار هوشمند شما آماده‌به‌کار است" else "Your personal AI agent is standing by"),
                                     style = MaterialTheme.typography.bodyLarge,
