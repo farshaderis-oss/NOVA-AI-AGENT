@@ -460,11 +460,16 @@ class MlKitLanguageBridge(context: Context) {
 
     // Ordinary chat never queues a download or waits behind an ongoing one.
     suspend fun ready(): Boolean {
-        if (_status.value == BridgePackStatus.DOWNLOADING) return false
+        val before = _status.value
+        if (before == BridgePackStatus.DOWNLOADING || before == BridgePackStatus.CHECKING) return false
         return try {
-            val ready = installed() == true
-            if (ready && _status.value != BridgePackStatus.DOWNLOADING) _status.value = BridgePackStatus.READY
-            ready
+            val result = installed()
+            if (result == true) {
+                _status.compareAndSet(before, BridgePackStatus.READY)
+            } else if (before == BridgePackStatus.READY) {
+                _status.compareAndSet(before, if (result == false) BridgePackStatus.MISSING else BridgePackStatus.TIMEOUT)
+            }
+            result == true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

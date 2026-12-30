@@ -150,6 +150,37 @@ object BridgeDownloadPolicy {
         } ?: false
 }
 
+enum class BridgeProbeStatus { IDLE, RUNNING, PASSED, INVALID_OUTPUT, TIMEOUT, ERROR, STOPPED }
+
+data class BridgeProbeResult(
+    val status: BridgeProbeStatus = BridgeProbeStatus.IDLE,
+    val english: String? = null,
+    val persian: String? = null,
+    val errorCode: Int? = null
+)
+
+/** Fixed, non-technical samples exercise both directions without using the chat model or downloading. */
+object BridgeProbePolicy {
+    const val PERSIAN_SAMPLE = "امروز هوا خوب است."
+    const val ENGLISH_SAMPLE = "The weather is nice today."
+
+    suspend fun run(
+        timeoutMillis: Long = 30_000L,
+        translate: suspend (String, Boolean) -> String
+    ): BridgeProbeResult = withTimeoutOrNull(timeoutMillis) {
+        val english = translate(PERSIAN_SAMPLE, true).trim()
+        val persian = translate(ENGLISH_SAMPLE, false).trim()
+        val valid = english.any { it in 'A'..'Z' || it in 'a'..'z' } &&
+            !LanguageBridgePolicy.hasPersian(english) &&
+            persian.any { it.isLetter() && it in '\u0600'..'\u06FF' }
+        BridgeProbeResult(
+            status = if (valid) BridgeProbeStatus.PASSED else BridgeProbeStatus.INVALID_OUTPUT,
+            english = english,
+            persian = persian
+        )
+    } ?: BridgeProbeResult(BridgeProbeStatus.TIMEOUT)
+}
+
 object LanguageBridgePolicy {
     const val ATTRIBUTION = "Powered by Google Translate (ML Kit)"
     private val persian = Regex("[\u0600-\u06FF]")
@@ -161,6 +192,9 @@ object LanguageBridgePolicy {
     fun shouldBridge(mode: LanguageBridgeMode, model: String, prompt: String): Boolean {
         if (mode == LanguageBridgeMode.DIRECT || !hasPersian(prompt) || protect(prompt)) return false
         if (mode == LanguageBridgeMode.ENHANCED) return true
+        return supportsAutoModel(model)
+    }
+    fun supportsAutoModel(model: String): Boolean {
         val name = model.lowercase()
         return "qwen2.5" in name && ("0.5b" in name || "1.5b" in name)
     }

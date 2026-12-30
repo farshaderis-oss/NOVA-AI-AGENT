@@ -11,6 +11,11 @@ import com.example.novaaiagent.agent.ToolRegistry
 import com.example.novaaiagent.core.ai.AiMessage
 import com.example.novaaiagent.core.ai.LanguageBridgeMode
 import com.example.novaaiagent.core.ai.BridgePackStatus
+import com.example.novaaiagent.core.ai.BridgeProbePolicy
+import com.example.novaaiagent.core.ai.BridgeProbeResult
+import com.example.novaaiagent.core.ai.BridgeProbeStatus
+import com.google.mlkit.common.MlKitException
+import kotlinx.coroutines.CancellationException
 import com.example.novaaiagent.platform.localai.MlKitLanguageBridge
 import com.example.novaaiagent.platform.localai.NovaDownloadCoordinator
 import android.net.Uri
@@ -141,22 +146,65 @@ class NovaStateHolder(
     private val _emptyBridgeErrorCode = MutableStateFlow<Int?>(null)
     val languageBridgeErrorCode: StateFlow<Int?> get() = languageBridge?.errorCode ?: _emptyBridgeErrorCode
     private var bridgeDownloadJob: Job? = null
+    private val _bridgeCheckRunning = MutableStateFlow(false)
+    val bridgeCheckRunning = _bridgeCheckRunning.asStateFlow()
+    private val _bridgeLastCheck = MutableStateFlow<Pair<Long, BridgePackStatus>?>(null)
+    val bridgeLastCheck = _bridgeLastCheck.asStateFlow()
+    private val _bridgeProbe = MutableStateFlow(BridgeProbeResult())
+    val bridgeProbe = _bridgeProbe.asStateFlow()
+    private val _emptyBridgeRunning = MutableStateFlow(false)
+    val bridgeDownloadRunning: StateFlow<Boolean> get() = downloadCoordinator?.bridgeRunning ?: _emptyBridgeRunning
     private val emptyServiceError = MutableStateFlow<String?>(null)
     val downloadServiceError: StateFlow<String?> get() = downloadCoordinator?.error ?: emptyServiceError
 
     fun setLanguageBridgeMode(modelName: String, mode: LanguageBridgeMode) {
         if (localEngineStatus.value.loadedModelName != modelName) return
+        if (mode != LanguageBridgeMode.DIRECT && languageBridgeStatus.value != BridgePackStatus.READY) return
         val prefs = preferencesStore ?: return
         viewModelScope.launch { prefs.saveLanguageBridgeMode(modelName, mode) }
     }
 
     fun refreshLanguageBridge() {
-        if (bridgeDownloadJob?.isActive == true || downloadCoordinator?.bridgeRunning?.value == true) return
-        bridgeDownloadJob = viewModelScope.launch { languageBridge?.refresh() }
+        if (bridgeDownloadJob?.isActive == true || bridgeDownloadRunning.value) return
+        val bridge = languageBridge
+        if (bridge == null) {
+            _bridgeLastCheck.value = System.currentTimeMillis() to BridgePackStatus.ERROR
+            return
+        }
+        bridgeDownloadJob = viewModelScope.launch {
+            _bridgeCheckRunning.value = true
+            try {
+                bridge.refresh()
+            } finally {
+                _bridgeLastCheck.value = System.currentTimeMillis() to bridge.status.value
+                if (bridge.status.value != BridgePackStatus.READY) _bridgeProbe.value = BridgeProbeResult()
+                _bridgeCheckRunning.value = false
+            }
+        }
+    }
+
+    fun testLanguageBridge() {
+        if (bridgeDownloadJob?.isActive == true || bridgeDownloadRunning.value) return
+        val bridge = languageBridge ?: return
+        if (bridge.status.value != BridgePackStatus.READY) return
+        bridgeDownloadJob = viewModelScope.launch {
+            _bridgeProbe.value = BridgeProbeResult(BridgeProbeStatus.RUNNING)
+            try {
+                _bridgeProbe.value = BridgeProbePolicy.run(translate = bridge::translate)
+            } catch (cancelled: CancellationException) {
+                _bridgeProbe.value = BridgeProbeResult(BridgeProbeStatus.STOPPED)
+                throw cancelled
+            } catch (error: Exception) {
+                _bridgeProbe.value = BridgeProbeResult(
+                    BridgeProbeStatus.ERROR, errorCode = (error as? MlKitException)?.errorCode
+                )
+            }
+        }
     }
 
     fun downloadLanguageBridge(wifiOnly: Boolean) {
-        if (bridgeDownloadJob?.isActive == true) return
+        if (bridgeDownloadJob?.isActive == true || bridgeDownloadRunning.value) return
+        _bridgeProbe.value = BridgeProbeResult()
         downloadCoordinator?.startBridge(wifiOnly)
     }
 
