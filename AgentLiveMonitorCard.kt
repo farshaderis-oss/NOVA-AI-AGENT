@@ -570,6 +570,16 @@ internal fun miniMonitorPresentation(
     previewHeightDp = if (keyboardVisible) 76 else 118
 )
 
+internal fun verifiedPreviewUrl(monitor: LiveMonitorState): String? {
+    if (monitor.previewImage == null && monitor.previewHtml.isNullOrBlank()) return null
+    return monitor.activeUrl?.takeIf { value ->
+        runCatching {
+            val uri = java.net.URI(value)
+            uri.scheme.equals("https", true) && !uri.host.isNullOrBlank() && uri.userInfo == null
+        }.getOrDefault(false)
+    }
+}
+
 @Composable
 fun NovaFloatingActivityPanel(
     monitor: LiveMonitorState,
@@ -579,8 +589,10 @@ fun NovaFloatingActivityPanel(
     onDetails: () -> Unit,
     modifier: Modifier = Modifier,
     previewHeight: Dp = 118.dp,
-    processingMessage: Boolean = false
+    processingMessage: Boolean = false,
+    onOpenPage: (String) -> Unit = {}
 ) {
+    val page = verifiedPreviewUrl(monitor)
     val latestOnDetails by rememberUpdatedState(onDetails)
     // Only the actual preview and its small arrow have a surface/input target.
     // The rest of the overlay is transparent to the scrollable chat underneath.
@@ -594,13 +606,17 @@ fun NovaFloatingActivityPanel(
             exit = fadeOut(tween(200)) + shrinkVertically(animationSpec = tween(240), shrinkTowards = Alignment.Top)
         ) {
             Surface(
-                modifier = Modifier.fillMaxWidth().pointerInput(Unit) {
+                modifier = Modifier.fillMaxWidth().clickable(enabled = page != null,
+                    onClickLabel = if (isFa) "باز کردن صفحه دریافت‌شده" else "Open retrieved page"
+                ) { page?.let(onOpenPage) }.pointerInput(page) {
                     var distance = 0f
                     val threshold = 64.dp.toPx()
                     detectVerticalDragGestures(
                         onDragStart = { distance = 0f },
                         onDragCancel = { distance = 0f },
-                        onDragEnd = { if (distance >= threshold) latestOnDetails() },
+                        onDragEnd = { if (distance >= threshold) {
+                            if (page != null) onOpenPage(page) else latestOnDetails()
+                        } },
                         onVerticalDrag = { change, amount ->
                             change.consume()
                             distance += amount
@@ -627,10 +643,29 @@ fun NovaFloatingActivityPanel(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    NovaReportPreview(
-                        monitor.previewHtml, monitor.previewImage, isFa,
-                        Modifier.fillMaxWidth().height(previewHeight)
-                    )
+                    if (monitor.previewImage != null || !monitor.previewHtml.isNullOrBlank()) {
+                        NovaReportPreview(monitor.previewHtml, monitor.previewImage, isFa,
+                            Modifier.fillMaxWidth().height(previewHeight))
+                    } else {
+                        val latest = monitor.events.lastOrNull()
+                        val busy = processingMessage || (latest != null && monitor.activeKind in
+                            setOf(AgentActionKind.THINKING, AgentActionKind.BROWSING, AgentActionKind.TOOL_CALL))
+                        if (busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                        val summary = monitor.events.takeLast(2).joinToString("\n") { event ->
+                            event.timestampLabel + "  " + (if (isFa) event.titleFa else event.titleEn)
+                        }
+                        val detail = latest?.detail.orEmpty()
+                        Text(
+                            listOf(summary, detail).filter { it.isNotBlank() }.joinToString("\n").ifBlank {
+                                if (isFa) "آماده‌ام. با شروع گفتگو یا کار، مراحل را اینجا می‌بینی."
+                                else "Ready. Chat and task progress will appear here."
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = if (previewHeight < 110.dp) 3 else 6,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

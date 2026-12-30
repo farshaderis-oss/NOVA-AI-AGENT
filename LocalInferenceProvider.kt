@@ -41,7 +41,8 @@ class LocalInferenceProvider(
             val response = if (loaded == null) basicReply(diagnostic, fa) else requireNotNull(diagnostic)
             return AiResult.Success(AiResponse(response, CORE_MODEL, AiUsage()))
         }
-        val prepared = languageBridge?.prepare(request, loaded, fa) ?: BridgePrepared(request)
+        val scoped = scopedRequest(request)
+        val prepared = languageBridge?.prepare(scoped, loaded, fa) ?: BridgePrepared(scoped)
         val promptBuilder = buildOfflinePrompt(prepared.request, fa && !prepared.translated)
         val res = engine.generate(promptBuilder)
         return res.fold(
@@ -88,12 +89,22 @@ class LocalInferenceProvider(
 
         // MediaPipe .task bundles can provide their own user/assistant framing.
         // Keep the content short and avoid manually duplicating special chat tokens.
+        internal fun scopedRequest(request: AiRequest): AiRequest {
+            val text = request.userPrompt.trim()
+            val followUp = Regex("^(ادامه|همون|همان|اون|آن را|بیشتر|چرا|کوتاه|دوباره|مثال|continue|why|more|explain that|it)(?:\\s|[؟?]|$)", RegexOption.IGNORE_CASE)
+            val pair = request.history.takeLast(2)
+            val relevant = pair.size == 2 && pair.first().isUser && !pair.last().isUser &&
+                !hasSetupNotice(pair.last().text) && !pair.last().text.startsWith("نتوانستم پاسخ") &&
+                (followUp.containsMatchIn(text) || text.split(' ').any { it.length >= 5 && pair.first().text.contains(it) })
+            return request.copy(history = if (relevant) pair else emptyList())
+        }
+
         internal fun buildOfflinePrompt(request: AiRequest, isFa: Boolean): String = buildString {
             if (request.systemInstruction.isNotBlank()) appendLine(request.systemInstruction)
             if (isFa) {
-                appendLine("روان، ساده و کوتاه به فارسی پاسخ بده. مستقیم به سؤال جواب بده. اگر نمی‌دانی، صادقانه بگو. بدون داده ادعای بررسی یا انجام کار نکن. تکرار نکن.")
+                appendLine("روان، ساده و کوتاه به فارسی پاسخ بده. مستقیم به سؤال جواب بده. اگر نمی‌دانی، صادقانه بگو. بدون داده ادعای بررسی یا انجام کار نکن. اگر منظور مبهم است یک سؤال مشخص بپرس. تکرار نکن.")
             } else {
-                appendLine("Answer clearly and briefly. If unsure, say so. Never claim to have checked or performed an action without evidence. Avoid repetition.")
+                appendLine("Answer clearly and briefly. If unsure, say so. Never claim to have checked or performed an action without evidence. Ask one specific question if ambiguous. Avoid repetition.")
             }
             request.history.filterNot { hasSetupNotice(it.text) }.takeLast(2).forEach {
                 val role = if (isFa) (if (it.isUser) "کاربر" else "نوا") else (if (it.isUser) "User" else "NOVA")

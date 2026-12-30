@@ -12,6 +12,21 @@ import org.junit.Test
 
 class Test_NovaCoreEngine {
 
+    @Test
+    fun spokenCommandsStayDistinct() {
+        assertTrue(NovaCoreEngine.isStop("استاپ!"))
+        assertFalse(NovaCoreEngine.isStop("استاپ یعنی چه؟"))
+        assertEquals(OfflineIntent.TODAY, NovaCoreEngine.classify("تاریخ امروز را بگو").intent)
+        assertEquals(OfflineIntent.NETWORK, NovaCoreEngine.classify("دسترسی تو به وای فای برقرار هست یا نه؟").intent)
+        val history = listOf(
+            com.example.novaaiagent.core.ai.AiMessage(false, "۱۰۰ درصد"),
+            com.example.novaaiagent.core.ai.AiMessage(true, "درست بود"),
+            com.example.novaaiagent.core.ai.AiMessage(false, "باشه، در این گفتگو سبک همین پاسخ را در نظر می‌گیرم.")
+        )
+        assertNull(NovaCoreEngine.confirmedStyle(history.take(2)))
+        assertEquals(" جواب مستقیم را اول بگو.", NovaCoreEngine.confirmedStyle(history)?.first)
+    }
+
     private fun engine(
         battery: suspend (Boolean) -> String = { if (it) "باتری ۸۰٪" else "Battery 80%" },
         device: suspend (Boolean) -> String = { if (it) "رم آزاد ۲GB" else "Free RAM 2GB" },
