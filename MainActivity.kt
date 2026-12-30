@@ -30,6 +30,7 @@ class MainActivity : ComponentActivity() {
                     toolRegistry = novaApp.toolRegistry,
                     openRouterProvider = novaApp.openRouterProvider,
                     localInferenceEngine = novaApp.localInferenceEngine,
+                    localModelDownloader = novaApp.localModelDownloader,
                     voiceEngine = novaApp.voiceEngine,
                     securityGuard = novaApp.securityGuard,
                     onLocalServerBaseUrlChanged = { novaApp.currentLocalServerBaseUrl = it },
