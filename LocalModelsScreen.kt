@@ -105,6 +105,13 @@ fun LocalModelsScreen(
         stateHolder.refreshLanguageBridge()
     }
 
+    val library by stateHolder.libraryEntries.collectAsStateWithLifecycle()
+    val note by stateHolder.libraryNote.collectAsStateWithLifecycle()
+    val busy by stateHolder.libraryBusy.collectAsStateWithLifecycle()
+    val downloading by stateHolder.modelDownloadRunning.collectAsStateWithLifecycle()
+    val treePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) {
+        if (it != null) stateHolder.chooseModelFolder(it)
+    }
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -113,7 +120,7 @@ fun LocalModelsScreen(
                 context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                     if (cursor.moveToFirst()) cursor.getString(0) else null
                 }
-            }.getOrNull() ?: "model.task"
+            }.getOrNull() ?: ""
             stateHolder.importLocalModel(uri, displayName)
         }
     }
@@ -321,7 +328,29 @@ fun LocalModelsScreen(
                 }
             }
 
-            // Section header + Search matching 20725.jpg / 20726.jpg
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(if (isFa) "پوشهٔ ماندگار مدل‌ها" else "Portable model folder", fontWeight = FontWeight.Bold)
+                    Text(if (isFa) "در Documents پوشهٔ NOVA/Agents را بساز یا انتخاب کن. دانلودهای جدید در آن پشتیبان‌گیری می‌شوند. پس از نصب مجدد همین پوشه را انتخاب کن. بازیابی یک کپی محلی می‌سازد. برای حذف پشتیبان از فایل‌منیجر استفاده کن."
+                        else "Create or select Documents/NOVA/Agents for automatic backups. Select it again after reinstalling. Restoring needs a local copy. Delete backups in Files.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(enabled = !busy && !downloading, onClick = { treePicker.launch(null) }) {
+                        Text(if (isFa) "انتخاب و جستجوی پوشه" else "Select and search folder")
+                    }
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    if (note.isNotBlank()) Text(note)
+                }
+            }
+            items(library.filter { it.name.contains(searchQuery.trim(), true) }, key = { "tree:" + it.uri }) { entry ->
+                Column {
+                    Text(entry.name)
+                    if (entry.name.endsWith(".task", true) || entry.name.endsWith(".bin", true)) {
+                        OutlinedButton(enabled = !busy && !downloading, onClick = { stateHolder.copySharedModel(entry) }) {
+                            Text(if (isFa) "کپی به NOVA" else "Copy to NOVA")
+                        }
+                    } else Text(if (isFa) "این قالب در موتور فعلی اجرا نمی‌شود." else "Unsupported runtime format")
+                }
+            }
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -329,7 +358,7 @@ fun LocalModelsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isFa) "مدل‌های دانلودشده روی این دستگاه می‌مانند" else "Downloaded models stay on this device",
+                        text = if (isFa) "مدل‌های محلی" else "Local models",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f)
@@ -386,6 +415,11 @@ fun LocalModelsScreen(
                                 }
                                 if (isLoaded) {
                                     Icon(Icons.Rounded.Check, contentDescription = "Active", tint = NovaGreen)
+                                }
+                            }
+                            if (java.io.File(file.path).parentFile == java.io.File(context.filesDir, "local_models")) {
+                                OutlinedButton(enabled = !busy && !downloading, onClick = { stateHolder.backupLocalModel(file.path) }) {
+                                    Text(if (isFa) "ذخیرهٔ پشتیبان در پوشه" else "Back up to folder")
                                 }
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
