@@ -127,7 +127,28 @@ class LocalInferenceProvider(
 }
 
 enum class LanguageBridgeMode { DIRECT, AUTO, ENHANCED }
-enum class BridgePackStatus { UNKNOWN, MISSING, DOWNLOADING, READY, ERROR }
+enum class BridgePackStatus {
+    UNKNOWN, CHECKING, MISSING, DOWNLOADING, READY, WIFI_REQUIRED, NO_NETWORK, TIMEOUT, WAIT_STOPPED, ERROR
+}
+
+/** Network policy and bounded waiting are independent of the Android SDK for regression tests. */
+object BridgeDownloadPolicy {
+    const val CHECK_TIMEOUT_MS = 8_000L
+    const val DOWNLOAD_TIMEOUT_MS = 120_000L
+
+    fun blockedStatus(hasInternetRoute: Boolean, hasWifi: Boolean, wifiOnly: Boolean): BridgePackStatus? =
+        when {
+            !hasInternetRoute -> BridgePackStatus.NO_NETWORK
+            wifiOnly && !hasWifi -> BridgePackStatus.WIFI_REQUIRED
+            else -> null
+        }
+
+    suspend fun awaitDownload(timeoutMillis: Long = DOWNLOAD_TIMEOUT_MS, operation: suspend () -> Unit): Boolean =
+        withTimeoutOrNull(timeoutMillis) {
+            operation()
+            true
+        } ?: false
+}
 
 object LanguageBridgePolicy {
     const val ATTRIBUTION = "Powered by Google Translate (ML Kit)"
