@@ -29,6 +29,7 @@ import com.example.novaaiagent.data.local.NovaDatabase
 import com.example.novaaiagent.data.preferences.PreferencesStore
 import com.example.novaaiagent.platform.localai.LocalInferenceEngine
 import com.example.novaaiagent.platform.localai.LocalModelDownloader
+import com.example.novaaiagent.platform.localai.NovaDownloadCoordinator
 import com.example.novaaiagent.platform.voice.VoiceEngine
 import com.example.novaaiagent.platform.tools.BatteryStatusTool
 import com.example.novaaiagent.platform.tools.DeviceInfoTool
@@ -48,7 +49,8 @@ class NovaApp : Application() {
         private set
     lateinit var localInferenceEngine: LocalInferenceEngine
         private set
-    val languageBridge = MlKitLanguageBridge()
+    val languageBridge by lazy { MlKitLanguageBridge(this) }
+    val downloadCoordinator by lazy { NovaDownloadCoordinator(this) }
     lateinit var localModelDownloader: LocalModelDownloader
         private set
     lateinit var voiceEngine: VoiceEngine

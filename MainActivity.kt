@@ -32,6 +32,7 @@ class MainActivity : ComponentActivity() {
                     localInferenceEngine = novaApp.localInferenceEngine,
                     localModelDownloader = novaApp.localModelDownloader,
                     languageBridge = novaApp.languageBridge,
+                    downloadCoordinator = novaApp.downloadCoordinator,
                     voiceEngine = novaApp.voiceEngine,
                     securityGuard = novaApp.securityGuard,
                     onLocalServerBaseUrlChanged = { novaApp.currentLocalServerBaseUrl = it },

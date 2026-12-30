@@ -12,6 +12,7 @@ import com.example.novaaiagent.core.ai.AiMessage
 import com.example.novaaiagent.core.ai.LanguageBridgeMode
 import com.example.novaaiagent.core.ai.BridgePackStatus
 import com.example.novaaiagent.platform.localai.MlKitLanguageBridge
+import com.example.novaaiagent.platform.localai.NovaDownloadCoordinator
 import android.net.Uri
 import com.example.novaaiagent.core.ai.AiRequest
 import com.example.novaaiagent.core.ai.AiResult
@@ -89,7 +90,8 @@ class NovaStateHolder(
     private val voiceEngine: VoiceEngine? = null,
     private val securityGuard: SecurityGuard? = null,
     private val localModelDownloader: LocalModelDownloader? = null,
-    private val languageBridge: MlKitLanguageBridge? = null
+    private val languageBridge: MlKitLanguageBridge? = null,
+    private val downloadCoordinator: NovaDownloadCoordinator? = null
 ) : ViewModel() {
     private val credentialRepository: ProviderCredentialRepository? = secureStorage?.let(::ProviderCredentialRepository)
 
@@ -136,6 +138,11 @@ class NovaStateHolder(
     val languageBridgeModes = _languageBridgeModes.asStateFlow()
     private val _emptyBridgeStatus = MutableStateFlow(BridgePackStatus.UNKNOWN)
     val languageBridgeStatus: StateFlow<BridgePackStatus> get() = languageBridge?.status ?: _emptyBridgeStatus
+    private val _emptyBridgeErrorCode = MutableStateFlow<Int?>(null)
+    val languageBridgeErrorCode: StateFlow<Int?> get() = languageBridge?.errorCode ?: _emptyBridgeErrorCode
+    private var bridgeDownloadJob: Job? = null
+    private val emptyServiceError = MutableStateFlow<String?>(null)
+    val downloadServiceError: StateFlow<String?> get() = downloadCoordinator?.error ?: emptyServiceError
 
     fun setLanguageBridgeMode(modelName: String, mode: LanguageBridgeMode) {
         if (localEngineStatus.value.loadedModelName != modelName) return
@@ -144,12 +151,18 @@ class NovaStateHolder(
     }
 
     fun refreshLanguageBridge() {
-        viewModelScope.launch { languageBridge?.ready() }
+        if (bridgeDownloadJob?.isActive == true || downloadCoordinator?.bridgeRunning?.value == true) return
+        bridgeDownloadJob = viewModelScope.launch { languageBridge?.refresh() }
     }
 
-    fun downloadLanguageBridge() {
-        if (languageBridgeStatus.value == BridgePackStatus.DOWNLOADING) return
-        viewModelScope.launch { languageBridge?.download() }
+    fun downloadLanguageBridge(wifiOnly: Boolean) {
+        if (bridgeDownloadJob?.isActive == true) return
+        downloadCoordinator?.startBridge(wifiOnly)
+    }
+
+    fun stopWaitingForLanguageBridge() {
+        bridgeDownloadJob?.cancel()
+        downloadCoordinator?.cancelBridge()
     }
 
     private val emptyDownloadState = MutableStateFlow(ModelDownloadState())
@@ -157,40 +170,26 @@ class NovaStateHolder(
     private val emptyPartialDownloads = MutableStateFlow<Map<String, Long>>(emptyMap())
     val partialModelDownloads: StateFlow<Map<String, Long>>
         get() = localModelDownloader?.partialDownloads ?: emptyPartialDownloads
-    private var modelDownloadJob: Job? = null
-    private val _modelDownloadRunning = MutableStateFlow(false)
-    val modelDownloadRunning = _modelDownloadRunning.asStateFlow()
+    private val emptyModelRunning = MutableStateFlow(false)
+    val modelDownloadRunning: StateFlow<Boolean> get() = downloadCoordinator?.modelRunning ?: emptyModelRunning
 
     fun downloadDirectModel(modelId: String) {
         val spec = DirectModelCatalog.find(modelId) ?: return
-        val downloader = localModelDownloader ?: return
         val engine = localInferenceEngine ?: return
-        if (_modelDownloadRunning.value || modelDownloadJob?.isCompleted == false ||
-            !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
+        if (modelDownloadRunning.value || !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
             engine.models.value.any { it.name == spec.fileName }) return
-        _modelDownloadRunning.value = true
-        modelDownloadJob = viewModelScope.launch {
-            try {
-                downloader.downloadModel(
-                    modelId = spec.id, downloadUrl = spec.downloadUrl, fileName = spec.fileName,
-                    expectedSizeBytes = spec.sizeBytes, expectedSha256 = spec.sha256,
-                    onCompleted = { engine.refresh() }
-                )
-            } finally {
-                _modelDownloadRunning.value = false
-            }
-        }
+        downloadCoordinator?.startModel(modelId)
     }
 
     fun cancelDirectModelDownload() {
-        modelDownloadJob?.cancel()
+        downloadCoordinator?.cancelModel()
     }
 
     fun activateDirectModel(modelId: String) {
         val spec = DirectModelCatalog.find(modelId) ?: return
         val engine = localInferenceEngine ?: return
         val file = engine.models.value.firstOrNull { it.name == spec.fileName && it.isMediaPipeCompatible } ?: return
-        if (engine.status.value.isBusy || _modelDownloadRunning.value) return
+        if (engine.status.value.isBusy || modelDownloadRunning.value) return
         viewModelScope.launch {
             if (engine.loadModel(file.path)) updateProvider("local_mediapipe")
         }
@@ -1828,7 +1827,8 @@ class NovaStateHolder(
             voiceEngine: VoiceEngine? = null,
             securityGuard: SecurityGuard? = null,
             localModelDownloader: LocalModelDownloader? = null,
-            languageBridge: MlKitLanguageBridge? = null
+            languageBridge: MlKitLanguageBridge? = null,
+            downloadCoordinator: NovaDownloadCoordinator? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -1845,7 +1845,8 @@ class NovaStateHolder(
                     voiceEngine = voiceEngine,
                     securityGuard = securityGuard,
                     localModelDownloader = localModelDownloader,
-                    languageBridge = languageBridge
+                    languageBridge = languageBridge,
+                    downloadCoordinator = downloadCoordinator
                 ) as T
             }
         }

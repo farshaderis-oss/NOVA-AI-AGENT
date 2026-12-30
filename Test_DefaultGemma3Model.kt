@@ -14,6 +14,9 @@ import com.example.novaaiagent.core.ai.LanguageBridgeMode
 import com.example.novaaiagent.core.ai.LanguageBridgePolicy
 import com.example.novaaiagent.core.ai.NovaLanguageBridge
 import com.example.novaaiagent.core.ai.BridgePrepared
+import com.example.novaaiagent.core.ai.BridgeDownloadPolicy
+import com.example.novaaiagent.core.ai.BridgePackStatus
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 
 class Test_DefaultGemma3Model {
@@ -112,5 +115,19 @@ class Test_NovaLanguageBridge {
         val reply = bridge.complete(BridgePrepared(request, translated = true), raw)
         assertTrue(reply.contains("Use this address: 192.168.1.1"))
         assertTrue(reply.contains("توضیح"))
+    }
+}
+
+class Test_BridgeDownloadPolicy {
+    @Test fun wifiOnlyDoesNotQueueOnMobileData() {
+        assertEquals(BridgePackStatus.WIFI_REQUIRED, BridgeDownloadPolicy.blockedStatus(true, false, true))
+        assertEquals(null, BridgeDownloadPolicy.blockedStatus(true, false, false))
+        assertEquals(null, BridgeDownloadPolicy.blockedStatus(true, true, true))
+        assertEquals(BridgePackStatus.NO_NETWORK, BridgeDownloadPolicy.blockedStatus(false, false, false))
+    }
+
+    @Test fun stuckTaskTimesOutInsteadOfWaitingForever() = runTest {
+        assertFalse(BridgeDownloadPolicy.awaitDownload(100L) { delay(1_000L) })
+        assertTrue(BridgeDownloadPolicy.awaitDownload(100L) { delay(10L) })
     }
 }

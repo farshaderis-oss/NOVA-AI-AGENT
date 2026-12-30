@@ -92,6 +92,8 @@ fun LocalModelsScreen(
     }
     val status by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
     val bridgeStatus by stateHolder.languageBridgeStatus.collectAsStateWithLifecycle()
+    val bridgeErrorCode by stateHolder.languageBridgeErrorCode.collectAsStateWithLifecycle()
+    val serviceError by stateHolder.downloadServiceError.collectAsStateWithLifecycle()
     val bridgeModes by stateHolder.languageBridgeModes.collectAsStateWithLifecycle()
     val poolModels by stateHolder.localModelCatalog.collectAsStateWithLifecycle()
     val scannedFiles by stateHolder.localModels.collectAsStateWithLifecycle()
@@ -100,6 +102,7 @@ fun LocalModelsScreen(
 
     LaunchedEffect(Unit) {
         stateHolder.refreshLocalModels()
+        stateHolder.refreshLanguageBridge()
     }
 
     val filePicker = rememberLauncherForActivityResult(
@@ -218,19 +221,44 @@ fun LocalModelsScreen(
                             style = MaterialTheme.typography.bodySmall)
                         val packLabel = when (bridgeStatus) {
                             BridgePackStatus.UNKNOWN -> if (isFa) "وضعیت بسته هنوز بررسی نشده" else "Pack not checked"
+                            BridgePackStatus.CHECKING -> if (isFa) "در حال بررسی بستهٔ ترجمه…" else "Checking translation pack…"
                             BridgePackStatus.MISSING -> if (isFa) "بستهٔ فارسی نصب نیست" else "Persian pack missing"
-                            BridgePackStatus.DOWNLOADING -> if (isFa) "در حال دریافت بستهٔ ترجمه…" else "Downloading translation pack…"
+                            BridgePackStatus.DOWNLOADING -> if (isFa) "درخواست دانلود ارسال شد؛ در انتظار تکمیل دریافت…" else "Download requested; waiting for completion…"
                             BridgePackStatus.READY -> if (isFa) "بسته آماده است" else "Pack ready"
-                            BridgePackStatus.ERROR -> if (isFa) "بررسی یا دریافت بسته ناموفق بود" else "Pack check or download failed"
+                            BridgePackStatus.WIFI_REQUIRED -> if (isFa) "وای‌فای فعال نیست؛ به وای‌فای وصل شو یا دیتای موبایل را انتخاب کن." else "Wi-Fi is not active. Connect to Wi-Fi or choose mobile data."
+                            BridgePackStatus.NO_NETWORK -> if (isFa) "مسیر اینترنت فعال پیدا نشد." else "No active internet route found."
+                            BridgePackStatus.TIMEOUT -> if (isFa) "مهلت انتظار تمام شد؛ ممکن است دانلود در پس‌زمینه ادامه یابد. وضعیت بسته را دوباره بررسی کن." else "Wait timed out; download may continue in the background. Check the pack again."
+                            BridgePackStatus.WAIT_STOPPED -> if (isFa) "انتظار متوقف شد؛ ممکن است دانلود گوگل در پس‌زمینه ادامه یابد." else "Stopped waiting; Google's download may continue in the background."
+                            BridgePackStatus.ERROR -> if (isFa) "بررسی یا دریافت بسته ناموفق بود. اتصال به اینترنت و دسترسی گوگل را بررسی کن." else "Pack check or download failed. Check connectivity and Google access."
                         }
                         Text(packLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (bridgeStatus == BridgePackStatus.DOWNLOADING) LinearProgressIndicator(Modifier.fillMaxWidth())
-                        else {
+                        serviceError?.let { code ->
+                            Text(if (isFa) "سرویس دانلود متوقف شد یا راه‌اندازی نشد: $code" else "Download service stopped or could not start: $code",
+                                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(if (isFa) "دانلود با اعلان نوا در پس‌زمینه ادامه می‌یابد؛ با بستن کامل نوا یا توقف اعلان، دریافت مدل متوقف می‌شود." else "Downloads continue in the background with the NOVA notification; closing NOVA completely or choosing Stop pauses model transfers.",
+                            style = MaterialTheme.typography.bodySmall)
+                        bridgeErrorCode?.let { code -> Text("ML Kit: $code", style = MaterialTheme.typography.labelSmall) }
+                        if (bridgeStatus == BridgePackStatus.DOWNLOADING || bridgeStatus == BridgePackStatus.CHECKING) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            OutlinedButton(onClick = { stateHolder.stopWaitingForLanguageBridge() }, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (isFa) "توقف انتظار" else "Stop waiting")
+                            }
+                            if (bridgeStatus == BridgePackStatus.DOWNLOADING) {
+                                Text(if (isFa) "حداکثر ۲ دقیقه منتظر می‌مانیم. اگر دانلود قبلی فقط با وای‌فای شروع شده باشد، ممکن است اتصال وای‌فای لازم باشد." else "Wait up to two minutes. A previously queued Wi-Fi-only download may still require Wi-Fi.",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        } else {
                             OutlinedButton(onClick = { stateHolder.refreshLanguageBridge() }, modifier = Modifier.fillMaxWidth()) {
                                 Text(if (isFa) "بررسی بسته" else "Check pack")
                             }
-                            if (bridgeStatus != BridgePackStatus.READY) Button(onClick = { stateHolder.downloadLanguageBridge() }, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (isFa) "دانلود مترجم گوگل (فقط وای‌فای)" else "Download Google Translate pack (Wi-Fi only)")
+                            if (bridgeStatus != BridgePackStatus.READY) {
+                                Button(onClick = { stateHolder.downloadLanguageBridge(wifiOnly = true) }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (isFa) "دانلود با وای‌فای" else "Download with Wi-Fi")
+                                }
+                                OutlinedButton(onClick = { stateHolder.downloadLanguageBridge(wifiOnly = false) }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (isFa) "دانلود با اینترنت فعلی (شامل دیتا)" else "Download on current network (includes mobile data)")
+                                }
                             }
                         }
                         val activeModel = status.loadedModelName

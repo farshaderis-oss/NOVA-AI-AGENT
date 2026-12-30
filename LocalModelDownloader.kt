@@ -1,6 +1,25 @@
 package com.example.novaaiagent.platform.localai
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.app.Service
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.os.IBinder
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import com.example.novaaiagent.NovaApp
+import com.example.novaaiagent.MainActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import android.os.StatFs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -384,5 +403,187 @@ class LocalModelDownloader internal constructor(
             activeJob = null
             downloadMutex.unlock()
         }
+    }
+}
+
+
+/** Application-scoped download state survives navigation and Activity recreation. */
+class NovaDownloadCoordinator(context: Context) {
+    private val appContext = context.applicationContext
+    internal val mutableModelRunning = MutableStateFlow(false)
+    internal val mutableBridgeRunning = MutableStateFlow(false)
+    internal val mutableError = MutableStateFlow<String?>(null)
+    val modelRunning = mutableModelRunning.asStateFlow()
+    val bridgeRunning = mutableBridgeRunning.asStateFlow()
+    val error = mutableError.asStateFlow()
+
+    fun startModel(id: String) {
+        if (!mutableModelRunning.compareAndSet(false, true)) return
+        start(NovaDownloadService.ACTION_MODEL, mutableModelRunning) { putExtra(NovaDownloadService.EXTRA_MODEL, id) }
+    }
+
+    fun startBridge(wifiOnly: Boolean) {
+        if (!mutableBridgeRunning.compareAndSet(false, true)) return
+        start(NovaDownloadService.ACTION_BRIDGE, mutableBridgeRunning) { putExtra(NovaDownloadService.EXTRA_WIFI_ONLY, wifiOnly) }
+    }
+
+    private fun start(action: String, running: MutableStateFlow<Boolean>, configure: Intent.() -> Unit) {
+        mutableError.value = null
+        try {
+            val intent = Intent(appContext, NovaDownloadService::class.java).setAction(action).apply(configure)
+            ContextCompat.startForegroundService(appContext, intent)
+        } catch (_: Exception) {
+            running.value = false
+            mutableError.value = "SERVICE_START_FAILED"
+        }
+    }
+
+    fun cancelModel() { if (modelRunning.value) cancel(NovaDownloadService.ACTION_STOP_MODEL) }
+    fun cancelBridge() { if (bridgeRunning.value) cancel(NovaDownloadService.ACTION_STOP_BRIDGE) }
+
+    private fun cancel(action: String) {
+        try {
+            appContext.startService(Intent(appContext, NovaDownloadService::class.java).setAction(action))
+        } catch (_: Exception) {
+            mutableError.value = "SERVICE_STOP_FAILED"
+        }
+    }
+}
+
+/** User-initiated downloads only. No idle service, no boot restart, no hidden operations. */
+class NovaDownloadService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val app get() = application as NovaApp
+    private val coordinator get() = app.downloadCoordinator
+    private var modelJob: Job? = null
+    private var bridgeJob: Job? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val command = intent ?: run { stopSelf(); return START_NOT_STICKY }
+        when (command.action) {
+            ACTION_STOP_ALL -> { modelJob?.cancel(); bridgeJob?.cancel(); stopWhenIdle(); return START_NOT_STICKY }
+            ACTION_STOP_MODEL -> { modelJob?.cancel(); stopWhenIdle(); return START_NOT_STICKY }
+            ACTION_STOP_BRIDGE -> { bridgeJob?.cancel(); stopWhenIdle(); return START_NOT_STICKY }
+            ACTION_MODEL, ACTION_BRIDGE -> Unit
+            else -> { stopSelf(); return START_NOT_STICKY }
+        }
+        try {
+            ServiceCompat.startForeground(this, NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            if (wakeLock?.isHeld != true) {
+                val manager = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = manager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "NOVA:ActiveDownload").apply {
+                    setReferenceCounted(false)
+                    acquire(6L * 60L * 60L * 1000L)
+                }
+            }
+        } catch (_: Exception) {
+            coordinator.mutableError.value = "SERVICE_START_FAILED"
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        when (command.action) {
+            ACTION_MODEL -> {
+                if (modelJob?.isActive != true) {
+                    val spec = DirectModelCatalog.find(command.getStringExtra(EXTRA_MODEL).orEmpty())
+                    val engine = app.localInferenceEngine
+                    if (spec == null || !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
+                        engine.models.value.any { it.name == spec.fileName }) {
+                        coordinator.mutableModelRunning.value = false
+                        stopWhenIdle()
+                    } else {
+                        coordinator.mutableModelRunning.value = true
+                        modelJob = scope.launch(start = CoroutineStart.LAZY) {
+                            try {
+                                app.localModelDownloader.downloadModel(
+                                    modelId = spec.id, downloadUrl = spec.downloadUrl, fileName = spec.fileName,
+                                    expectedSizeBytes = spec.sizeBytes, expectedSha256 = spec.sha256,
+                                    onCompleted = { engine.refresh() }
+                                )
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                coordinator.mutableError.value = "DOWNLOAD_FAILED"
+                            } finally {
+                                coordinator.mutableModelRunning.value = false
+                                stopWhenIdle()
+                            }
+                        }.also { it.start() }
+                    }
+                }
+            }
+            ACTION_BRIDGE -> {
+                if (bridgeJob?.isActive != true) {
+                    coordinator.mutableBridgeRunning.value = true
+                    bridgeJob = scope.launch(start = CoroutineStart.LAZY) {
+                        try {
+                            app.languageBridge.download(command.getBooleanExtra(EXTRA_WIFI_ONLY, true))
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            coordinator.mutableError.value = "DOWNLOAD_FAILED"
+                        } finally {
+                            coordinator.mutableBridgeRunning.value = false
+                            stopWhenIdle()
+                        }
+                    }.also { it.start() }
+                }
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun stopWhenIdle() {
+        if (!coordinator.modelRunning.value && !coordinator.bridgeRunning.value) stopSelf()
+    }
+
+    private fun notification(): Notification {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.createNotificationChannel(NotificationChannel(CHANNEL_ID, "NOVA downloads", NotificationManager.IMPORTANCE_LOW))
+        val open = PendingIntent.getActivity(this, 0,
+            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val stop = PendingIntent.getService(this, 1,
+            Intent(this, NovaDownloadService::class.java).setAction(ACTION_STOP_ALL),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("NOVA • Downloads")
+            .setContentText("دانلود فعال است / Download in progress")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(open)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "توقف / Stop", stop)
+            .build()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        coordinator.mutableError.value = "SERVICE_TIMEOUT"
+        scope.cancel()
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        coordinator.mutableModelRunning.value = false
+        coordinator.mutableBridgeRunning.value = false
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        wakeLock = null
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_MODEL = "com.example.novaaiagent.DOWNLOAD_MODEL"
+        const val ACTION_BRIDGE = "com.example.novaaiagent.DOWNLOAD_BRIDGE"
+        const val ACTION_STOP_MODEL = "com.example.novaaiagent.STOP_MODEL"
+        const val ACTION_STOP_BRIDGE = "com.example.novaaiagent.STOP_BRIDGE"
+        const val ACTION_STOP_ALL = "com.example.novaaiagent.STOP_DOWNLOADS"
+        const val EXTRA_MODEL = "model_id"
+        const val EXTRA_WIFI_ONLY = "wifi_only"
+        private const val CHANNEL_ID = "nova_active_downloads"
+        private const val NOTIFICATION_ID = 826
     }
 }

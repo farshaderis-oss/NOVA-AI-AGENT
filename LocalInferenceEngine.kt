@@ -2,6 +2,11 @@ package com.example.novaaiagent.platform.localai
 
 import android.app.ActivityManager
 import com.example.novaaiagent.core.ai.BridgePackStatus
+import com.example.novaaiagent.core.ai.BridgeDownloadPolicy
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import com.google.mlkit.common.MlKitException
+import kotlinx.coroutines.withTimeoutOrNull
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
 import com.google.mlkit.nl.translate.TranslateLanguage
@@ -441,35 +446,90 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
 }
 
 /** ML Kit uses a downloaded Persian language pack; English is the built-in pivot. */
-class MlKitLanguageBridge {
+class MlKitLanguageBridge(context: Context) {
+    private val appContext = context.applicationContext
     private val mutex = Mutex()
     private val _status = MutableStateFlow(BridgePackStatus.UNKNOWN)
     val status = _status.asStateFlow()
+    private val _errorCode = MutableStateFlow<Int?>(null)
+    val errorCode = _errorCode.asStateFlow()
     private fun model() = TranslateRemoteModel.Builder(TranslateLanguage.PERSIAN).build()
-    suspend fun ready(): Boolean = mutex.withLock {
-        try {
-            val ready = RemoteModelManager.getInstance().isModelDownloaded(model()).await()
-            _status.value = if (ready) BridgePackStatus.READY else BridgePackStatus.MISSING
+    private suspend fun installed(): Boolean? = withTimeoutOrNull(BridgeDownloadPolicy.CHECK_TIMEOUT_MS) {
+        RemoteModelManager.getInstance().isModelDownloaded(model()).await()
+    }
+
+    // Ordinary chat never queues a download or waits behind an ongoing one.
+    suspend fun ready(): Boolean {
+        if (_status.value == BridgePackStatus.DOWNLOADING) return false
+        return try {
+            val ready = installed() == true
+            if (ready && _status.value != BridgePackStatus.DOWNLOADING) _status.value = BridgePackStatus.READY
             ready
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
-            _status.value = BridgePackStatus.ERROR
             false
         }
     }
 
-    // Only called by the explicit download button; normal chat never downloads a model.
-    suspend fun download() = mutex.withLock {
-        _status.value = BridgePackStatus.DOWNLOADING
+    suspend fun refresh() = mutex.withLock {
+        _status.value = BridgePackStatus.CHECKING
+        _errorCode.value = null
         try {
-            val manager = RemoteModelManager.getInstance()
-            manager.download(model(), DownloadConditions.Builder().requireWifi().build()).await()
-            _status.value = if (manager.isModelDownloaded(model()).await()) BridgePackStatus.READY else BridgePackStatus.ERROR
+            _status.value = when (installed()) {
+                true -> BridgePackStatus.READY
+                false -> BridgePackStatus.MISSING
+                null -> BridgePackStatus.TIMEOUT
+            }
         } catch (cancelled: CancellationException) {
-            _status.value = BridgePackStatus.UNKNOWN
+            _status.value = BridgePackStatus.WAIT_STOPPED
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            _errorCode.value = (error as? MlKitException)?.errorCode
+            _status.value = BridgePackStatus.ERROR
+        }
+    }
+
+    // Only an explicit user choice can initiate a Wi-Fi-only or mobile-data download.
+    suspend fun download(wifiOnly: Boolean) = mutex.withLock {
+        _errorCode.value = null
+        _status.value = BridgePackStatus.CHECKING
+        try {
+            when (installed()) {
+                true -> { _status.value = BridgePackStatus.READY; return@withLock }
+                null -> { _status.value = BridgePackStatus.TIMEOUT; return@withLock }
+                false -> Unit
+            }
+            val connectivity = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val caps = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+            val blocked = BridgeDownloadPolicy.blockedStatus(
+                hasInternetRoute = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true,
+                hasWifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true,
+                wifiOnly = wifiOnly
+            )
+            if (blocked != null) {
+                _status.value = blocked
+                return@withLock
+            }
+            _status.value = BridgePackStatus.DOWNLOADING
+            val manager = RemoteModelManager.getInstance()
+            val conditions = DownloadConditions.Builder().apply {
+                if (wifiOnly) requireWifi()
+            }.build()
+            val completed = BridgeDownloadPolicy.awaitDownload {
+                manager.download(model(), conditions).await()
+            }
+            // ML Kit may retain a pending SDK download even after this wait expires.
+            _status.value = if (!completed) BridgePackStatus.TIMEOUT else when (installed()) {
+                true -> BridgePackStatus.READY
+                false -> BridgePackStatus.ERROR
+                null -> BridgePackStatus.TIMEOUT
+            }
+        } catch (cancelled: CancellationException) {
+            _status.value = BridgePackStatus.WAIT_STOPPED
+            throw cancelled
+        } catch (error: Exception) {
+            _errorCode.value = (error as? MlKitException)?.errorCode
             _status.value = BridgePackStatus.ERROR
         }
     }
