@@ -50,6 +50,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.DropdownMenu
@@ -143,7 +144,11 @@ import com.example.novaaiagent.domain.model.ChatMessage
 import com.example.novaaiagent.domain.model.NovaSettingsState
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.example.novaaiagent.ui.components.NovaFloatingActivityPanel
+import com.example.novaaiagent.ui.components.miniMonitorPresentation
 import com.example.novaaiagent.ui.components.NovaFinalReportCard
 import android.Manifest
 import android.content.pm.PackageManager
@@ -195,9 +200,12 @@ fun ChatScreen(
         }
     }
     val novaWorking = isSending || agentState.lifecycle in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING, AgentLifecycleState.RETRYING)
-    val showLiveStatus = liveMonitor.isVisible && agentState.lifecycle in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING, AgentLifecycleState.RETRYING, AgentLifecycleState.WAITING_APPROVAL, AgentLifecycleState.WAITING_USER, AgentLifecycleState.PAUSED)
-    var showLivePreview by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(agentState.startedAtMillis) { showLivePreview = false }
+    // The mini monitor is a persistent overlay, independent of Agent lifecycle.
+    // Keep the user's choice through recomposition, keyboard changes and navigation.
+    var showLivePreview by rememberSaveable { mutableStateOf(true) }
+    val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    val logoInteraction = remember { MutableInteractionSource() }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -266,6 +274,7 @@ fun ChatScreen(
     var showQuickTools by rememberSaveable { mutableStateOf(false) }
     var showTopMenu by remember { mutableStateOf(false) }
     val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val miniMonitor = miniMonitorPresentation(liveMonitor, showLivePreview, keyboardVisible)
     var pendingAttachmentUris by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     var pendingCameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     fun addAttachments(uris: List<Uri>) {
@@ -564,6 +573,12 @@ fun ChatScreen(
         }
     ) {
         val headerHeight = 64.dp
+        // This is scrollable content padding, not a smaller chat viewport. At the top
+        // the first message stays readable, and scrolling can still pass under the overlay.
+        val monitorTopPadding by animateDpAsState(
+            targetValue = headerHeight + 48.dp + (if (miniMonitor.showPreview) miniMonitor.previewHeightDp + 32 else 0).dp,
+            label = "floating monitor content inset"
+        )
         val headerLayoutDirection = LocalLayoutDirection.current
         val chatListState = rememberLazyListState()
         val hasScrolled by remember { derivedStateOf { chatListState.firstVisibleItemIndex > 0 || chatListState.firstVisibleItemScrollOffset > 0 } }
@@ -577,7 +592,18 @@ fun ChatScreen(
                     IconButton(modifier = Modifier.align(Alignment.CenterStart), onClick = { scope.launch { drawerState.open() } }) {
                         Icon(Icons.Rounded.Menu, contentDescription = if (isFa) "منو" else "Menu")
                     }
-                    NovaLogoMark(modifier = Modifier.align(Alignment.TopCenter).padding(top = logoTopPadding).clickable(onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView", onClick = onOpenWebView), animated = true, active = novaWorking, markSize = 58.dp, showWordmark = false)
+                    NovaLogoMark(
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = logoTopPadding)
+                            .clickable(
+                                interactionSource = logoInteraction,
+                                indication = null,
+                                onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView"
+                            ) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenWebView()
+                            },
+                        animated = true, active = novaWorking, markSize = 58.dp, showWordmark = false
+                    )
                     Box(Modifier.align(Alignment.CenterEnd)) {
                         IconButton(onClick = { showTopMenu = true }) {
                             Icon(Icons.Rounded.MoreVert, contentDescription = if (isFa) "گزینه‌ها" else "Options")
@@ -631,7 +657,7 @@ fun ChatScreen(
                 LazyColumn(
                     state = chatListState,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerHeight + (if (showLiveStatus) 52.dp else 16.dp), bottom = 16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = monitorTopPadding, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     if (messages.none { it.id != "msg-welcome" }) {
@@ -914,14 +940,23 @@ fun ChatScreen(
                         }
                     }
                 }
-                if (showLiveStatus && !liveMonitor.isExpanded) {
+                if (miniMonitor.showHandle) {
                     NovaFloatingActivityPanel(
                         monitor = liveMonitor,
                         isFa = isFa,
-                        previewExpanded = showLivePreview && !keyboardVisible,
-                        onToggle = { showLivePreview = !showLivePreview },
-                        onDetails = { stateHolder.toggleLiveMonitorExpanded() },
-                        modifier = Modifier.align(Alignment.TopCenter).padding(top = headerHeight + 5.dp)
+                        previewExpanded = miniMonitor.showPreview,
+                        previewHeight = miniMonitor.previewHeightDp.dp,
+                        processingMessage = isSending,
+                        onToggle = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            showLivePreview = !showLivePreview
+                        },
+                        onDetails = {
+                            focusManager.clearFocus()
+                            stateHolder.openLiveMonitor()
+                            stateHolder.toggleLiveMonitorExpanded()
+                        },
+                        modifier = Modifier.align(Alignment.TopCenter).padding(top = headerHeight)
                     )
                 }
                 }
