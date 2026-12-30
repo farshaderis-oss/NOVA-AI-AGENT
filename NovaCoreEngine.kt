@@ -24,6 +24,10 @@ class NovaCoreEngine(
         NETWORK,
         MEMORY,
         HELP,
+        GREETING,
+        WELLBEING,
+        THANKS,
+        IDENTITY,
         UNKNOWN
     }
 
@@ -41,6 +45,10 @@ class NovaCoreEngine(
                 OfflineIntent.NETWORK -> if (SafeDiagnosticsContract.authorize("network") is DiagnosticCheckResult.Permitted) networkStatus(isFa) else null
                 OfflineIntent.MEMORY -> memoryLookup?.invoke(classified.extractedQuery, isFa)
                 OfflineIntent.HELP -> buildOfflineHelp(isFa, hasMemory = memoryLookup != null)
+                OfflineIntent.GREETING -> if (isFa) "سلام! من نوا هستم. چطور می‌توانم کمکت کنم؟" else "Hello! I’m NOVA. How can I help?"
+                OfflineIntent.WELLBEING -> if (isFa) "ممنون، آماده‌ام کمکت کنم! تو خوبی؟" else "Thanks for asking! I’m ready to help. How are you?"
+                OfflineIntent.THANKS -> if (isFa) "خواهش می‌کنم! هر وقت کمک خواستی، من اینجا هستم." else "You’re welcome! I’m here if you need help."
+                OfflineIntent.IDENTITY -> if (isFa) "من نوا هستم، دستیار آفلاین شما. در حالت پایه می‌توانم دستورات سادهٔ دستگاه، باتری و شبکه را انجام دهم." else "I’m NOVA, your offline assistant. In basic mode I can handle simple device, battery and network diagnostics."
                 OfflineIntent.UNKNOWN -> null
             }
         } catch (cancelled: CancellationException) {
@@ -59,13 +67,24 @@ class NovaCoreEngine(
         private val deviceCommands = setOf("دستگاه", "وضعیت دستگاه", "device info", "ram", "رم")
         private val networkCommands = setOf("شبکه", "وضعیت شبکه", "network", "network status")
         private val helpCommands = setOf("کمک", "راهنما", "قابلیت", "قابلیت‌ها", "help", "capabilities")
+        private val greetings = setOf("سلام", "درود", "سلام نوا", "سلام عزیزم", "سلام علیکم", "سلام علیکم خوبی", "سلام خوبی", "سلام حال شما چطوره", "hello", "hi", "hey", "hello nova", "hi nova")
+        private val wellbeing = setOf("خوبی", "حالت چطوره", "حالت خوبه", "چطوری", "حال شما چطوره", "how are you", "how are you doing")
+        private val thanks = setOf("ممنون", "مرسی", "متشکرم", "تشکر", "سپاس", "thanks", "thank you")
+        private val identity = setOf("تو کی هستی", "کی هستی", "اسمت چیه", "اسم تو چیه", "who are you", "what is your name")
         private val memoryPrefixes = listOf("حافظه:", "حافظه ", "یادت هست ", "جستجو در حافظه ", "memory:", "memory ")
 
         fun classify(rawCommand: String): ClassifiedCommand {
             val normalized = rawCommand.trim().lowercase()
             if (normalized.isEmpty()) return ClassifiedCommand(OfflineIntent.UNKNOWN)
+            // Only exact social phrases are matched. Do not treat a greeting that
+            // also contains an action request as a diagnostic or execute any tool.
+            val socialPhrase = normalized.trimEnd('!', '?', '؟', '.', '،', '…', ' ').trim()
 
             return when {
+                socialPhrase in greetings -> ClassifiedCommand(OfflineIntent.GREETING)
+                socialPhrase in wellbeing -> ClassifiedCommand(OfflineIntent.WELLBEING)
+                socialPhrase in thanks -> ClassifiedCommand(OfflineIntent.THANKS)
+                socialPhrase in identity -> ClassifiedCommand(OfflineIntent.IDENTITY)
                 normalized in batteryCommands -> ClassifiedCommand(OfflineIntent.BATTERY)
                 normalized in deviceCommands -> ClassifiedCommand(OfflineIntent.DEVICE)
                 normalized in networkCommands -> ClassifiedCommand(OfflineIntent.NETWORK)

@@ -68,6 +68,25 @@ class Test_NovaCoreEngine {
     }
 
     @Test
+    fun answersBasicSocialPhrasesWithoutCallingTools() = runTest {
+        val core = engine(
+            battery = { error("Greeting must not read battery") },
+            device = { error("Greeting must not read device") },
+            network = { error("Greeting must not read network") },
+            memory = { _, _ -> error("Greeting must not access memory") }
+        )
+        assertEquals(OfflineIntent.GREETING, NovaCoreEngine.classify(" سلام! ").intent)
+        assertEquals(OfflineIntent.GREETING, NovaCoreEngine.classify("Hello!").intent)
+        assertEquals("سلام! من نوا هستم. چطور می‌توانم کمکت کنم؟", core.handle("سلام", isFa = true))
+        assertEquals("Hello! I’m NOVA. How can I help?", core.handle("HELLO!", isFa = false))
+        assertTrue(core.handle("خوبی؟", isFa = true).orEmpty().contains("آماده‌ام"))
+        assertTrue(core.handle("ممنون", isFa = true).orEmpty().startsWith("خواهش"))
+        assertTrue(core.handle("تو کی هستی؟", isFa = true).orEmpty().contains("دستیار آفلاین"))
+        assertNull(core.handle("سلام وضعیت باتری را بخوان", isFa = true))
+        assertNull(core.handle("Write a poem", isFa = false))
+    }
+
+    @Test
     fun isolatesToolFailuresAndRethrowsCancellation() = runTest {
         val failing = engine(battery = { throw IllegalStateException("boom") })
         assertEquals("Local command execution failed.", failing.handle("battery", isFa = false))
