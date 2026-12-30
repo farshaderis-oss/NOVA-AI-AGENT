@@ -10,6 +10,7 @@ import com.example.novaaiagent.domain.model.NovaSettingsState
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import com.example.novaaiagent.platform.localai.GemmaTextPolicy
+import com.example.novaaiagent.platform.localai.GemmaTextStoragePolicy
 import org.junit.Assert.assertNotNull
 import com.example.novaaiagent.core.ai.LanguageBridgeMode
 import com.example.novaaiagent.core.ai.LanguageBridgePolicy
@@ -219,5 +220,25 @@ class GemmaTextPolicyTest {
         assertFalse(GemmaTextPolicy.valid("۲ روز", "3 days", true))
         assertFalse(GemmaTextPolicy.valid("hello", "hello", false))
         assertFalse(GemmaTextPolicy.valid("سلام", "سلام", true))
+    }
+}
+
+class GemmaTextStoragePolicyTest {
+    @Test fun onlyRecognizesPinnedModelNames() {
+        assertTrue(GemmaTextStoragePolicy.matches("translate-4b-int4-v1.litertlm"))
+        assertTrue(GemmaTextStoragePolicy.matches("translategemma-4b-it-int4-generic.litertlm"))
+        assertFalse(GemmaTextStoragePolicy.matches("another.litertlm"))
+        assertFalse(GemmaTextStoragePolicy.matches("../translate-4b-int4-v1.litertlm"))
+    }
+    @Test fun syncsAfterReinstallOrFolderChangeButNotEveryLaunch() {
+        assertTrue(GemmaTextStoragePolicy.shouldSync("folder", false, null))
+        assertTrue(GemmaTextStoragePolicy.shouldSync("new", true, "old"))
+        assertFalse(GemmaTextStoragePolicy.shouldSync("folder", true, "folder"))
+        assertFalse(GemmaTextStoragePolicy.shouldSync(null, false, null))
+    }
+    @Test fun localRestoreNeverStartsAnInternetDownload() {
+        assertFalse(GemmaTextStoragePolicy.shouldDownload(false, false))
+        assertFalse(GemmaTextStoragePolicy.shouldDownload(true, true))
+        assertTrue(GemmaTextStoragePolicy.shouldDownload(true, false))
     }
 }

@@ -204,6 +204,9 @@ class NovaApp : Application() {
         securityGuard = SecurityGuard(
             allowlist = toolRegistry.all().associate { it.id to it.riskLevel }
         )
+        com.example.novaaiagent.platform.localai.GemmaTextPack.syncIfNeeded(
+            this, localInferenceEngine.backupFolder.value
+        )
     }
 
     fun verifyUpdatePackage(

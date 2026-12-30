@@ -253,6 +253,7 @@ class LocalInferenceEngine(context: Context) {
             _backupResult.value = null
             storagePrefs.edit().putString("tree_uri", tree.toString()).apply()
             _backupFolder.value = tree.toString()
+            GemmaTextPack.syncIfNeeded(appContext, tree.toString())
             if (previous != null && previous != tree.toString()) {
                 runCatching { appContext.contentResolver.releasePersistableUriPermission(Uri.parse(previous), flags) }
             }
@@ -287,6 +288,7 @@ class LocalInferenceEngine(context: Context) {
     suspend fun forgetBackupFolder() = withContext(Dispatchers.IO) {
         val old = _backupFolder.value
         storagePrefs.edit().remove("tree_uri").apply()
+        GemmaTextPack.prefs(appContext).edit().remove("saved_folder").apply()
         _backupFolder.value = null
         _backupResult.value = null
         if (old != null) runCatching {
@@ -782,13 +784,17 @@ internal object GemmaTextPack {
     const val WORK = "nova-translate-int4-v1"
     const val URL = "https://huggingface.co/barakplasma/translategemma-4b-it-android-task-quantized/resolve/1365f2d15509c5585317b4fa97df6864a7b6debe/artifacts/int4-generic/translategemma-4b-it-int4-generic.litertlm"
     const val SHA = "94d2edceddeefe94aeb81fa3446f0b392c91e62f187392e049d4f74b2bb2315b"
-    fun file(context: Context) = File(context.noBackupFilesDir, "translate-4b-int4-v1.litertlm")
+    fun file(context: Context) = File(context.noBackupFilesDir, GemmaTextStoragePolicy.FILE_NAME)
     fun prefs(context: Context) = context.getSharedPreferences(WORK, Context.MODE_PRIVATE)
     val activity = MutableStateFlow("")
-    fun enqueue(context: Context) {
+    fun syncIfNeeded(context: Context, folder: String?) {
+        if (GemmaTextStoragePolicy.shouldSync(folder, file(context).isFile, prefs(context).getString("saved_folder", null)))
+            enqueue(context, allowNetwork = false)
+    }
+    fun enqueue(context: Context, allowNetwork: Boolean = true) {
         val request = androidx.work.OneTimeWorkRequest.Builder(GemmaTextWorker::class.java)
+            .setInputData(androidx.work.workDataOf("allow_network" to allowNetwork))
             .setConstraints(androidx.work.Constraints.Builder()
-                .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
                 .setRequiresStorageNotLow(true).build()).build()
         androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
             WORK, androidx.work.ExistingWorkPolicy.KEEP, request)
@@ -799,7 +805,17 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
     androidx.work.CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val target = GemmaTextPack.file(applicationContext)
-        if (target.isFile) return@withContext Result.success()
+        val canDownload = inputData.getBoolean("allow_network", false)
+        if (target.isFile) return@withContext finishInstalled(target)
+        val restored = GemmaTextStorage.restore(applicationContext, target)
+        if (restored == ModelRestoreResult.RESTORED) return@withContext Result.success(
+            androidx.work.workDataOf("storage" to "RESTORED"))
+        if (!GemmaTextStoragePolicy.shouldDownload(canDownload, localVerified = false)) {
+            GemmaTextPack.activity.value = if (restored == ModelRestoreResult.INVALID_OR_UNAVAILABLE)
+                "نسخه محلی معتبر یا قابل خواندن نبود؛ هیچ دانلودی شروع نشد"
+            else "مترجم در پوشه انتخابی پیدا نشد؛ دانلود خودکار انجام نشد"
+            return@withContext Result.success(androidx.work.workDataOf("storage" to restored.name))
+        }
         val part = File(target.path + ".part")
         if (target.parentFile!!.usableSpace + part.length() < 2_250_000_000L)
             return@withContext Result.failure(androidx.work.workDataOf("error" to "فضای ذخیره‌سازی کافی نیست"))
@@ -857,12 +873,134 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
                 part.delete()
                 return@withContext Result.failure(androidx.work.workDataOf("error" to "فایل معتبر نیست"))
             }
-            if (part.renameTo(target)) Result.success() else Result.failure()
+            if (part.renameTo(target)) finishInstalled(target) else Result.failure()
         } catch (_: java.io.IOException) {
             if (runAttemptCount < 3) Result.retry() else Result.failure()
         }
     }
+
+    private suspend fun finishInstalled(target: File): Result {
+        val backup = GemmaTextStorage.backup(applicationContext, target)
+        GemmaTextPack.activity.value = when (backup) {
+            ModelBackupResult.SAVED -> "مترجم نصب است و نسخه ماندگار آن در پوشه گوشی ذخیره شد"
+            ModelBackupResult.NOT_CONFIGURED -> "مترجم نصب است؛ برای حفظ پس از حذف برنامه، پوشه ماندگار انتخاب کن"
+            ModelBackupResult.FAILED -> "مترجم نصب است؛ ذخیره نسخه ماندگار ناموفق بود. پوشه یا فضای آزاد را بررسی کن"
+        }
+        return Result.success(androidx.work.workDataOf("storage" to backup.name))
+    }
 }
+
+
+internal object GemmaTextStoragePolicy {
+    const val FILE_NAME = "translate-4b-int4-v1.litertlm"
+    const val ORIGINAL_NAME = "translategemma-4b-it-int4-generic.litertlm"
+    const val MAX_BYTES = 2_100_000_000L
+    fun matches(name: String) = name == FILE_NAME || name == ORIGINAL_NAME
+    fun shouldSync(folder: String?, installed: Boolean, savedFolder: String?) =
+        folder != null && (!installed || folder != savedFolder)
+    fun shouldDownload(allowNetwork: Boolean, localVerified: Boolean) = allowNetwork && !localVerified
+}
+
+private object GemmaTextStorage {
+    private val columns = arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+    private suspend fun digest(input: InputStream, output: OutputStream? = null): String {
+        val hash = MessageDigest.getInstance("SHA-256")
+        val buffer = ByteArray(256 * 1024)
+        var total = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val n = input.read(buffer)
+            if (n < 0) break
+            if (n == 0) continue
+            total += n
+            if (total > GemmaTextStoragePolicy.MAX_BYTES) throw java.io.IOException("Invalid translation pack size")
+            hash.update(buffer, 0, n)
+            output?.write(buffer, 0, n)
+        }
+        output?.flush()
+        return hash.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun engine(context: Context) = (context.applicationContext as com.example.novaaiagent.NovaApp).localInferenceEngine
+    private fun tree(context: Context): Uri? {
+        val uri = engine(context).backupFolder.value?.let(Uri::parse) ?: return null
+        if (uri.authority != "com.android.externalstorage.documents" || !DocumentsContract.isTreeUri(uri)) return null
+        return uri.takeIf { context.contentResolver.persistedUriPermissions.any { p -> p.uri == uri && p.isReadPermission && p.isWritePermission } }
+    }
+
+    suspend fun restore(context: Context, target: File): ModelRestoreResult {
+        val folder = tree(context) ?: return ModelRestoreResult.NOT_FOUND
+        val resolver = context.contentResolver
+        return try {
+            val scan = engine(context).scanSharedFolder(folder)
+            val candidates = scan.files.filter { GemmaTextStoragePolicy.matches(it.name) }
+            if (candidates.isEmpty()) return if (scan.truncated) ModelRestoreResult.INVALID_OR_UNAVAILABLE else ModelRestoreResult.NOT_FOUND
+            for (candidate in candidates) {
+                if (candidate.sizeBytes > GemmaTextStoragePolicy.MAX_BYTES || candidate.sizeBytes == 0L) continue
+                if (target.parentFile!!.usableSpace < 2_100_000_000L) return ModelRestoreResult.INVALID_OR_UNAVAILABLE
+                val staging = File.createTempFile("nova-translate-", ".restoring", target.parentFile)
+                try {
+                    GemmaTextPack.activity.value = "در حال بازیابی مترجم از پوشه گوشی"
+                    val actual = resolver.openInputStream(candidate.uri)?.use { input ->
+                        staging.outputStream().use { digest(input, it) }
+                    }
+                    if (actual == GemmaTextPack.SHA && staging.renameTo(target)) {
+                        GemmaTextPack.prefs(context).edit().putString("saved_folder", folder.toString()).apply()
+                        GemmaTextPack.activity.value = "مترجم از پوشه گوشی بازیابی شد؛ دانلود لازم نیست"
+                        return ModelRestoreResult.RESTORED
+                    }
+                } finally { staging.delete() }
+            }
+            ModelRestoreResult.INVALID_OR_UNAVAILABLE
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { ModelRestoreResult.INVALID_OR_UNAVAILABLE }
+    }
+
+    suspend fun backup(context: Context, source: File): ModelBackupResult {
+        val folder = tree(context) ?: return ModelBackupResult.NOT_CONFIGURED
+        val resolver = context.contentResolver
+        var created: Uri? = null
+        var saved = false
+        try {
+            val scan = engine(context).scanSharedFolder(folder)
+            val matches = scan.files.filter { GemmaTextStoragePolicy.matches(it.name) }
+            for (candidate in matches) {
+                if (candidate.sizeBytes >= 0 && candidate.sizeBytes != source.length()) continue
+                if (resolver.openInputStream(candidate.uri)?.use { digest(it) } == GemmaTextPack.SHA) {
+                    saved = true
+                    return ModelBackupResult.SAVED
+                }
+            }
+            // Never overwrite an existing file with the same name, even if it is corrupt.
+            if (scan.truncated || matches.any { it.name == GemmaTextStoragePolicy.FILE_NAME })
+                return ModelBackupResult.FAILED
+            if (source.inputStream().use { digest(it) } != GemmaTextPack.SHA)
+                return ModelBackupResult.FAILED
+            GemmaTextPack.activity.value = "در حال ذخیره نسخه ماندگار مترجم در پوشه گوشی"
+            val root = DocumentsContract.buildDocumentUriUsingTree(folder, DocumentsContract.getTreeDocumentId(folder))
+            val uri = DocumentsContract.createDocument(resolver, root, "application/octet-stream", GemmaTextStoragePolicy.FILE_NAME)
+                ?: return ModelBackupResult.FAILED
+            created = uri
+            // Some providers append a suffix for conflicts. Do not adopt that file as the backup.
+            val name = resolver.query(uri, columns, null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            if (name != GemmaTextStoragePolicy.FILE_NAME) return ModelBackupResult.FAILED
+            val copied = resolver.openOutputStream(uri, "w")?.use { out -> source.inputStream().use { digest(it, out) } }
+            if (copied != GemmaTextPack.SHA || resolver.openInputStream(uri)?.use { digest(it) } != GemmaTextPack.SHA)
+                return ModelBackupResult.FAILED
+            saved = true
+            return ModelBackupResult.SAVED
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { return ModelBackupResult.FAILED }
+        finally {
+            if (saved) GemmaTextPack.prefs(context).edit().putString("saved_folder", folder.toString()).apply()
+            else {
+                GemmaTextPack.prefs(context).edit().remove("saved_folder").apply()
+                created?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
+            }
+        }
+    }
+}
+
 
 internal object GemmaTextPolicy {
     fun eligible(mode: String, text: String, available: Long): Boolean =

@@ -346,7 +346,7 @@ fun LocalModelsScreen(
                         Text(if (isFa) "فعال‌سازی مترجم برای چت آفلاین" else "Enable translator for offline chat",
                             fontWeight = FontWeight.SemiBold)
                         val activeModel = status.loadedModelName
-                        TranslationEnginePicker(isFa, packReady, bridgeBusy) {
+                        TranslationEnginePicker(isFa, packReady, bridgeBusy, backupFolder) {
                             activeModel?.let { stateHolder.setLanguageBridgeMode(it, LanguageBridgeMode.ENHANCED) }
                         }
                         val selectedMode = activeModel?.let { bridgeModes[it] } ?: LanguageBridgeMode.DIRECT
@@ -875,7 +875,7 @@ internal fun matchesBundle(name: String, expected: String): Boolean {
 }
 
 @Composable
-private fun TranslationEnginePicker(isFa: Boolean, packReady: Boolean, busy: Boolean, activate: (() -> Unit)?) {
+private fun TranslationEnginePicker(isFa: Boolean, packReady: Boolean, busy: Boolean, backupFolder: String?, activate: (() -> Unit)?) {
     val context = LocalContext.current
     val prefs = remember { GemmaTextPack.prefs(context) }
     var mode by remember { mutableStateOf(prefs.getString("mode", "fast")) }
@@ -885,26 +885,46 @@ private fun TranslationEnginePicker(isFa: Boolean, packReady: Boolean, busy: Boo
     val running = jobs.firstOrNull { !it.state.isFinished }
     val installed = remember(jobs) { GemmaTextPack.file(context).isFile }
     val status by GemmaTextPack.activity.collectAsStateWithLifecycle()
+    val backedUp = remember(jobs, backupFolder) {
+        backupFolder != null && prefs.getString("saved_folder", null) == backupFolder
+    }
+    val lastStorage = jobs.firstOrNull { it.state.isFinished }?.outputData?.getString("storage")
     val supported = android.os.Build.VERSION.SDK_INT >= 29 && "arm64-v8a" in android.os.Build.SUPPORTED_ABIS
     Text(if (isFa) "موتور ترجمهٔ متنی آفلاین" else "Offline text engine", fontWeight = FontWeight.Bold)
     Text(if (isFa) "TranslateGemma 4B • نسخهٔ تبدیل‌شدهٔ barakplasma • ۲٫۰۱ گیگابایت • حداقل ۶ گیگابایت رم آزاد. بستهٔ ML Kit برای پشتیبانی لازم است."
         else "TranslateGemma 4B • barakplasma conversion • 2.01 GB • 6 GB free RAM. Requires ML Kit for fallback.")
     if (!supported) Text("Android 10+ • ARM64")
-    else if (!installed) {
-        if (running != null) {
-            Text("TranslateGemma • ${running.progress.getLong("mb", 0)} / 2010 MB • ${running.state}")
-            OutlinedButton(onClick = { manager.cancelUniqueWork(GemmaTextPack.WORK) }) {
-                Text(if (isFa) "توقف و نگهداری بخش دانلودشده" else "Pause and keep partial file")
-            }
-        } else {
+    else if (running != null) {
+        Text(if (isFa) "در حال بررسی، بازیابی یا دانلود فایل مترجم" else "Checking, restoring or downloading translation pack")
+        if (running.progress.getLong("mb", 0) > 0) Text("TranslateGemma • ${running.progress.getLong("mb", 0)} / 2010 MB")
+        OutlinedButton(onClick = { manager.cancelUniqueWork(GemmaTextPack.WORK) }) {
+            Text(if (isFa) "توقف و نگهداری بخش دانلودشده" else "Pause and keep partial download")
+        }
+    } else if (!installed) {
             jobs.firstOrNull { it.state == androidx.work.WorkInfo.State.FAILED }?.let {
                 Text(it.outputData.getString("error") ?: if (isFa) "دانلود ناموفق بود" else "Download failed")
             }
             OutlinedButton(onClick = { GemmaTextPack.enqueue(context) }) {
                 Text(if (isFa) "دانلود یا ادامه با اینترنت فعلی" else "Download or resume on current network")
             }
+    } else Text(if (isFa) "فایل بررسی و نصب شد؛ آماده بارگذاری محلی" else "File verified and installed; ready for local loading")
+    if (backupFolder == null) {
+        Text(if (isFa) "برای حفظ مترجم پس از حذف و نصب برنامه، همان پوشه ماندگار مدل‌های آفلاین را انتخاب کن."
+            else "Select the persistent offline model folder to keep the translator after reinstall.")
+    } else {
+        Text(if (backedUp) {
+            if (isFa) "نسخه ماندگار مترجم در پوشه انتخابی ثبت شده است" else "Persistent translator copy recorded in selected folder"
+        } else if (isFa) "پوشه ماندگار انتخاب شده؛ نسخه مترجم هنوز تأیید نشده است" else "Persistent folder selected; translator copy not yet verified")
+        if (lastStorage == "FAILED" || lastStorage == "INVALID_OR_UNAVAILABLE") {
+            Text(if (isFa) "فایل پشتیبان قابل تأیید نبود؛ نسخه هم‌نام و فضای آزاد را بررسی کن."
+                else "Backup could not be verified; check conflicting files and free storage.")
         }
-    } else Text(if (isFa) "فایل بررسی و نصب شد" else "File verified and installed")
+        OutlinedButton(onClick = { GemmaTextPack.enqueue(context, allowNetwork = false) }, enabled = supported && running == null) {
+            Text(if (installed) {
+                if (isFa) "بررسی و ذخیره نسخه ماندگار" else "Verify and save persistent copy"
+            } else if (isFa) "بازیابی مترجم از پوشه گوشی (بدون اینترنت)" else "Restore translator from phone (offline)")
+        }
+    }
     listOf("fast" to (if (isFa) "سریع • ML Kit" else "Fast • ML Kit"),
         "pro" to (if (isFa) "پیشرفته • TranslateGemma" else "Advanced • TranslateGemma"),
         "auto" to (if (isFa) "هوشمند • بر اساس طول متن و رم" else "Smart • length and RAM")
