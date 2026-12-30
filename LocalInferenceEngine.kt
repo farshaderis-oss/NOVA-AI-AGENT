@@ -890,9 +890,12 @@ private object GemmaTextRuntime {
     private val lock = Mutex()
     suspend fun run(context: Context, text: String, english: Boolean): String? {
         val mode = GemmaTextPack.prefs(context).getString("mode", "fast") ?: "fast"
-        if (mode == "fast" || !lock.tryLock()) return null
-        try {
-            return withContext(Dispatchers.IO) {
+        if (mode == "fast" || !lock.tryLock()) {
+            GemmaTextPack.activity.value = "استفاده از ML Kit"
+            return null
+        }
+        return try {
+            withContext(Dispatchers.IO) {
                 val model = GemmaTextPack.file(context)
                 if (!model.isFile || android.os.Build.VERSION.SDK_INT < 29 ||
                     "arm64-v8a" !in android.os.Build.SUPPORTED_ABIS) return@withContext null

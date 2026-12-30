@@ -259,7 +259,7 @@ class NovaStateHolder(
         bridgeDownloadJob = viewModelScope.launch {
             _bridgeProbe.value = BridgeProbeResult(BridgeProbeStatus.RUNNING)
             try {
-                _bridgeProbe.value = BridgeProbePolicy.run(translate = bridge::translate)
+                _bridgeProbe.value = BridgeProbePolicy.run(timeoutMillis = maxOf(30_000L, bridge.translationBudgetMillis()), translate = bridge::translate)
             } catch (cancelled: CancellationException) {
                 _bridgeProbe.value = BridgeProbeResult(BridgeProbeStatus.STOPPED)
                 throw cancelled
