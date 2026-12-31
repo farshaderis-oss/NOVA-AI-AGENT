@@ -145,15 +145,6 @@ object NovaDownloadFolder {
         }
 }
 
-data class LocalModelSpec(
-    val id: String,
-    val displayName: String,
-    val expectedExtension: String,
-    val isMediaPipeTasksGenAiCompatible: Boolean,
-    val compatibilityNoteEn: String,
-    val compatibilityNoteFa: String
-)
-
 data class LocalModelFile(
     val name: String,
     val path: String,

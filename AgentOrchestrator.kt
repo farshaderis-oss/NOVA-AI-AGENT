@@ -43,19 +43,6 @@ sealed class AgentEvent {
     data class RunReport(val runId: String, val conversationId: String?, val summary: String, val url: String?, val html: String?, val image: ByteArray?) : AgentEvent()
 }
 
-enum class AgentExecutionPhase {
-    CREATED,
-    PLANNING,
-    WAITING_FOR_APPROVAL,
-    RUNNING,
-    PAUSED,
-    CANCELLING,
-    CANCELLED,
-    FAILED,
-    COMPLETED,
-    RECOVERABLE
-}
-
 class AgentOrchestrator(
     private val scope: CoroutineScope,
     private val toolRegistry: ToolRegistry,

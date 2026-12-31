@@ -12,6 +12,7 @@
   - Notification listener source includes package filtering, OTP/banking keyword filtering and a six-hour in-memory buffer. However, the current archive does not yet wire an in-app setting to enable capture or configure the allowlist; capture remains disabled by default.
   - `RiskPolicyEngine` enforces user approval on `MEDIUM`, `HIGH`, and `CRITICAL` actions with prompt-injection override checks.
 - **CI/CD**: Single authoritative workflow at `.github/workflows/android.yml` running `testDebugUnitTest`, `lintDebug`, `assembleDebug`, and generating a SHA-256 checksum.
+- **Compact ARM64 test build**: CI also builds `testCompactUnitTest`, `lintCompact`, and `assembleCompact`, checks its APK signature and required ARM64 native engines, records file sizes and SHA-256, and uploads a separate `.compact` application signed with the debug key. This is a side-by-side testing package (not a production upgrade); it does not share the debug installation's private app data. Grant access to your existing NOVA model folder to restore verified files where supported.
 
 - **Agent web reports:** the live status/preview floats under the crystal; completed reports are saved in their originating conversation with bounded local image/HTML previews and an explicit Open Browser action. Snapshot HTML is rendered with scripts, network, and file access disabled; it is not a full remote browser recording.
 

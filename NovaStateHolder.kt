@@ -632,13 +632,6 @@ class NovaStateHolder(
         persistSettings()
     }
 
-    private fun hasAnyConfiguredProvider(): Boolean {
-        return secureStorage?.hasOpenRouterKey() == true ||
-            secureStorage?.hasApiKey() == true ||
-            localInferenceEngine?.status?.value?.loadedModelPath != null ||
-            ProviderCatalog.entries.any { secureStorage?.hasProviderKey(it.id) == true }
-    }
-
     private fun isProviderConfigured(providerId: String): Boolean {
         return when (providerId) {
             "openrouter" -> secureStorage?.hasOpenRouterKey() == true

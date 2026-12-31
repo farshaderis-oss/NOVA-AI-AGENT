@@ -214,3 +214,45 @@ jobs:
             app/build/outputs/apk/debug/app-debug.apk
             app/build/outputs/apk/debug/app-debug.apk.sha256
           if-no-files-found: error
+
+      - name: Build and verify compact ARM64 test APK
+        run: |
+          set -euo pipefail
+          gradle testCompactUnitTest lintCompact assembleCompact --no-daemon --stacktrace
+          apk=app/build/outputs/apk/compact/app-compact.apk
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+          debug=$(stat -c %s app/build/outputs/apk/debug/app-debug.apk)
+          compact=$(stat -c %s "$apk")
+          echo "Debug $debug bytes, compact $compact bytes, saved $((debug-compact)) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+          unzip -Z1 "$apk" > /tmp/nova-compact-apk-entries.txt
+          abis=$(grep '^lib/' /tmp/nova-compact-apk-entries.txt | cut -d/ -f2 | sort -u)
+          test "$abis" = "arm64-v8a"
+          for lib in liblitertlm_jni.so libllm_inference_engine_jni.so libtranslate_jni.so; do
+            grep -Fx "lib/arm64-v8a/$lib" /tmp/nova-compact-apk-entries.txt
+          done
+          test "$compact" -lt "$debug"
+          # Exact APK file sizes and ZIP entry breakdown, not the outer artifact ZIP size.
+          python3 - app/build/outputs/apk/debug/app-debug.apk "$apk" <<'PY' | tee "$apk.sizes.txt"
+          import collections
+          import os
+          import sys
+          import zipfile
+          for path in sys.argv[1:]:
+              print(f"{os.path.basename(path)}: {os.path.getsize(path)} bytes")
+              sizes = collections.Counter()
+              with zipfile.ZipFile(path) as archive:
+                  for item in archive.infolist():
+                      parts = item.filename.split("/")
+                      group = "/".join(parts[:2]) if parts[0] == "lib" else ("DEX" if item.filename.endswith(".dex") else parts[0])
+                      sizes[group] += item.compress_size
+              for name, size in sizes.most_common(12):
+                  print(f"  {name}: {size} compressed bytes")
+          PY
+
+      - name: Upload compact test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-compact-arm64-test
+          path: app/build/outputs/apk/compact/app-compact.apk*
+          if-no-files-found: error
