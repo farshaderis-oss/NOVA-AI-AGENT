@@ -563,9 +563,8 @@ class NovaDownloadService : Service() {
                     coordinator.mutableBridgeRunning.value = true
                     bridgeJob = scope.launch(start = CoroutineStart.LAZY) {
                         try {
-                            if (!app.localInferenceEngine.configureDefaultBackupFolder(syncTranslation = true)) {
-                                coordinator.mutableError.value = "STORAGE_PERMISSION"
-                            } else app.languageBridge.download(command.getBooleanExtra(EXTRA_WIFI_ONLY, true))
+                            // ML Kit manages its own package storage; no shared-folder permission is needed.
+                            app.languageBridge.download(command.getBooleanExtra(EXTRA_WIFI_ONLY, true))
                         } catch (cancelled: CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
