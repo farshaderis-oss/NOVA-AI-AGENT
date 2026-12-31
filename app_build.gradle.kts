@@ -24,6 +24,7 @@ android {
 
     buildTypes {
         release {
+            ndk { abiFilters.add("arm64-v8a") }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
@@ -31,7 +32,8 @@ android {
                 "proguard-rules.pro"
             )
         }
-        // Separate test installation, never used for production signing.
+        // Standard installable ARM64 build; keep the validated app ID and debug signing for continuity.
+        // Production release remains separately signed with its existing application ID.
         create("compact") {
             initWith(getByName("release"))
             applicationIdSuffix = ".compact"
