@@ -319,4 +319,18 @@ class Test_LocalModelDownloader {
         assertEquals(null, ModelContentRange.parse("bytes 4-10/10", 4L, 10L))
         assertEquals(null, ModelContentRange.parse("bytes 4-9/*", 4L, 10L))
     }
+    @Test
+    fun translatorUsesDedicatedFolderAndOnlyDownloadsAfterConclusiveMiss() {
+        val policy = com.example.novaaiagent.platform.localai.GemmaTextStoragePolicy
+        val root = File("NOVA AGENT DOWNLOAD")
+        assertEquals(File(File(File(root, "Translation"), "TranslateGemma"), policy.FILE_NAME), policy.targetAt(root))
+        assertTrue(policy.matches(policy.ORIGINAL_NAME))
+        assertTrue(policy.matches(policy.FILE_NAME))
+        assertTrue(policy.shouldDownload(true, false, com.example.novaaiagent.platform.localai.ModelRestoreResult.NOT_FOUND))
+        assertFalse(policy.shouldDownload(false, false, com.example.novaaiagent.platform.localai.ModelRestoreResult.NOT_FOUND))
+        assertFalse(policy.shouldDownload(true, true, com.example.novaaiagent.platform.localai.ModelRestoreResult.NOT_FOUND))
+        assertFalse(policy.shouldDownload(true, false, com.example.novaaiagent.platform.localai.ModelRestoreResult.RESTORED))
+        assertFalse(policy.shouldDownload(true, false, com.example.novaaiagent.platform.localai.ModelRestoreResult.INVALID_OR_UNAVAILABLE))
+    }
+
 }
