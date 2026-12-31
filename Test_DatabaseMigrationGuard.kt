@@ -9,8 +9,8 @@ import org.junit.Test
 class Test_DatabaseMigrationGuard {
     @Test
     fun validatesContiguousNonDestructiveChain() {
-        val valid = listOf(MigrationStep(1, 2), MigrationStep(2, 3))
-        assertEquals(MigrationAuditResult.Valid, DatabaseMigrationGuard.validateChain(1, 3, valid))
+        val valid = listOf(MigrationStep(1, 2), MigrationStep(2, 3), MigrationStep(3, 4))
+        assertEquals(MigrationAuditResult.Valid, DatabaseMigrationGuard.validateChain(1, 4, valid))
 
         val gap = listOf(MigrationStep(1, 2))
         assertEquals(MigrationAuditResult.Invalid("MISSING_MIGRATION_FROM_2"), DatabaseMigrationGuard.validateChain(1, 3, gap))
