@@ -141,6 +141,7 @@ jobs:
           cp DeviceStatusGauges.kt app/src/main/java/com/example/novaaiagent/ui/components/DeviceStatusGauges.kt
           cp MarkdownMessageText.kt app/src/main/java/com/example/novaaiagent/ui/components/MarkdownMessageText.kt
           cp ChatScreen.kt app/src/main/java/com/example/novaaiagent/feature/chat/ChatScreen.kt
+          cp MessageActionLogic.kt app/src/main/java/com/example/novaaiagent/feature/chat/MessageActionLogic.kt
           cp NovaQuickTools.kt app/src/main/java/com/example/novaaiagent/feature/chat/NovaQuickTools.kt
           cp NovaWebViewScreen.kt app/src/main/java/com/example/novaaiagent/feature/chat/NovaWebViewScreen.kt
           cp AgentWorkspaceScreen.kt app/src/main/java/com/example/novaaiagent/feature/agent/AgentWorkspaceScreen.kt
@@ -177,6 +178,7 @@ jobs:
           cp Test_DatabaseMigrationGuard.kt app/src/test/java/com/example/novaaiagent/Test_DatabaseMigrationGuard.kt
           cp Test_DefaultGemma3Model.kt app/src/test/java/com/example/novaaiagent/Test_DefaultGemma3Model.kt
           cp Test_LocalModelDownloader.kt app/src/test/java/com/example/novaaiagent/Test_LocalModelDownloader.kt
+          cp Test_MessageActions.kt app/src/test/java/com/example/novaaiagent/Test_MessageActions.kt
 
           echo "NOVA AI Agent v0.8.0-Pro structure assembled successfully."
 
