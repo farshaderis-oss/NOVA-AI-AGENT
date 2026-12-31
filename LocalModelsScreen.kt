@@ -159,7 +159,7 @@ fun LocalModelsScreen(
     val currentDownload by stateHolder.modelDownloadState.collectAsStateWithLifecycle()
     val advancedAvailable by GemmaTextPack.available.collectAsStateWithLifecycle()
     val translationMode by GemmaTextPack.selected.collectAsStateWithLifecycle()
-    val defaultFolderAccess = rememberNovaStorageAccess(stateHolder) {}
+    val defaultFolderAccess = rememberNovaStorageAccess(stateHolder) { stateHolder.ensureOfflineModel() }
     val bridgeWifi = rememberNovaStorageAccess(stateHolder) { stateHolder.downloadLanguageBridge(wifiOnly = true) }
     val bridgeAnyNetwork = rememberNovaStorageAccess(stateHolder) { stateHolder.downloadLanguageBridge(wifiOnly = false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
@@ -265,9 +265,6 @@ fun LocalModelsScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = stateHolder::scanDeviceForLocalModels, enabled = !storageBusy && !modelRunning) {
-                        Icon(Icons.Rounded.Refresh, if (isFa) "اسکن گوشی" else "Scan device")
-                    }
                     IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }, enabled = !storageBusy && !modelRunning) {
                         Icon(Icons.Rounded.UploadFile, contentDescription = if (isFa) "وارد کردن مدل" else "Import model")
                     }
@@ -553,17 +550,15 @@ fun LocalModelsScreen(
                         Text(if (isFa) "مسیر پیش‌فرض: /storage/emulated/0/NOVA AGENT DOWNLOAD. با مجوز اندروید، پوشه و زیرپوشه‌ها خودکار ساخته می‌شوند. نوا مدل سالم را قبل از دانلود بازیابی می‌کند." else
                             "Default: /storage/emulated/0/NOVA AGENT DOWNLOAD. With Android access, NOVA creates and scans its folders before downloading.",
                             style = MaterialTheme.typography.bodySmall)
-                        Text(if (isFa) "برای اجرا یک کپی در حافظه خصوصی نوا لازم است؛ فضای کافی برای دو نسخه را در نظر بگیر. حذف پوشه عمومی فقط دستی است." else
-                            "The runtime needs a private copy; allow space for both copies. Delete the shared folder manually when no longer needed.",
+                        Text(if (isFa) "مدل‌های رسمی در Agents ذخیره می‌شوند و هنگام نیاز خودکار شناسایی و بررسی می‌شوند. فایل‌های قبلی حذف نمی‌شوند." else
+                            "Catalog models are stored in Agents and checked automatically when needed. Existing files are kept.",
                             style = MaterialTheme.typography.bodySmall)
                         val selectedFolder = backupFolder?.let(Uri::parse)
                         val selectedDefault = selectedFolder?.let(NovaDownloadFolder::isDefault) == true
-                        Button(onClick = {
-                            if (selectedFolder == null || selectedDefault) defaultFolderAccess()
-                            else stateHolder.scanSharedModelFolder(selectedFolder)
-                        }, enabled = !storageBusy && !modelRunning, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (selectedFolder == null) (if (isFa) "فعال‌سازی پوشه نوا" else "Enable NOVA folder")
-                                else (if (isFa) "اسکن پوشه ماندگار" else "Scan persistent folder"))
+                        if (selectedFolder == null || !NovaDownloadFolder.hasAccess(context)) {
+                            Button(onClick = defaultFolderAccess, enabled = !storageBusy && !modelRunning, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (isFa) "فعال‌سازی دسترسی پوشه نوا" else "Enable NOVA folder access")
+                            }
                         }
                         if (selectedFolder != null) {
                             val id = if (selectedDefault) selectedFolder.path else
@@ -784,7 +779,7 @@ fun DirectModelControls(
     val status by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
     val models by stateHolder.localModels.collectAsStateWithLifecycle()
     val matchingFiles = models.filter { it.name == spec.fileName && it.isMediaPipeCompatible }
-    val localFile = matchingFiles.firstOrNull()
+    val localFile = matchingFiles.firstOrNull { it.path == status.loadedModelPath } ?: matchingFiles.firstOrNull()
     val active = localFile != null && status.loadedModelPath == localFile.path
     val thisDownload = running && download.modelId == spec.id
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
