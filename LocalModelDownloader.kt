@@ -203,7 +203,7 @@ class LocalModelDownloader internal constructor(
         { StatFs(File(context.applicationContext.filesDir, "local_models").absolutePath).availableBytes },
         persistentDirectory = {
             if (NovaDownloadFolder.hasAccess(context.applicationContext))
-                runCatching { File(NovaDownloadFolder.prepare(context.applicationContext), NovaDownloadFolder.AGENTS) }.getOrNull()
+                kotlin.runCatching { File(NovaDownloadFolder.prepare(context.applicationContext), NovaDownloadFolder.AGENTS) }.getOrNull()
             else null
         }
     )
