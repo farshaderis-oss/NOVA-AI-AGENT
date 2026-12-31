@@ -14,9 +14,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MemoryEntity::class,
         AgentRunEntity::class,
         AgentStepEntity::class,
-        LocalModelEntity::class
+        LocalModelEntity::class,
+        MessageReportEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class NovaDatabase : RoomDatabase() {
@@ -25,6 +26,7 @@ abstract class NovaDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
     abstract fun agentDao(): AgentDao
     abstract fun localModelDao(): LocalModelDao
+    abstract fun messageReportDao(): MessageReportDao
 
     companion object {
         @Volatile
@@ -64,6 +66,28 @@ abstract class NovaDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN feedback TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN replyToMessageId TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN replyToPreview TEXT")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `message_reports` (
+                        `id` TEXT NOT NULL,
+                        `messageId` TEXT NOT NULL,
+                        `conversationId` TEXT NOT NULL,
+                        `reason` TEXT NOT NULL,
+                        `note` TEXT,
+                        `messageSnippet` TEXT NOT NULL,
+                        `createdAtMillis` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun getInstance(context: Context): NovaDatabase {
             return instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -71,7 +95,7 @@ abstract class NovaDatabase : RoomDatabase() {
                     NovaDatabase::class.java,
                     "nova_ai_agent.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }
