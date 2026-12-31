@@ -193,13 +193,19 @@ internal data class ModelContentRange(val start: Long, val end: Long, val total:
 class LocalModelDownloader internal constructor(
     val modelsDir: File,
     private val storageBytes: () -> Long,
+    private val persistentDirectory: () -> File? = { null },
     private val openConnection: (String) -> HttpURLConnection = {
         URL(it).openConnection() as HttpURLConnection
     }
 ) {
     constructor(context: Context) : this(
         File(context.applicationContext.filesDir, "local_models").apply { mkdirs() },
-        { StatFs(File(context.applicationContext.filesDir, "local_models").absolutePath).availableBytes }
+        { StatFs(File(context.applicationContext.filesDir, "local_models").absolutePath).availableBytes },
+        persistentDirectory = {
+            if (NovaDownloadFolder.hasAccess(context.applicationContext))
+                runCatching { File(NovaDownloadFolder.prepare(context.applicationContext), NovaDownloadFolder.AGENTS) }.getOrNull()
+            else null
+        }
     )
 
     private val _state = MutableStateFlow(ModelDownloadState())
@@ -212,12 +218,21 @@ class LocalModelDownloader internal constructor(
 
     private fun readPartialDownloads(): Map<String, Long> =
         DirectModelCatalog.models.mapNotNull { spec ->
-            val part = File(modelsDir, "${spec.fileName}.part")
+            val directory = downloadDirectory(spec.fileName, persistentDirectory())
+            val part = File(directory, "${spec.fileName}.part")
             val bytes = part.length()
-            if (!File(modelsDir, spec.fileName).exists() && bytes in 1L..spec.sizeBytes)
+            if (!File(directory, spec.fileName).exists() && bytes in 1L..spec.sizeBytes)
                 spec.id to bytes
             else null
         }.toMap()
+
+    // Existing partials stay where they were created; new downloads use Agents.
+    internal fun downloadDirectory(fileName: String, preferred: File?): File {
+        if (preferred == null) return modelsDir
+        val oldPart = File(modelsDir, "$fileName.part")
+        val newPart = File(preferred, "$fileName.part")
+        return if (!newPart.exists() && oldPart.isFile) modelsDir else preferred
+    }
 
     private val downloadMutex = Mutex()
     @Volatile
@@ -236,6 +251,7 @@ class LocalModelDownloader internal constructor(
         expectedSizeBytes: Long = 0L,
         expectedSha256: String? = null,
         authToken: String? = null,
+        destinationDirectory: File? = null,
         onCompleted: (suspend (File) -> Unit)? = null
     ): ModelDownloadState = withContext(Dispatchers.IO) {
         if (!downloadMutex.tryLock()) return@withContext ModelDownloadState(
@@ -246,8 +262,9 @@ class LocalModelDownloader internal constructor(
         val coroutineContext = currentCoroutineContext()
         val directUrl = ModelDownloadValidator.toDirectResolveUrl(downloadUrl)
         val safeName = ModelDownloadValidator.sanitizeFileName(fileName)
-        val targetFile = File(modelsDir, safeName)
-        val partFile = File(modelsDir, "$safeName.part")
+        val directory = downloadDirectory(safeName, destinationDirectory)
+        val targetFile = File(directory, safeName)
+        val partFile = File(directory, "$safeName.part")
         // Resuming without a pinned size AND SHA-256 could combine two versions of a file.
         val resumable = expectedSizeBytes > 0L && expectedSha256.orEmpty().trim().matches(Regex("[a-fA-F0-9]{64}"))
         var total = expectedSizeBytes.takeIf { it > 0L } ?: -1L
@@ -269,7 +286,9 @@ class LocalModelDownloader internal constructor(
             if (!ModelDownloadValidator.isValidDownloadUrl(directUrl)) {
                 return@withContext fail("نشانی دانلود مدل معتبر نیست (فقط HTTPS پشتیبانی می‌شود).", "INVALID_URL")
             }
-            if (!modelsDir.exists() && !modelsDir.mkdirs())
+            if ((!directory.exists() && !directory.mkdirs()) || !directory.isDirectory ||
+                targetFile.canonicalFile != File(directory.canonicalFile, targetFile.name) ||
+                partFile.canonicalFile != File(directory.canonicalFile, partFile.name))
                 return@withContext fail("ساخت پوشهٔ مدل‌ها ناموفق بود.", "STORAGE_ERROR")
             if (targetFile.exists())
                 return@withContext fail("فایل مدل از قبل وجود دارد.", "MODEL_EXISTS")
@@ -285,7 +304,7 @@ class LocalModelDownloader internal constructor(
 
             // A fully written part may survive a stop during verification; verify it without fetching again.
             if (!(resumable && offset == expectedSizeBytes)) {
-                if (!ModelDownloadValidator.hasSufficientStorage(availableStorageBytes(), (expectedSizeBytes - offset).coerceAtLeast(0L)))
+                if (!ModelDownloadValidator.hasSufficientStorage(if (directory == modelsDir) availableStorageBytes() else directory.usableSpace, (expectedSizeBytes - offset).coerceAtLeast(0L)))
                     return@withContext fail("فضای ذخیره‌سازی گوشی برای ادامهٔ دانلود کافی نیست.", "INSUFFICIENT_STORAGE")
 
                 val response = openConnection(directUrl).apply {
@@ -417,9 +436,12 @@ class NovaDownloadCoordinator(context: Context) {
     val bridgeRunning = mutableBridgeRunning.asStateFlow()
     val error = mutableError.asStateFlow()
 
-    fun startModel(id: String) {
+    fun startModel(id: String, automatic: Boolean = false) {
         if (!mutableModelRunning.compareAndSet(false, true)) return
-        start(NovaDownloadService.ACTION_MODEL, mutableModelRunning) { putExtra(NovaDownloadService.EXTRA_MODEL, id) }
+        start(NovaDownloadService.ACTION_MODEL, mutableModelRunning) {
+            putExtra(NovaDownloadService.EXTRA_MODEL, id)
+            putExtra(NovaDownloadService.EXTRA_AUTO_MODEL, automatic)
+        }
     }
 
     fun startBridge(wifiOnly: Boolean) {
@@ -450,7 +472,8 @@ class NovaDownloadCoordinator(context: Context) {
     }
 }
 
-/** User-initiated downloads only. No idle service, no boot restart, no hidden operations. */
+/** Foreground preparation/download after an explicit model request or an inactive offline session.
+ * No idle service or boot restart; cancellation and resume remain available. */
 class NovaDownloadService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val app get() = application as NovaApp
@@ -490,33 +513,38 @@ class NovaDownloadService : Service() {
                 if (modelJob?.isActive != true) {
                     val spec = DirectModelCatalog.find(command.getStringExtra(EXTRA_MODEL).orEmpty())
                     val engine = app.localInferenceEngine
+                    val automatic = command.getBooleanExtra(EXTRA_AUTO_MODEL, false)
                     if (spec == null || !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
-                        engine.models.value.any { it.name == spec.fileName }) {
+                        (automatic && engine.status.value.loadedModelPath != null)) {
                         coordinator.mutableModelRunning.value = false
                         stopWhenIdle()
                     } else {
                         coordinator.mutableModelRunning.value = true
                         modelJob = scope.launch(start = CoroutineStart.LAZY) {
                             try {
-                                if (!engine.configureDefaultBackupFolder(syncTranslation = true)) {
-                                    coordinator.mutableError.value = "STORAGE_PERMISSION"
-                                    return@launch
-                                }
-                                when (engine.restoreBeforeDownload(spec)) {
-                                    ModelRestoreResult.RESTORED -> {
-                                        engine.refresh()
-                                        engine.models.value.firstOrNull { it.name == spec.fileName && it.isManaged }?.let { engine.loadModel(it.path) }
-                                    }
-                                    ModelRestoreResult.INVALID_OR_UNAVAILABLE -> coordinator.mutableError.value = "BACKUP_INVALID"
-                                    ModelRestoreResult.NOT_FOUND -> app.localModelDownloader.downloadModel(
-                                        modelId = spec.id, downloadUrl = spec.downloadUrl, fileName = spec.fileName,
-                                        expectedSizeBytes = spec.sizeBytes, expectedSha256 = spec.sha256,
-                                        onCompleted = { file ->
-                                            engine.refresh()
-                                            engine.backupLocalModel(file.absolutePath)
-                                            engine.loadModel(file.absolutePath)
+                                val storageReady = engine.configureDefaultBackupFolder(syncTranslation = false)
+                                when (engine.restoreBeforeDownload(spec, allowOtherCatalog = automatic)) {
+                                    ModelRestoreResult.RESTORED -> Unit
+                                    ModelRestoreResult.INVALID_OR_UNAVAILABLE ->
+                                        coordinator.mutableError.value = if (storageReady) "BACKUP_INVALID" else "STORAGE_PERMISSION"
+                                    ModelRestoreResult.NOT_FOUND -> {
+                                        if (!storageReady) {
+                                            coordinator.mutableError.value = "STORAGE_PERMISSION"
+                                            return@launch
                                         }
-                                    )
+                                        val directory = withContext(Dispatchers.IO) {
+                                            File(NovaDownloadFolder.prepare(app), NovaDownloadFolder.AGENTS)
+                                        }
+                                        app.localModelDownloader.downloadModel(
+                                            modelId = spec.id, downloadUrl = spec.downloadUrl, fileName = spec.fileName,
+                                            expectedSizeBytes = spec.sizeBytes, expectedSha256 = spec.sha256,
+                                            destinationDirectory = directory,
+                                            onCompleted = {
+                                                if (engine.restoreBeforeDownload(spec) != ModelRestoreResult.RESTORED)
+                                                    coordinator.mutableError.value = "BACKUP_INVALID"
+                                            }
+                                        )
+                                    }
                                 }
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
@@ -599,6 +627,7 @@ class NovaDownloadService : Service() {
         const val ACTION_STOP_BRIDGE = "com.example.novaaiagent.STOP_BRIDGE"
         const val ACTION_STOP_ALL = "com.example.novaaiagent.STOP_DOWNLOADS"
         const val EXTRA_MODEL = "model_id"
+        const val EXTRA_AUTO_MODEL = "automatic_model"
         const val EXTRA_WIFI_ONLY = "wifi_only"
         private const val CHANNEL_ID = "nova_active_downloads"
         private const val NOTIFICATION_ID = 826
