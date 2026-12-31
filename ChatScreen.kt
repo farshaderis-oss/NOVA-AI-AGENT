@@ -113,27 +113,23 @@ import com.example.novaaiagent.ui.components.NovaGlassButton as Button
 import androidx.compose.material3.ButtonDefaults
 import com.example.novaaiagent.domain.model.AgentLifecycleState
 import com.example.novaaiagent.ui.theme.NovaRed
-import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import com.example.novaaiagent.ui.components.NovaGlassIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalNavigationDrawer
 import com.example.novaaiagent.ui.components.NovaGlassDrawerItem as NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
 import com.example.novaaiagent.ui.components.NovaGlassScaffold as Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -144,6 +140,15 @@ import com.example.novaaiagent.core.ai.LocalInferenceProvider
 import com.example.novaaiagent.platform.localai.DirectModelCatalog
 import com.example.novaaiagent.feature.localmodels.DirectModelControls
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -184,7 +189,6 @@ import com.example.novaaiagent.ui.components.NovaLogoMark
 import com.example.novaaiagent.ui.components.StatusPill
 import com.example.novaaiagent.ui.theme.NovaAmber
 import com.example.novaaiagent.ui.theme.NovaTeal
-import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -241,9 +245,13 @@ fun ChatScreen(
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val logoInteraction = remember { MutableInteractionSource() }
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    var drawerTarget by remember { mutableStateOf(0f) }
+    var drawerDrag by remember { mutableStateOf<Float?>(null) }
+    fun closeDrawer() {
+        drawerDrag = null
+        drawerTarget = 0f
+    }
     var composerTopPx by remember { mutableStateOf(Float.POSITIVE_INFINITY) }
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val scheduler = remember(context) { BackgroundTaskScheduler(context) }
     val scheduledTasks by scheduler.observeScheduledTasks().collectAsStateWithLifecycle(initialValue = emptyList())
@@ -349,13 +357,11 @@ fun ChatScreen(
     var showRoleDialog by remember { mutableStateOf(false) }
     var lastBackPressMillis by remember { mutableLongStateOf(0L) }
 
-    BackHandler(enabled = !keyboardVisible || showQuickTools || showTopMenu || drawerState.isOpen || drawerState.targetValue == DrawerValue.Open || (liveMonitor.isVisible && liveMonitor.isExpanded)) {
+    BackHandler(enabled = !keyboardVisible || showQuickTools || showTopMenu || drawerTarget > 0f || drawerDrag != null || (liveMonitor.isVisible && liveMonitor.isExpanded)) {
         when {
             showQuickTools -> showQuickTools = false
             showTopMenu -> showTopMenu = false
-            drawerState.isOpen || drawerState.targetValue == DrawerValue.Open -> {
-                scope.launch { drawerState.close() }
-            }
+            drawerTarget > 0f || drawerDrag != null -> closeDrawer()
             liveMonitor.isVisible && liveMonitor.isExpanded -> {
                 stateHolder.collapseLiveMonitor()
             }
@@ -478,7 +484,13 @@ fun ChatScreen(
         )
     }
 
-    val drawerMoving = drawerState.currentValue != DrawerValue.Closed || drawerState.targetValue != DrawerValue.Closed
+    val drawerReveal by animateFloatAsState(
+        targetValue = drawerDrag ?: drawerTarget,
+        animationSpec = if (drawerDrag != null) androidx.compose.animation.core.snap()
+            else androidx.compose.animation.core.spring(dampingRatio = 0.82f, stiffness = 380f),
+        label = "main menu horizontal stretch"
+    )
+    val drawerMoving = drawerTarget > 0f || drawerDrag != null || drawerReveal > 0.005f
     val glassBackdrop = rememberNovaGlassBackdrop()
     val overflowReveal by animateFloatAsState(
         targetValue = if (showTopMenu) 1f else 0f,
@@ -486,185 +498,6 @@ fun ChatScreen(
         label = "liquid overflow stretch"
     )
     val overflowVisible = showTopMenu || overflowReveal > 0.01f
-    val drawerRadius by animateDpAsState(
-        targetValue = if (drawerState.targetValue == DrawerValue.Open) 34.dp else 58.dp,
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.62f, stiffness = 330f),
-        label = "liquid drawer contour"
-    )
-    val drawerReveal by animateFloatAsState(
-        targetValue = if (drawerState.targetValue == DrawerValue.Open) 1f else 0f,
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.63f, stiffness = 380f),
-        label = "liquid drawer stretch"
-    )
-    ModalNavigationDrawer(
-        scrimColor = Color.Transparent,
-        drawerState = drawerState,
-        gesturesEnabled = drawerState.isOpen,
-        drawerContent = {
-            val scroll = rememberScrollState()
-            LaunchedEffect(drawerState.targetValue) {
-                if (drawerState.targetValue == DrawerValue.Open) scroll.scrollTo(0)
-            }
-            val density = LocalDensity.current
-            var paneTopPx by remember { mutableStateOf(0f) }
-            val thumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.33f)
-            // The navigation drawer still owns drag/dismiss/back. Only its visual pane is
-            // floating; bounded against system insets and the measured composer top.
-            BoxWithConstraints(
-                modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth(0.70f)
-                    .fillMaxHeight().windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 10.dp)
-                    .onGloballyPositioned { paneTopPx = it.positionInRoot().y }
-            ) {
-                val topGap = (maxHeight * 0.12f).coerceAtMost(76.dp)
-                val composerTopInPane = with(density) { (composerTopPx - paneTopPx).toDp().value }
-                val panelHeight = novaGlassPanelMaxHeight(maxHeight.value, topGap.value, composerTopInPane, 12f).dp
-                val reveal = drawerReveal.coerceIn(0f, 1.06f)
-                val panelTitle = if (isFa) "منوی اصلی نوا" else "NOVA navigation"
-                NovaGlassDropTrail(reveal, Modifier.align(Alignment.TopStart)
-                    .padding(start = 16.dp, top = (topGap - 18.dp).coerceAtLeast(0.dp)))
-                Column(
-                    modifier = Modifier.align(Alignment.TopStart)
-                        .padding(top = topGap)
-                        .width(maxWidth * (0.46f + 0.54f * reveal.coerceAtMost(1f)))
-                        .heightIn(max = panelHeight * (0.27f + 0.73f * reveal.coerceAtMost(1f)))
-                        .novaGlassLens(glassBackdrop, drawerRadius, drawerMoving,
-                            settled = drawerState.isOpen && drawerState.targetValue == DrawerValue.Open && drawerReveal >= 0.99f)
-                        .novaLiquidGlass(drawerRadius, panel = true)
-                        .semantics { paneTitle = panelTitle }
-                        .padding(horizontal = 10.dp, vertical = 10.dp)
-                        .drawWithContent {
-                            drawContent()
-                            // Scroll thumb stays inside the meniscus and never covers labels.
-                            if (scroll.maxValue > 0 && scroll.maxValue != Int.MAX_VALUE && size.height > 0f) {
-                                val fraction = size.height / (size.height + scroll.maxValue.toFloat())
-                                val thumbHeight = (size.height * fraction).coerceIn(minOf(20.dp.toPx(), size.height), size.height)
-                                val y = (size.height - thumbHeight) * scroll.value.toFloat() / scroll.maxValue.toFloat()
-                                val width = 2.dp.toPx()
-                                val x = if (layoutDirection == LayoutDirection.Rtl) 0f else size.width - width
-                                drawRoundRect(thumbColor, topLeft = Offset(x, y), size = Size(width, thumbHeight), cornerRadius = CornerRadius(width))
-                            }
-                        }
-                        .verticalScroll(scroll)
-                ) {
-                    NavigationDrawerItem(
-                        label = { Text(if (isFa) "مکالمه جدید" else "New Chat") },
-                        icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                        selected = false,
-                        onClick = {
-                            stateHolder.startNewConversation()
-                            scope.launch { drawerState.close() }
-                        }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text(if (isFa) "فضای کاری Agent" else "Agent Workspace") },
-                        icon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            onOpenAgent(inputText)
-                        }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text(if (isFa) "مکالمه صوتی زنده" else "Live Voice") },
-                        icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
-                        selected = false,
-                        onClick = {
-                            if (capabilities.liveVoice) {
-                                scope.launch { drawerState.close() }
-                                onOpenVoice()
-                            } else {
-                                Toast.makeText(context, if (isFa) "مکالمه صوتی برای مدل فعلی در دسترس نیست." else "Live voice is unavailable for this model.", Toast.LENGTH_SHORT).show()
-                            }
-                        }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text(if (isFa) "ابزارها" else "Tools") },
-                        icon = { Icon(Icons.Rounded.Build, contentDescription = null) },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            onOpenTools()
-                        }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text(if (isFa) "حافظه" else "Memory") },
-                        icon = { Icon(Icons.Rounded.Memory, contentDescription = null) },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            onOpenMemory()
-                        }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text(if (isFa) "تاریخچه فعالیت‌ها" else "Activity History") },
-                        icon = { Icon(Icons.Rounded.History, contentDescription = null) },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            onOpenHistory()
-                        }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text(if (isFa) "مدل‌های آفلاین" else "Offline Models") },
-                        icon = { Icon(Icons.Rounded.CloudOff, contentDescription = null) },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            onOpenLocalModels()
-                        }
-                    )
-                    NavigationDrawerItem(
-                        icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-                        label = { Text(if (isFa) "ارائه‌دهندگان (۳۲ سرویس)" else "Providers (32+)") },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            onOpenProviders()
-                        }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text(if (isFa) "مرورگر داخلی" else "WebView") },
-                        icon = { Icon(Icons.Rounded.Language, contentDescription = null) },
-                        selected = false,
-                        onClick = { scope.launch { drawerState.close() }; onOpenWebView() }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text(if (isFa) "اتصالات" else "Connections") },
-                        icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-                        selected = false,
-                        onClick = { scope.launch { drawerState.close() }; onOpenConnections() }
-                    )
-                    NavigationDrawerItem(
-                        label = { Text(if (isFa) "تنظیمات" else "Settings") },
-                        icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
-                        selected = false,
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            onOpenSettings()
-                        }
-                    )
-                    HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                    Text(
-                        text = if (isFa) "مکالمات اخیر" else "Recent Chats",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                    )
-                    conversations.forEach { conv ->
-                        NavigationDrawerItem(
-                            label = { Text(conv.title, maxLines = 1) },
-                            selected = false,
-                            onClick = {
-                                scope.launch { drawerState.close() }
-                                stateHolder.selectConversation(conv.id)
-                            }
-                        )
-                    }
-                }
-            }
-        }
-    ) {
         val headerHeight = 64.dp
         // This is scrollable content padding, not a smaller chat viewport. At the top
         // the first message stays readable, and scrolling can still pass under the overlay.
@@ -691,13 +524,13 @@ fun ChatScreen(
         Box(Modifier.fillMaxSize()) {
         Scaffold(
             modifier = Modifier.novaGlassBackdropSource(glassBackdrop, drawerMoving || overflowVisible)
-                .then(if (showTopMenu) Modifier.clearAndSetSemantics {} else Modifier),
+                .then(if (showTopMenu || drawerTarget > 0f) Modifier.clearAndSetSemantics {} else Modifier),
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 // No Surface or gesture handler on this header: the gaps stay transparent
                 // and the chat underneath receives taps and vertical swipes there.
                 Box(Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets).height(headerHeight)) {
-                    IconButton(modifier = Modifier.align(Alignment.CenterStart), onClick = { focusManager.clearFocus(); scope.launch { drawerState.open() } }) {
+                    IconButton(modifier = Modifier.align(Alignment.CenterStart), onClick = { focusManager.clearFocus(); drawerTarget = NOVA_DRAWER_COMPACT; drawerDrag = null; haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }) {
                         Icon(Icons.Rounded.Menu, contentDescription = if (isFa) "منو" else "Menu")
                     }
                     NovaLogoMark(
@@ -1158,8 +991,221 @@ fun ChatScreen(
                 }
             }
         }
+        // The main navigation alone has three anchors: closed, icon rail and expanded.
+        // Horizontal drag belongs to the glass panel; vertical scrolling remains independent.
+        if (drawerMoving) {
+            val dismissInteraction = remember { MutableInteractionSource() }
+            Box(Modifier.fillMaxSize().clickable(
+                interactionSource = dismissInteraction, indication = null,
+                onClickLabel = if (isFa) "بستن منو" else "Close menu",
+                onClick = { closeDrawer() }
+            ))
+            val density = LocalDensity.current
+            var paneTopPx by remember { mutableStateOf(0f) }
+            val scroll = rememberScrollState()
+            val thumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.33f)
+            BoxWithConstraints(
+                Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+                    .onGloballyPositioned { paneTopPx = it.positionInRoot().y }
+            ) {
+                val topGap = (maxHeight * 0.12f).coerceAtMost(76.dp)
+                val composerTop = with(density) { (composerTopPx - paneTopPx).toDp().value }
+                val panelHeight = novaGlassPanelMaxHeight(maxHeight.value, topGap.value, composerTop, 12f).dp
+                // Retain the former 400 dp tablet bound and 10 dp edge clearance.
+                val dragExtent = minOf(maxWidth, (maxWidth - 10.dp).coerceAtLeast(0.dp) / NOVA_DRAWER_EXPANDED,
+                    400.dp / NOVA_DRAWER_EXPANDED)
+                val dragExtentPx = with(density) { dragExtent.toPx() }.coerceAtLeast(1f)
+                val reveal = drawerReveal.coerceIn(0f, NOVA_DRAWER_EXPANDED)
+                val animatedReveal by rememberUpdatedState(reveal)
+                val width = (dragExtent * reveal).coerceAtLeast(if (drawerDrag != null) 1.dp else 0.dp)
+                val radius = minOf(34.dp, width / 2f)
+                val labelAlpha = ((reveal - NOVA_DRAWER_COMPACT) / 0.32f).coerceIn(0f, 1f)
+                val rtl = headerLayoutDirection == LayoutDirection.Rtl
+                val panelTitle = if (isFa) "منوی اصلی نوا" else "NOVA navigation"
+                val expandLabel = if (isFa) "باز کردن کامل منو" else "Expand menu"
+                val collapseLabel = if (isFa) "جمع کردن منو" else "Collapse menu"
+                NovaGlassDropTrail((reveal / NOVA_DRAWER_COMPACT).coerceIn(0f, 1f), Modifier.align(Alignment.TopStart)
+                    .padding(start = 16.dp, top = (topGap - 18.dp).coerceAtLeast(0.dp)))
+                if (width > 0.dp && panelHeight > 0.dp) {
+                    Column(
+                        modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = topGap)
+                            .width(width).heightIn(max = panelHeight)
+                            .novaGlassLens(glassBackdrop, radius, drawerMoving,
+                                settled = drawerDrag == null && kotlin.math.abs(reveal - drawerTarget) < 0.005f)
+                            .novaLiquidGlass(radius, panel = true)
+                            .semantics {
+                                paneTitle = panelTitle
+                                customActions = listOf(
+                                    CustomAccessibilityAction(expandLabel) {
+                                        drawerDrag = null
+                                        drawerTarget = NOVA_DRAWER_EXPANDED
+                                        true
+                                    },
+                                    CustomAccessibilityAction(collapseLabel) {
+                                        drawerDrag = null
+                                        drawerTarget = NOVA_DRAWER_COMPACT
+                                        true
+                                    }
+                                )
+                            }
+                            .pointerInput(dragExtentPx, rtl) {
+                                detectHorizontalDragGestures(
+                                    onDragStart = { drawerDrag = animatedReveal },
+                                    onHorizontalDrag = { change, amount ->
+                                        change.consume()
+                                        drawerDrag = ((drawerDrag ?: animatedReveal) +
+                                            (if (rtl) -amount else amount) / dragExtentPx)
+                                            .coerceIn(0f, NOVA_DRAWER_EXPANDED)
+                                    },
+                                    onDragEnd = {
+                                        val next = novaDrawerSettle(drawerDrag ?: animatedReveal)
+                                        if (next != drawerTarget) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        drawerTarget = next
+                                        drawerDrag = null
+                                    },
+                                    onDragCancel = { drawerDrag = null }
+                                )
+                            }
+                            .padding(vertical = 10.dp)
+                            .drawWithContent {
+                                drawContent()
+                                // Short inward-edge grip; when expanded, it becomes the existing scroll indicator.
+                                val lineWidth = 2.dp.toPx()
+                                val x = if (layoutDirection == LayoutDirection.Rtl) 2.dp.toPx() else size.width - 4.dp.toPx()
+                                val thumbHeight = if (labelAlpha >= 0.99f && scroll.maxValue > 0 && scroll.maxValue != Int.MAX_VALUE) {
+                                    (size.height * size.height / (size.height + scroll.maxValue.toFloat()))
+                                        .coerceIn(minOf(20.dp.toPx(), size.height), size.height)
+                                } else minOf(28.dp.toPx(), size.height)
+                                val y = if (labelAlpha >= 0.99f && scroll.maxValue > 0 && scroll.maxValue != Int.MAX_VALUE) {
+                                    (size.height - thumbHeight) * scroll.value.toFloat() / scroll.maxValue.toFloat()
+                                } else (size.height - thumbHeight) / 2f
+                                if (size.width > 8.dp.toPx() && size.height > 0f) {
+                                    drawRoundRect(thumbColor, topLeft = Offset(x, y), size = Size(lineWidth, thumbHeight), cornerRadius = CornerRadius(lineWidth))
+                                }
+                            }
+                            .verticalScroll(scroll)
+                    ) {
+                        NovaSlidingDrawerItem(
+                            label = if (isFa) "مکالمه جدید" else "New Chat",
+                            icon = Icons.Rounded.Add,
+                            labelAlpha = labelAlpha,
+                            onClick = {
+                                stateHolder.startNewConversation()
+                                closeDrawer()
+                            }
+                        )
+                        NovaSlidingDrawerItem(
+                            label = if (isFa) "فضای کاری Agent" else "Agent Workspace",
+                            icon = Icons.Rounded.Psychology,
+                            labelAlpha = labelAlpha,
+                            onClick = {
+                                closeDrawer()
+                                onOpenAgent(inputText)
+                            }
+                        )
+                        NovaSlidingDrawerItem(
+                            label = if (isFa) "مکالمه صوتی زنده" else "Live Voice",
+                            icon = Icons.Rounded.GraphicEq,
+                            labelAlpha = labelAlpha,
+                            onClick = {
+                                if (capabilities.liveVoice) {
+                                    closeDrawer()
+                                    onOpenVoice()
+                                } else {
+                                    Toast.makeText(context, if (isFa) "مکالمه صوتی برای مدل فعلی در دسترس نیست." else "Live voice is unavailable for this model.", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        )
+                        NovaSlidingDrawerItem(
+                            label = if (isFa) "ابزارها" else "Tools",
+                            icon = Icons.Rounded.Build,
+                            labelAlpha = labelAlpha,
+                            onClick = {
+                                closeDrawer()
+                                onOpenTools()
+                            }
+                        )
+                        NovaSlidingDrawerItem(
+                            label = if (isFa) "حافظه" else "Memory",
+                            icon = Icons.Rounded.Memory,
+                            labelAlpha = labelAlpha,
+                            onClick = {
+                                closeDrawer()
+                                onOpenMemory()
+                            }
+                        )
+                        NovaSlidingDrawerItem(
+                            label = if (isFa) "تاریخچه فعالیت‌ها" else "Activity History",
+                            icon = Icons.Rounded.History,
+                            labelAlpha = labelAlpha,
+                            onClick = {
+                                closeDrawer()
+                                onOpenHistory()
+                            }
+                        )
+                        NovaSlidingDrawerItem(
+                            label = if (isFa) "مدل‌های آفلاین" else "Offline Models",
+                            icon = Icons.Rounded.CloudOff,
+                            labelAlpha = labelAlpha,
+                            onClick = {
+                                closeDrawer()
+                                onOpenLocalModels()
+                            }
+                        )
+                        NovaSlidingDrawerItem(
+                            icon = Icons.Rounded.Tune,
+                            label = if (isFa) "ارائه‌دهندگان (۳۲ سرویس)" else "Providers (32+)",
+                            labelAlpha = labelAlpha,
+                            onClick = {
+                                closeDrawer()
+                                onOpenProviders()
+                            }
+                        )
+                        NovaSlidingDrawerItem(
+                            label = if (isFa) "مرورگر داخلی" else "WebView",
+                            icon = Icons.Rounded.Language,
+                            labelAlpha = labelAlpha,
+                            onClick = { closeDrawer(); onOpenWebView() }
+                        )
+                        NovaSlidingDrawerItem(
+                            label = if (isFa) "اتصالات" else "Connections",
+                            icon = Icons.Rounded.Tune,
+                            labelAlpha = labelAlpha,
+                            onClick = { closeDrawer(); onOpenConnections() }
+                        )
+                        NovaSlidingDrawerItem(
+                            label = if (isFa) "تنظیمات" else "Settings",
+                            icon = Icons.Rounded.Settings,
+                            labelAlpha = labelAlpha,
+                            onClick = {
+                                closeDrawer()
+                                onOpenSettings()
+                            }
+                        )
+                        if (labelAlpha >= 0.9f) {
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                            Text(
+                                text = if (isFa) "مکالمات اخیر" else "Recent Chats",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                            conversations.forEach { conv ->
+                                NavigationDrawerItem(
+                                    label = { Text(conv.title, maxLines = 1) },
+                                    selected = false,
+                                    onClick = {
+                                        closeDrawer()
+                                        stateHolder.selectConversation(conv.id)
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
-    }
+        }
 
     if (showQuickTools) {
         fun mediaNotice() {
@@ -1552,6 +1598,47 @@ private fun DraftAttachmentCard(
                     Icon(Icons.Rounded.Close, contentDescription = if (isFa) "حذف $name" else "Remove $name", modifier = Modifier.size(18.dp))
                 }
             }
+        }
+    }
+}
+
+private const val NOVA_DRAWER_COMPACT = 0.15f
+private const val NOVA_DRAWER_EXPANDED = 0.72f
+
+/** Nearest anchor; a short outward drag from the icon rail closes it. */
+internal fun novaDrawerSettle(fraction: Float): Float = when {
+    fraction < NOVA_DRAWER_COMPACT / 2f -> 0f
+    fraction < (NOVA_DRAWER_COMPACT + NOVA_DRAWER_EXPANDED) / 2f -> NOVA_DRAWER_COMPACT
+    else -> NOVA_DRAWER_EXPANDED
+}
+
+@Composable
+private fun NovaSlidingDrawerItem(
+    label: String,
+    icon: ImageVector,
+    labelAlpha: Float,
+    onClick: () -> Unit
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.97f else 1f, label = "main menu row press")
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .then(if (pressed) Modifier.novaLiquidGlass(24.dp, accent = true) else Modifier)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = label },
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.width(54.dp).height(48.dp), contentAlignment = Alignment.Center) {
+            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface)
+        }
+        if (labelAlpha > 0f) {
+            Text(label, modifier = Modifier.weight(1f).padding(end = 12.dp)
+                .graphicsLayer { alpha = labelAlpha }.clearAndSetSemantics {},
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
