@@ -1061,6 +1061,16 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
                 java.nio.file.Files.move(staging.toPath(), part.toPath())
             } finally { staging.delete() }
         }
+        // A transfer interrupted just before final verification can be published entirely offline.
+        if (part.isFile && part.length() in 1L..GemmaTextStoragePolicy.MAX_BYTES &&
+            part.inputStream().use { GemmaTextStorage.digest(it) } == GemmaTextPack.SHA) {
+            if (target.exists()) return@withContext Result.failure()
+            java.nio.file.Files.move(part.toPath(), target.toPath())
+            GemmaTextPack.markVerified(applicationContext)
+            return@withContext finishInstalled(target)
+        }
+        if (part.length() > GemmaTextStoragePolicy.MAX_BYTES)
+            return@withContext Result.failure(androidx.work.workDataOf("error" to "حجم فایل موقت نامعتبر است؛ فایل حذف نشد"))
         if (target.parentFile!!.usableSpace + part.length() < 2_250_000_000L)
             return@withContext Result.failure(androidx.work.workDataOf("error" to "فضای ذخیره‌سازی کافی نیست"))
         GemmaTextPack.activity.value = "در حال دانلود مترجم"
