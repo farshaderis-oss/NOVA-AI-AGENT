@@ -179,18 +179,21 @@ fun SettingsScreen(
     onOpenBrowser: () -> Unit,
     onOpenConnections: () -> Unit,
     onOpenVoice: () -> Unit,
-    onClearBrowserSession: () -> Unit
+    onClearBrowserSession: () -> Unit,
+    initialPage: String? = null,
+    createNotebookOnStart: Boolean = false
 ) {
     val context = LocalContext.current
     val isFa = settings.language == AppLanguage.FA
     fun tr(fa: String, en: String) = if (isFa) fa else en
-    var pageName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pageName by rememberSaveable { mutableStateOf(initialPage?.takeIf { value -> SettingsPage.entries.any { it.name == value } }) }
     var sectionName by rememberSaveable { mutableStateOf<String?>(null) }
     val page = SettingsPage.entries.firstOrNull { it.name == pageName }
     val section = SettingsSection.entries.firstOrNull { it.name == sectionName }
     fun back() {
         when {
             section != null -> sectionName = null
+            page != null && initialPage != null -> onBack()
             page != null -> pageName = null
             else -> onBack()
         }
@@ -312,7 +315,7 @@ fun SettingsScreen(
                                 SettingsRow(tr("اتصالات و شبکه", "Connections & network"), onClick = onOpenConnections)
                                 SettingsRow(tr("باتری، حافظه و وضعیت دستگاه", "Battery, RAM and device status")) { select(SettingsSection.DIAGNOSTICS) }
                             }
-                            SettingsPage.NOTEBOOK -> NovaNotebookPage(isFa)
+                            SettingsPage.NOTEBOOK -> NovaNotebookPage(isFa, createNotebookOnStart)
                             SettingsPage.BROWSER -> {
                                 SettingsRow(tr("مرورگر داخلی نوا", "NOVA browser"), onClick = onOpenBrowser)
                                 SettingsRow(tr("بازکردن جستجو در مرورگر سیستم", "Open search in system browser")) { openSettingsLink(context, "https://www.google.com", isFa) }
@@ -829,7 +832,7 @@ private fun shareSettingsText(context: Context, value: String, isFa: Boolean) {
 private data class NotebookNote(val id: String, val title: String, val body: String)
 
 @Composable
-private fun NovaNotebookPage(isFa: Boolean) {
+private fun NovaNotebookPage(isFa: Boolean, createImmediately: Boolean = false) {
     val context = LocalContext.current
     val prefs = remember(context) { context.getSharedPreferences("nova_private_notebook", Context.MODE_PRIVATE) }
     var loadError by remember { mutableStateOf(false) }
@@ -840,7 +843,14 @@ private fun NovaNotebookPage(isFa: Boolean) {
         }.getOrElse { loadError = true; emptyList() })
     }
     var query by rememberSaveable { mutableStateOf("") }
+    var createPending by rememberSaveable { mutableStateOf(createImmediately) }
     var editing by remember { mutableStateOf<NotebookNote?>(null) }
+    androidx.compose.runtime.LaunchedEffect(createPending) {
+        if (createPending) {
+            if (!loadError && notes.size < 100) editing = NotebookNote(UUID.randomUUID().toString(), "", "")
+            createPending = false
+        }
+    }
     var deleting by remember { mutableStateOf<NotebookNote?>(null) }
     fun save(next: List<NotebookNote>) {
         if (loadError) return
