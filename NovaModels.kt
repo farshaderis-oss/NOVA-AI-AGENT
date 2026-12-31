@@ -55,6 +55,34 @@ enum class HistoryLoadState {
     ERROR
 }
 
+enum class MessageFeedback(val storageValue: String) {
+    UP("UP"),
+    DOWN("DOWN");
+
+    companion object {
+        fun fromStorage(value: String?): MessageFeedback? =
+            entries.firstOrNull { it.storageValue.equals(value, ignoreCase = true) }
+    }
+}
+
+enum class MessageReportReason(
+    val id: String,
+    val labelFa: String,
+    val labelEn: String
+) {
+    INACCURATE("inaccurate", "اطلاعات نادرست", "Inaccurate information"),
+    UNHELPFUL("unhelpful", "پاسخ نامرتبط یا ناکافی", "Unhelpful or off-topic"),
+    UNSAFE("unsafe", "محتوای نامناسب یا ناامن", "Unsafe or inappropriate"),
+    OTHER("other", "سایر موارد", "Other")
+}
+
+data class ReplyQuote(
+    val messageId: String,
+    val preview: String,
+    val fullText: String,
+    val isUser: Boolean
+)
+
 data class ChatMessage(
     val id: String,
     val isUser: Boolean,
@@ -65,7 +93,10 @@ data class ChatMessage(
     val failoverAttempts: Int = 0,
     val reportUrl: String? = null,
     val reportHtml: String? = null,
-    val reportImage: ByteArray? = null
+    val reportImage: ByteArray? = null,
+    val feedback: String? = null,
+    val replyToMessageId: String? = null,
+    val replyToPreview: String? = null
 )
 
 data class ConversationSummary(
