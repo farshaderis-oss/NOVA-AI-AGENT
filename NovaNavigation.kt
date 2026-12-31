@@ -57,6 +57,8 @@ private fun NavHostController.safePopBack() {
 fun NovaNavHost(stateHolder: NovaStateHolder) {
     val navController = rememberNavController()
     val settings by stateHolder.settings.collectAsStateWithLifecycle()
+    val settingsReady by stateHolder.settingsReady.collectAsStateWithLifecycle()
+    var startupApplied by rememberSaveable { mutableStateOf(false) }
     var browserStartUrl by rememberSaveable { mutableStateOf<String?>(null) }
     val browserSession = remember { NovaBrowserSession() }
     fun openBrowser(url: String?, resume: Boolean = false) {
@@ -72,6 +74,16 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                 if (navController.currentDestination?.route in setOf(NovaRoutes.CHAT, NovaRoutes.AGENT_WORKSPACE)) {
                     openBrowser(url)
                 }
+            }
+        }
+    }
+
+    LaunchedEffect(settingsReady) {
+        if (settingsReady && !startupApplied) {
+            startupApplied = true
+            // Opening the workspace never starts an agent task.
+            if (stateHolder.settings.value.openAgentOnStart && navController.currentDestination?.route == NovaRoutes.CHAT) {
+                navController.navigateSingleTop(NovaRoutes.AGENT_WORKSPACE)
             }
         }
     }
@@ -100,7 +112,9 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                 onOpenSettings = { navController.navigateSingleTop(NovaRoutes.SETTINGS) },
                 onOpenWebView = { openBrowser(null) },
                 onOpenReportWeb = { url -> openBrowser(url, resume = true) },
-                onOpenConnections = { navController.navigateSingleTop(NovaRoutes.CONNECTIONS) }
+                onOpenConnections = { navController.navigateSingleTop(NovaRoutes.CONNECTIONS) },
+                onOpenCustomize = { navController.navigateSingleTop("settings/personal") },
+                onOpenNotebook = { navController.navigateSingleTop("settings/notebook") }
             )
         }
         composable(
@@ -170,14 +184,25 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                 onBack = { navController.safePopBack() }
             )
         }
-        composable(NovaRoutes.SETTINGS) {
+        listOf(NovaRoutes.SETTINGS to null, "settings/personal" to "PERSONAL", "settings/notebook" to "NOTEBOOK").forEach { (route, initialPage) ->
+          composable(route) {
             SettingsScreen(
                 stateHolder = stateHolder,
                 settings = settings,
                 onOpenLocalModels = { navController.navigateSingleTop(NovaRoutes.LOCAL_MODELS) },
                 onOpenProviders = { navController.navigateSingleTop(NovaRoutes.PROVIDERS) },
-                onBack = { navController.safePopBack() }
+                onBack = { navController.safePopBack() },
+                onOpenMemory = { navController.navigateSingleTop(NovaRoutes.MEMORY) },
+                onOpenHistory = { navController.navigateSingleTop(NovaRoutes.HISTORY) },
+                onOpenTools = { navController.navigateSingleTop(NovaRoutes.TOOLS) },
+                onOpenBrowser = { openBrowser(null) },
+                onOpenConnections = { navController.navigateSingleTop(NovaRoutes.CONNECTIONS) },
+                onOpenVoice = { if (stateHolder.chatCapabilities().liveVoice) navController.navigateSingleTop(NovaRoutes.LIVE_VOICE) },
+                onClearBrowserSession = { browserSession.clear(); browserStartUrl = null },
+                initialPage = initialPage,
+                createNotebookOnStart = initialPage == "NOTEBOOK"
             )
+          }
         }
     }
 }

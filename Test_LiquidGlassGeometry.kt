@@ -1,6 +1,10 @@
 package com.example.novaaiagent
 
 import com.example.novaaiagent.ui.components.novaGlassPanelMaxHeight
+import com.example.novaaiagent.feature.chat.novaDrawerSettle
+import com.example.novaaiagent.feature.chat.novaDrawerFilterConversations
+import com.example.novaaiagent.feature.chat.NovaConversationFilter
+import com.example.novaaiagent.domain.model.ConversationSummary
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -20,5 +24,25 @@ class Test_LiquidGlassGeometry {
 
     @Test fun firstFrameUsesBoundedSafeAreaBeforeComposerMeasurement() {
         assertEquals(420f, novaGlassPanelMaxHeight(600f, 70f, Float.POSITIVE_INFINITY, 12f), 0.01f)
+    }
+
+    @Test fun drawerInitiallyRestsAtFifteenPercentAndExpandsInward() {
+        assertEquals(0.15f, novaDrawerSettle(0.15f), 0.001f)
+        assertEquals(0.15f, novaDrawerSettle(0.32f), 0.001f)
+        assertEquals(0.72f, novaDrawerSettle(0.5f), 0.001f)
+        assertEquals(0.72f, novaDrawerSettle(0.72f), 0.001f)
+    }
+
+    @Test fun drawerCollapsesAndClosesWhenDraggedOutward() {
+        assertEquals(0.15f, novaDrawerSettle(0.2f), 0.001f)
+        assertEquals(0f, novaDrawerSettle(0.03f), 0.001f)
+        assertEquals(0f, novaDrawerSettle(0f), 0.001f)
+    }
+    @Test fun drawerSearchMatchesTitlesAndPreviewsAndFiltersRealConversations() {
+        val records = listOf(ConversationSummary("1", "Zebra", "شبکه", "today"), ConversationSummary("2", "Alpha", "", "today"))
+        assertEquals(listOf("1"), novaDrawerFilterConversations(records, "شبکه", NovaConversationFilter.RECENT).map { it.id })
+        assertEquals(listOf("2"), novaDrawerFilterConversations(records, "ALPHA", NovaConversationFilter.RECENT).map { it.id })
+        assertEquals(listOf("2", "1"), novaDrawerFilterConversations(records, "", NovaConversationFilter.ALPHABETICAL).map { it.id })
+        assertEquals(listOf("1"), novaDrawerFilterConversations(records, "", NovaConversationFilter.WITH_PREVIEW).map { it.id })
     }
 }

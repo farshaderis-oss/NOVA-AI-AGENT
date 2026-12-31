@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -45,7 +46,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 LayoutDirection.Ltr
             }
-            NovaTheme(darkTheme = settings.isDarkTheme) {
+            NovaTheme(darkTheme = if (settings.followSystemTheme) isSystemInDarkTheme() else settings.isDarkTheme) {
                 CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
                     NovaNavHost(stateHolder = stateHolder)
                 }

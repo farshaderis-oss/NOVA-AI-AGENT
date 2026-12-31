@@ -32,6 +32,24 @@ class NovaStateUnitTest {
     }
 
     @Test
+    fun systemThemeAndStartupPreferenceKeepSafeDefaults() {
+        val holder = NovaStateHolder()
+        assertFalse(holder.settings.value.openAgentOnStart)
+        assertFalse(holder.settings.value.followSystemTheme)
+        holder.setThemeMode("system")
+        assertTrue(holder.settings.value.followSystemTheme)
+        holder.setThemeMode("dark")
+        assertFalse(holder.settings.value.followSystemTheme)
+        assertTrue(holder.settings.value.isDarkTheme)
+        holder.setThemeMode("light")
+        assertFalse(holder.settings.value.isDarkTheme)
+        holder.setOpenAgentOnStart(true)
+        assertTrue(holder.settings.value.openAgentOnStart)
+        holder.setOpenAgentOnStart(false)
+        assertFalse(holder.settings.value.openAgentOnStart)
+    }
+
+    @Test
     fun memoryCrudWorksCleanly() {
         val holder = NovaStateHolder()
         val initialSize = holder.memories.value.size
