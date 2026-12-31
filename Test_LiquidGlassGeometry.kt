@@ -2,6 +2,9 @@ package com.example.novaaiagent
 
 import com.example.novaaiagent.ui.components.novaGlassPanelMaxHeight
 import com.example.novaaiagent.feature.chat.novaDrawerSettle
+import com.example.novaaiagent.feature.chat.novaDrawerFilterConversations
+import com.example.novaaiagent.feature.chat.NovaConversationFilter
+import com.example.novaaiagent.domain.model.ConversationSummary
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -34,5 +37,12 @@ class Test_LiquidGlassGeometry {
         assertEquals(0.15f, novaDrawerSettle(0.2f), 0.001f)
         assertEquals(0f, novaDrawerSettle(0.03f), 0.001f)
         assertEquals(0f, novaDrawerSettle(0f), 0.001f)
+    }
+    @Test fun drawerSearchMatchesTitlesAndPreviewsAndFiltersRealConversations() {
+        val records = listOf(ConversationSummary("1", "Zebra", "شبکه", "today"), ConversationSummary("2", "Alpha", "", "today"))
+        assertEquals(listOf("1"), novaDrawerFilterConversations(records, "شبکه", NovaConversationFilter.RECENT).map { it.id })
+        assertEquals(listOf("2"), novaDrawerFilterConversations(records, "ALPHA", NovaConversationFilter.RECENT).map { it.id })
+        assertEquals(listOf("2", "1"), novaDrawerFilterConversations(records, "", NovaConversationFilter.ALPHABETICAL).map { it.id })
+        assertEquals(listOf("1"), novaDrawerFilterConversations(records, "", NovaConversationFilter.WITH_PREVIEW).map { it.id })
     }
 }
