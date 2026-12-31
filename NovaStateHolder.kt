@@ -511,6 +511,7 @@ class NovaStateHolder(
                     if (initialSettings) {
                         initialSettings = false
                         ensureOfflineModel()
+                        refreshLanguageBridge()
                     }
                 }
             }
