@@ -491,6 +491,9 @@ fun ChatScreen(
         gesturesEnabled = drawerState.isOpen,
         drawerContent = {
             val scroll = rememberScrollState()
+            LaunchedEffect(drawerState.targetValue) {
+                if (drawerState.targetValue == DrawerValue.Open) scroll.scrollTo(0)
+            }
             val density = LocalDensity.current
             var paneTopPx by remember { mutableStateOf(0f) }
             val thumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.33f)

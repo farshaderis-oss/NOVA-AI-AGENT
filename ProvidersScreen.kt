@@ -238,7 +238,7 @@ fun ProvidersScreen(
 
         ModalBottomSheet(
             modifier = Modifier.novaLiquidGlass(32.dp, panel = true),
-            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
             scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.12f),
             onDismissRequest = { selectedEntry = null },
             sheetState = sheetState
@@ -414,7 +414,7 @@ fun ProvidersScreen(
 
         ModalBottomSheet(
             modifier = Modifier.novaLiquidGlass(32.dp, panel = true),
-            containerColor = androidx.compose.ui.graphics.Color.Transparent,
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
             scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.12f),
             onDismissRequest = { showAddCustom = false },
             sheetState = sheetState

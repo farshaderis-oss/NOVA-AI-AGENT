@@ -39,7 +39,8 @@ fun NovaQuickTools(
     val unavailable = if (isFa) "در مدل فعلی در دسترس نیست" else "Unavailable for this model"
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState,
-        containerColor = Color.Transparent,
+        // Independent sheet windows cannot sample the live main Compose backdrop.
+        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
         contentColor = MaterialTheme.colorScheme.onSurface,
         scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.12f),
         modifier = Modifier.novaLiquidGlass(32.dp, panel = true),
