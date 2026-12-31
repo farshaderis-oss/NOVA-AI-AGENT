@@ -1,6 +1,17 @@
 package com.example.novaaiagent.feature.chat
 
 import android.app.Activity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.LinearEasing
 import android.content.Context
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -111,8 +122,6 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.ThumbDown
-import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
@@ -2033,6 +2042,88 @@ private fun ReplyQuoteComposerChip(reply: ReplyQuote, isFa: Boolean, onDismiss: 
     }
 }
 
+private fun Modifier.novaWetGlassRim(
+    cornerRadiusDp: androidx.compose.ui.unit.Dp,
+    dripPhase: Float,
+    ripplePhase: Float,
+    isDark: Boolean,
+    showSlidingBeads: Boolean = true
+): Modifier {
+    val gleam = Color.White.copy(alpha = if (isDark) 0.78f else 0.94f)
+    val rimBlue = if (isDark) Color(0xFF8DB9FF) else Color(0xFF6B93CE)
+    val dropTint = if (isDark) Color(0xFFB8D8FF) else Color(0xFFDCEBFF)
+    return drawWithContent {
+        drawContent()
+        val r = cornerRadiusDp.toPx().coerceAtMost(size.minDimension / 2f)
+        val strokeW = (1.5f + 0.35f * ripplePhase).dp.toPx()
+        if (size.minDimension <= strokeW * 2f) return@drawWithContent
+        val inset = strokeW / 2f
+        val rimBrush = Brush.linearGradient(
+            0f to gleam.copy(alpha = 0.85f),
+            (0.22f + 0.14f * ripplePhase) to rimBlue.copy(alpha = 0.68f),
+            (0.55f + 0.12f * ripplePhase) to gleam.copy(alpha = 0.32f),
+            1f to rimBlue.copy(alpha = 0.80f)
+        )
+        drawRoundRect(
+            brush = rimBrush, topLeft = Offset(inset, inset),
+            size = Size(size.width - strokeW, size.height - strokeW),
+            cornerRadius = CornerRadius((r - inset).coerceAtLeast(0f)),
+            style = Stroke(width = strokeW)
+        )
+        fun drawDroplet(cx: Float, cy: Float, radiusPx: Float, trailLengthPx: Float = 0f, alphaScale: Float = 1f) {
+            if (trailLengthPx > 0f) {
+                drawLine(
+                    brush = Brush.verticalGradient(listOf(Color.Transparent, dropTint.copy(alpha = 0.42f * alphaScale)),
+                        startY = cy - trailLengthPx, endY = cy),
+                    start = Offset(cx, cy - trailLengthPx), end = Offset(cx, cy),
+                    strokeWidth = (radiusPx * 0.72f).coerceAtLeast(1.2f)
+                )
+            }
+            drawCircle(rimBlue.copy(alpha = 0.24f * alphaScale), radiusPx * 1.18f,
+                Offset(cx, cy + radiusPx * 0.22f))
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(gleam.copy(alpha = 0.92f * alphaScale),
+                        dropTint.copy(alpha = 0.56f * alphaScale), rimBlue.copy(alpha = 0.30f * alphaScale)),
+                    center = Offset(cx - radiusPx * 0.28f, cy - radiusPx * 0.28f), radius = radiusPx * 1.3f
+                ), radius = radiusPx, center = Offset(cx, cy)
+            )
+            drawCircle(Color.White.copy(alpha = 0.92f * alphaScale),
+                (radiusPx * 0.28f).coerceAtLeast(1f),
+                Offset(cx - radiusPx * 0.3f, cy - radiusPx * 0.3f))
+        }
+        if (size.minDimension > 16.dp.toPx()) {
+            val edge = 4.dp.toPx()
+            drawDroplet(r * 0.75f + edge, edge, 2.8.dp.toPx(), alphaScale = 0.78f + 0.22f * ripplePhase)
+            drawDroplet(size.width - r * 0.7f - edge, edge, 2.2.dp.toPx(), alphaScale = 0.65f + 0.25f * (1f - ripplePhase))
+            drawDroplet(size.width - r * 0.8f - edge, size.height - edge, 2.5.dp.toPx(), alphaScale = 0.7f + 0.25f * ripplePhase)
+            if (showSlidingBeads && size.height > 72.dp.toPx()) {
+                val topPad = r.coerceAtLeast(20.dp.toPx())
+                val travel = (size.height - topPad * 2f).coerceAtLeast(1f)
+                val rightPhase = (dripPhase + 0.48f) % 1f
+                drawDroplet(edge, topPad + travel * dripPhase, 2.9.dp.toPx(), 18.dp.toPx(),
+                    0.9f * kotlin.math.sin(dripPhase * kotlin.math.PI).toFloat().coerceIn(0f, 1f))
+                drawDroplet(size.width - edge, topPad + travel * rightPhase, 2.5.dp.toPx(), 14.dp.toPx(),
+                    0.85f * kotlin.math.sin(rightPhase * kotlin.math.PI).toFloat().coerceIn(0f, 1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageActionRow(label: String, icon: ImageVector, tint: Color, contentColor: Color, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = contentColor, maxLines = 2,
+            overflow = TextOverflow.Ellipsis)
+    }
+}
+
 @Composable
 private fun MessageActionMenuDialog(
     message: ChatMessage, isFa: Boolean, isSpeaking: Boolean, onDismiss: () -> Unit,
@@ -2041,46 +2132,94 @@ private fun MessageActionMenuDialog(
 ) {
     val activeFeedback = MessageFeedback.fromStorage(message.feedback)
     val layoutDir = if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr
-    Dialog(onDismissRequest = onDismiss) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.35f
+    val scrimColor = if (isDark) Color(0xFF060911).copy(alpha = 0.72f) else Color(0xFF141824).copy(alpha = 0.48f)
+    val pillSurfaceColor = if (isDark) Color(0xFF1E2332).copy(alpha = 0.94f) else Color(0xFFFDFDFF).copy(alpha = 0.96f)
+    val bubbleSurfaceColor = if (message.isUser) colors.primaryContainer.copy(alpha = 0.97f)
+        else if (isDark) Color(0xFF1B202E).copy(alpha = 0.95f) else Color.White.copy(alpha = 0.97f)
+    val menuSurfaceColor = if (isDark) Color(0xFF1A1F2D).copy(alpha = 0.94f) else Color(0xFFFCFDFF).copy(alpha = 0.96f)
+    val dividerColor = if (isDark) Color.White.copy(alpha = 0.11f) else colors.outlineVariant.copy(alpha = 0.65f)
+    val transition = rememberInfiniteTransition(label = "wetGlassTransition")
+    val dripPhase by transition.animateFloat(0f, 1f, infiniteRepeatable(
+        animation = tween(4800, easing = LinearEasing), repeatMode = RepeatMode.Restart), label = "dripPhase")
+    val ripplePhase by transition.animateFloat(0f, 1f, infiniteRepeatable(
+        animation = tween(3200, easing = LinearEasing), repeatMode = RepeatMode.Reverse), label = "ripplePhase")
+    val layerAlign = if (message.isUser) Alignment.End else Alignment.Start
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
-            Surface(color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.fillMaxWidth().widthIn(max = 320.dp).novaLiquidGlass(24.dp, panel = true)) {
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp, horizontal = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(MessageActionLogic.buildReplyPreview(message.text, maxChars = 42),
-                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Spacer(Modifier.width(8.dp))
-                        Row(Modifier.novaLiquidGlass(999.dp, accent = activeFeedback != null).padding(horizontal = 4.dp, vertical = 2.dp),
-                            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = { onFeedback(MessageFeedback.UP) }, integrated = true) {
-                                Icon(Icons.Rounded.ThumbUp, if (isFa) "پسندیدم" else "Thumbs up",
-                                    tint = if (activeFeedback == MessageFeedback.UP) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp))
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(Modifier.fillMaxSize().background(scrimColor).clickable(
+                    interactionSource = remember { MutableInteractionSource() }, indication = null,
+                    onClickLabel = if (isFa) "بستن منو" else "Close menu", onClick = onDismiss))
+                Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 20.dp, vertical = 24.dp),
+                    contentAlignment = Alignment.Center) {
+                    Column(
+                        modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
+                        horizontalAlignment = layerAlign, verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Surface(color = pillSurfaceColor, contentColor = colors.onSurface,
+                            shape = RoundedCornerShape(999.dp), shadowElevation = 10.dp,
+                            modifier = Modifier.novaWetGlassRim(999.dp, dripPhase, ripplePhase, isDark, false)) {
+                            Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                listOf(MessageFeedback.UP, MessageFeedback.DOWN).forEach { feedback ->
+                                    val up = feedback == MessageFeedback.UP
+                                    val label = if (up) { if (isFa) "پسندیدم" else "Thumbs up" }
+                                        else { if (isFa) "نپسندیدم" else "Thumbs down" }
+                                    if (!up) Box(Modifier.width(1.dp).height(18.dp).background(dividerColor))
+                                    Box(
+                                        modifier = Modifier.clip(RoundedCornerShape(999.dp))
+                                            .background(if (activeFeedback == feedback)
+                                                (if (up) colors.primary else NovaRed).copy(alpha = if (isDark) 0.28f else 0.16f)
+                                                else Color.Transparent)
+                                            .semantics { selected = activeFeedback == feedback; contentDescription = label }
+                                            .clickable(role = Role.Button) { onFeedback(feedback) }.size(48.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(if (up) "👍" else "👎", style = MaterialTheme.typography.titleMedium,
+                                            modifier = Modifier.clearAndSetSemantics {})
+                                    }
+                                }
                             }
-                            IconButton(onClick = { onFeedback(MessageFeedback.DOWN) }, integrated = true) {
-                                Icon(Icons.Rounded.ThumbDown, if (isFa) "نپسندیدم" else "Thumbs down",
-                                    tint = if (activeFeedback == MessageFeedback.DOWN) NovaRed else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp))
+                        }
+                        Surface(color = bubbleSurfaceColor, contentColor = if (message.isUser) colors.onPrimaryContainer else colors.onSurface,
+                            shape = RoundedCornerShape(22.dp), shadowElevation = 12.dp,
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp)
+                                .novaWetGlassRim(22.dp, dripPhase, ripplePhase, isDark, false)) {
+                            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp).verticalScroll(rememberScrollState())) {
+                                if (message.isUser) Text(message.text, style = MaterialTheme.typography.bodyMedium, color = colors.onPrimaryContainer)
+                                else MarkdownMessageText(markdown = message.text, textColor = colors.onSurface)
+                            }
+                        }
+                        Surface(color = menuSurfaceColor, contentColor = colors.onSurface,
+                            shape = RoundedCornerShape(24.dp), shadowElevation = 14.dp,
+                            modifier = Modifier.widthIn(max = 226.dp).fillMaxWidth()
+                                .novaWetGlassRim(24.dp, dripPhase, ripplePhase, isDark)) {
+                            Column(Modifier.padding(vertical = 6.dp)) {
+                                MessageActionRow(if (isFa) "پاسخ" else "Reply", Icons.AutoMirrored.Rounded.Reply,
+                                    colors.onSurface, colors.onSurface, onReply)
+                                HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
+                                MessageActionRow(if (isFa) "کپی" else "Copy", Icons.Rounded.ContentCopy,
+                                    colors.onSurface, colors.onSurface, onCopy)
+                                HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
+                                MessageActionRow(if (isFa) "اشتراک‌گذاری" else "Share", Icons.Rounded.Share,
+                                    colors.onSurface, colors.onSurface, onShare)
+                                HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
+                                MessageActionRow(if (isFa) "انتخاب متن" else "Select text", Icons.Rounded.SelectAll,
+                                    colors.onSurface, colors.onSurface, onSelectText)
+                                HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
+                                MessageActionRow(
+                                    if (isSpeaking) { if (isFa) "توقف پخش" else "Stop" } else { if (isFa) "شنیدن" else "Listen" },
+                                    if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                    if (isSpeaking) colors.primary else colors.onSurface,
+                                    if (isSpeaking) colors.primary else colors.onSurface, onToggleListen)
+                                HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
+                                MessageActionRow(if (isFa) "گزارش" else "Report", Icons.Rounded.Flag, NovaRed, NovaRed, onReport)
                             }
                         }
                     }
-                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                    DropdownMenuItem(text = { Text(if (isFa) "پاسخ" else "Reply") },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Reply, null) }, onClick = onReply)
-                    DropdownMenuItem(text = { Text(if (isFa) "کپی" else "Copy") },
-                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, onClick = onCopy)
-                    DropdownMenuItem(text = { Text(if (isFa) "اشتراک‌گذاری" else "Share") },
-                        leadingIcon = { Icon(Icons.Rounded.Share, null) }, onClick = onShare)
-                    DropdownMenuItem(text = { Text(if (isFa) "انتخاب متن" else "Select text") },
-                        leadingIcon = { Icon(Icons.Rounded.SelectAll, null) }, onClick = onSelectText)
-                    DropdownMenuItem(text = { Text(if (isSpeaking) { if (isFa) "توقف پخش" else "Stop" } else { if (isFa) "شنیدن" else "Listen" }) },
-                        leadingIcon = { Icon(if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp, null) }, onClick = onToggleListen)
-                    DropdownMenuItem(text = { Text(if (isFa) "گزارش" else "Report") },
-                        leadingIcon = { Icon(Icons.Rounded.Flag, null) }, onClick = onReport)
                 }
             }
         }
