@@ -20,6 +20,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.runtime.produceState
@@ -158,6 +164,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.TextButton
 import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
+import com.example.novaaiagent.domain.model.ConversationSummary
 import com.example.novaaiagent.domain.model.ChatMessage
 import com.example.novaaiagent.domain.model.NovaSettingsState
 import androidx.compose.runtime.mutableLongStateOf
@@ -205,6 +212,8 @@ fun ChatScreen(
     onOpenSettings: () -> Unit,
     onOpenWebView: () -> Unit,
     onOpenConnections: () -> Unit,
+    onOpenCustomize: () -> Unit,
+    onOpenNotebook: () -> Unit,
     onOpenReportWeb: (String) -> Unit = { onOpenWebView() }
 ) {
     val messages by stateHolder.messages.collectAsStateWithLifecycle()
@@ -247,9 +256,24 @@ fun ChatScreen(
     val logoInteraction = remember { MutableInteractionSource() }
     var drawerTarget by remember { mutableStateOf(0f) }
     var drawerDrag by remember { mutableStateOf<Float?>(null) }
+    var drawerPage by remember { mutableStateOf("main") }
+    var drawerSearch by remember { mutableStateOf(false) }
+    var drawerQuery by remember { mutableStateOf("") }
+    var drawerFilter by remember { mutableStateOf(NovaConversationFilter.RECENT) }
+    var drawerFilterOpen by remember { mutableStateOf(false) }
     fun closeDrawer() {
+        focusManager.clearFocus()
         drawerDrag = null
         drawerTarget = 0f
+        drawerPage = "main"
+        drawerSearch = false
+        drawerQuery = ""
+        drawerFilterOpen = false
+    }
+    fun openDrawerPage(page: String) {
+        drawerPage = page
+        drawerDrag = null
+        drawerTarget = NOVA_DRAWER_EXPANDED
     }
     var composerTopPx by remember { mutableStateOf(Float.POSITIVE_INFINITY) }
     val context = LocalContext.current
@@ -361,7 +385,11 @@ fun ChatScreen(
         when {
             showQuickTools -> showQuickTools = false
             showTopMenu -> showTopMenu = false
-            drawerTarget > 0f || drawerDrag != null -> closeDrawer()
+            drawerTarget > 0f || drawerDrag != null -> {
+                if (drawerPage != "main") drawerPage = "main"
+                else if (drawerSearch) { drawerSearch = false; drawerQuery = ""; focusManager.clearFocus() }
+                else closeDrawer()
+            }
             liveMonitor.isVisible && liveMonitor.isExpanded -> {
                 stateHolder.collapseLiveMonitor()
             }
@@ -389,6 +417,21 @@ fun ChatScreen(
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris -> addAttachments(uris) }
+
+    val mediaViewer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                val mime = requireNotNull(context.contentResolver.getType(uri))
+                require(mime.startsWith("image/") || mime.startsWith("video/"))
+                context.startActivity(Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, mime)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                })
+            }.onFailure {
+                Toast.makeText(context, if (isFa) "نمایش این فایل روی دستگاه ممکن نیست" else "Cannot view this file on the device", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     if (agentState.lifecycle == AgentLifecycleState.WAITING_APPROVAL && (routedTool != null || explicitWeb?.url != null)) {
         AlertDialog(
@@ -1003,6 +1046,7 @@ fun ChatScreen(
             val density = LocalDensity.current
             var paneTopPx by remember { mutableStateOf(0f) }
             val scroll = rememberScrollState()
+            LaunchedEffect(drawerPage) { scroll.scrollTo(0) }
             val thumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.33f)
             BoxWithConstraints(
                 Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
@@ -1029,7 +1073,7 @@ fun ChatScreen(
                 if (width > 0.dp && panelHeight > 0.dp) {
                     Column(
                         modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = topGap)
-                            .width(width).heightIn(max = panelHeight)
+                            .width(width).height(panelHeight)
                             .novaGlassLens(glassBackdrop, radius, drawerMoving,
                                 settled = drawerDrag == null && kotlin.math.abs(reveal - drawerTarget) < 0.005f)
                             .novaLiquidGlass(radius, panel = true)
@@ -1060,8 +1104,10 @@ fun ChatScreen(
                                     onDragEnd = {
                                         val next = novaDrawerSettle(drawerDrag ?: animatedReveal)
                                         if (next != drawerTarget) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        drawerTarget = next
-                                        drawerDrag = null
+                                        if (next == 0f) closeDrawer() else {
+                                            drawerTarget = next
+                                            drawerDrag = null
+                                        }
                                     },
                                     onDragCancel = { drawerDrag = null }
                                 )
@@ -1083,122 +1129,221 @@ fun ChatScreen(
                                     drawRoundRect(thumbColor, topLeft = Offset(x, y), size = Size(lineWidth, thumbHeight), cornerRadius = CornerRadius(lineWidth))
                                 }
                             }
-                            .verticalScroll(scroll)
                     ) {
-                        NovaSlidingDrawerItem(
-                            label = if (isFa) "مکالمه جدید" else "New Chat",
-                            icon = Icons.Rounded.Add,
-                            labelAlpha = labelAlpha,
-                            onClick = {
-                                stateHolder.startNewConversation()
-                                closeDrawer()
+                        val full = labelAlpha >= 0.9f
+                        if (full) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                if (drawerPage != "main") {
+                                    IconButton(onClick = { drawerPage = "main"; focusManager.clearFocus() }) {
+                                        Icon(Icons.Rounded.ArrowBack, if (isFa) "بازگشت" else "Back")
+                                    }
+                                }
+                                Text(if (drawerPage == "main") "NOVA" else when (drawerPage) {
+                                    "legacy" -> if (isFa) "امکانات پیشین" else "Previous features"
+                                    "library" -> if (isFa) "کتابخانه" else "Library"
+                                    "images" -> if (isFa) "تصاویر" else "Images"
+                                    "videos" -> if (isFa) "ویدئوها" else "Videos"
+                                    else -> if (isFa) "زمان‌بندی" else "Scheduled"
+                                }, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (drawerPage == "main") {
+                                    IconButton(onClick = {
+                                        drawerSearch = !drawerSearch
+                                        if (!drawerSearch) { drawerQuery = ""; focusManager.clearFocus() }
+                                    }) { Icon(Icons.Rounded.Search, if (isFa) "جستجوی گفتگوها" else "Search chats") }
+                                }
+                                IconButton(onClick = { closeDrawer() }) { Icon(Icons.Rounded.Close, if (isFa) "بستن منو" else "Close menu") }
                             }
-                        )
-                        NovaSlidingDrawerItem(
-                            label = if (isFa) "فضای کاری Agent" else "Agent Workspace",
-                            icon = Icons.Rounded.Psychology,
-                            labelAlpha = labelAlpha,
-                            onClick = {
-                                closeDrawer()
-                                onOpenAgent(inputText)
+                        } else {
+                            IconButton(onClick = { openDrawerPage("main"); drawerSearch = true }) {
+                                Icon(Icons.Rounded.Search, if (isFa) "جستجوی گفتگوها" else "Search chats")
                             }
-                        )
-                        NovaSlidingDrawerItem(
-                            label = if (isFa) "مکالمه صوتی زنده" else "Live Voice",
-                            icon = Icons.Rounded.GraphicEq,
-                            labelAlpha = labelAlpha,
-                            onClick = {
-                                if (capabilities.liveVoice) {
-                                    closeDrawer()
-                                    onOpenVoice()
-                                } else {
-                                    Toast.makeText(context, if (isFa) "مکالمه صوتی برای مدل فعلی در دسترس نیست." else "Live voice is unavailable for this model.", Toast.LENGTH_SHORT).show()
+                        }
+                        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
+                            when (drawerPage) {
+                                "legacy" -> {
+                                    NovaSlidingDrawerItem(
+                                        label = if (isFa) "مکالمه صوتی زنده" else "Live Voice",
+                                        icon = Icons.Rounded.GraphicEq,
+                                        labelAlpha = labelAlpha,
+                                        onClick = {
+                                            if (capabilities.liveVoice) {
+                                                closeDrawer()
+                                                onOpenVoice()
+                                            } else {
+                                                Toast.makeText(context, if (isFa) "مکالمه صوتی برای مدل فعلی در دسترس نیست." else "Live voice is unavailable for this model.", Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                    )
+                                    NovaSlidingDrawerItem(
+                                        label = if (isFa) "ابزارها" else "Tools",
+                                        icon = Icons.Rounded.Build,
+                                        labelAlpha = labelAlpha,
+                                        onClick = {
+                                            closeDrawer()
+                                            onOpenTools()
+                                        }
+                                    )
+                                    NovaSlidingDrawerItem(
+                                        label = if (isFa) "حافظه" else "Memory",
+                                        icon = Icons.Rounded.Memory,
+                                        labelAlpha = labelAlpha,
+                                        onClick = {
+                                            closeDrawer()
+                                            onOpenMemory()
+                                        }
+                                    )
+                                    NovaSlidingDrawerItem(
+                                        label = if (isFa) "تاریخچه فعالیت‌ها" else "Activity History",
+                                        icon = Icons.Rounded.History,
+                                        labelAlpha = labelAlpha,
+                                        onClick = {
+                                            closeDrawer()
+                                            onOpenHistory()
+                                        }
+                                    )
+                                    NovaSlidingDrawerItem(
+                                        label = if (isFa) "مدل‌های آفلاین" else "Offline Models",
+                                        icon = Icons.Rounded.CloudOff,
+                                        labelAlpha = labelAlpha,
+                                        onClick = {
+                                            closeDrawer()
+                                            onOpenLocalModels()
+                                        }
+                                    )
+                                    NovaSlidingDrawerItem(
+                                        icon = Icons.Rounded.Tune,
+                                        label = if (isFa) "ارائه‌دهندگان (۳۲ سرویس)" else "Providers (32+)",
+                                        labelAlpha = labelAlpha,
+                                        onClick = {
+                                            closeDrawer()
+                                            onOpenProviders()
+                                        }
+                                    )
+                                    NovaSlidingDrawerItem(
+                                        label = if (isFa) "مرورگر داخلی" else "WebView",
+                                        icon = Icons.Rounded.Language,
+                                        labelAlpha = labelAlpha,
+                                        onClick = { closeDrawer(); onOpenWebView() }
+                                    )
+                                    NovaSlidingDrawerItem(
+                                        label = if (isFa) "اتصالات" else "Connections",
+                                        icon = Icons.Rounded.Tune,
+                                        labelAlpha = labelAlpha,
+                                        onClick = { closeDrawer(); onOpenConnections() }
+                                    )
+            
+                                }
+                                "library" -> {
+                                    NovaSlidingDrawerItem(if (isFa) "مدل‌های آفلاین" else "Offline models", Icons.Rounded.CloudOff, labelAlpha) { closeDrawer(); onOpenLocalModels() }
+                                    NovaSlidingDrawerItem(if (isFa) "حافظه" else "Memory", Icons.Rounded.Memory, labelAlpha) { closeDrawer(); onOpenMemory() }
+                                    NovaSlidingDrawerItem(if (isFa) "تاریخچه فعالیت‌ها" else "Activity history", Icons.Rounded.History, labelAlpha) { closeDrawer(); onOpenHistory() }
+                                    NovaSlidingDrawerItem(if (isFa) "تصاویر" else "Images", Icons.Rounded.Image, labelAlpha) { openDrawerPage("images") }
+                                    NovaSlidingDrawerItem(if (isFa) "ویدئوها" else "Videos", Icons.Rounded.Videocam, labelAlpha) { openDrawerPage("videos") }
+                                    if (capabilities.fileInput) {
+                                        NovaSlidingDrawerItem(if (isFa) "انتخاب فایل برای چت" else "Choose file for chat", Icons.Rounded.AttachFile, labelAlpha) { closeDrawer(); filePicker.launch(arrayOf("*/*")) }
+                                    }
+                                }
+                                "images", "videos" -> {
+                                    val images = drawerPage == "images"
+                                    NovaSlidingDrawerItem(
+                                        if (images) { if (isFa) "نمایش تصویر از گوشی" else "View device image" }
+                                        else { if (isFa) "پخش ویدئو از گوشی" else "Play device video" },
+                                        if (images) Icons.Rounded.Image else Icons.Rounded.Videocam, labelAlpha
+                                    ) { closeDrawer(); mediaViewer.launch(arrayOf(if (images) "image/*" else "video/*")) }
+                                    if (images && capabilities.imageInput) {
+                                        NovaSlidingDrawerItem(if (isFa) "افزودن تصویر به چت" else "Attach image to chat", Icons.Rounded.AttachFile, labelAlpha) { closeDrawer(); imagePicker.launch(arrayOf("image/*")) }
+                                    }
+                                    if (full) Text(
+                                        if (isFa) "ساخت رسانه به موتور اختصاصی سازگار نیاز دارد." else "Media creation requires a compatible dedicated engine.",
+                                        Modifier.padding(12.dp), style = MaterialTheme.typography.bodySmall
+                                    )
+                                    NovaSlidingDrawerItem(if (isFa) "تنظیم ارائه‌دهندگان" else "Configure providers", Icons.Rounded.Tune, labelAlpha) { closeDrawer(); onOpenProviders() }
+                                }
+                                "scheduled" -> {
+                                    NovaSlidingDrawerItem(if (isFa) "یادآور جدید" else "New reminder", Icons.Rounded.Add, labelAlpha) { closeDrawer(); scheduledTitle = ""; scheduledAtMillis = System.currentTimeMillis() + 3600000L; showScheduleDialog = true }
+                                    if (full) {
+                                        if (scheduledTasks.isEmpty()) Text(if (isFa) "یادآوری ثبت نشده" else "No scheduled reminders", Modifier.padding(12.dp))
+                                        scheduledTasks.forEach { task ->
+                                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+                                                Text(task.title, style = MaterialTheme.typography.bodyMedium)
+                                                Text(SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.getDefault()).format(Date(task.runAtMillis)), style = MaterialTheme.typography.bodySmall)
+                                                TextButton(onClick = { scheduler.cancelScheduledTask(task.id) }) {
+                                                    Text(if (isFa) "لغو یادآور" else "Cancel reminder")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    if (full && drawerSearch) OutlinedTextField(
+                                        drawerQuery, { drawerQuery = it }, singleLine = true,
+                                        label = { Text(if (isFa) "جستجو در گفتگوها" else "Search conversations") },
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                    NovaSlidingDrawerItem(if (isFa) "فضای کاری Agent" else "Agent workspace", Icons.Rounded.Psychology, labelAlpha) { closeDrawer(); onOpenAgent(inputText) }
+                                    NovaSlidingDrawerItem(if (isFa) "کتابخانه" else "Library", Icons.Rounded.Folder, labelAlpha) { openDrawerPage("library") }
+                                    NovaSlidingDrawerItem(if (isFa) "تصاویر" else "Images", Icons.Rounded.Image, labelAlpha) { openDrawerPage("images") }
+                                    NovaSlidingDrawerItem(if (isFa) "زمان‌بندی" else "Scheduled", Icons.Rounded.Alarm, labelAlpha) { openDrawerPage("scheduled") }
+                                    NovaSlidingDrawerItem(if (isFa) "شخصی‌سازی" else "Customize", Icons.Rounded.Tune, labelAlpha) { closeDrawer(); onOpenCustomize() }
+                                    NovaSlidingDrawerItem(if (isFa) "ویدئوها" else "Videos", Icons.Rounded.Videocam, labelAlpha) { openDrawerPage("videos") }
+                                    NovaSlidingDrawerItem(if (isFa) "امکانات پیشین NOVA" else "Previous NOVA features", Icons.Rounded.Build, labelAlpha) { openDrawerPage("legacy") }
+                                    if (full) {
+                                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                                        Text(if (isFa) "دفترچه" else "Notebook", Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.labelMedium)
+                                    }
+                                    NovaSlidingDrawerItem(if (isFa) "دفترچه جدید" else "New notebook", Icons.Rounded.Edit, labelAlpha) { closeDrawer(); onOpenNotebook() }
+                                    if (full) {
+                                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                                        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                                            Text(if (isFa) "گفتگوها" else "Conversations", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                                            IconButton(onClick = { drawerFilterOpen = !drawerFilterOpen }) {
+                                                Icon(Icons.Rounded.FilterList, if (isFa) "فیلتر گفتگوها" else "Filter conversations")
+                                            }
+                                        }
+                                        if (drawerFilterOpen) {
+                                            NovaConversationFilter.entries.forEach { option ->
+                                                TextButton(onClick = { drawerFilter = option; drawerFilterOpen = false }) {
+                                                    Text((if (drawerFilter == option) "✓ " else "") + when (option) {
+                                                        NovaConversationFilter.RECENT -> if (isFa) "همه (جدیدترین)" else "All (recent)"
+                                                        NovaConversationFilter.ALPHABETICAL -> if (isFa) "ترتیب الفبایی" else "Alphabetical"
+                                                        NovaConversationFilter.WITH_PREVIEW -> if (isFa) "دارای پیش‌نمایش" else "With preview"
+                                                    })
+                                                }
+                                            }
+                                        }
+                                        val filtered = remember(conversations, drawerQuery, drawerFilter) {
+                                            novaDrawerFilterConversations(conversations, drawerQuery, drawerFilter)
+                                        }
+                                        if (filtered.isEmpty()) Text(if (isFa) "گفتگویی یافت نشد" else "No conversations found", Modifier.padding(12.dp))
+                                        filtered.forEach { conv ->
+                                            NavigationDrawerItem(label = { Text(conv.title, maxLines = 1, overflow = TextOverflow.Ellipsis) }, selected = false,
+                                                onClick = { closeDrawer(); stateHolder.selectConversation(conv.id) })
+                                        }
+                                    }
                                 }
                             }
-                        )
-                        NovaSlidingDrawerItem(
-                            label = if (isFa) "ابزارها" else "Tools",
-                            icon = Icons.Rounded.Build,
-                            labelAlpha = labelAlpha,
-                            onClick = {
-                                closeDrawer()
-                                onOpenTools()
-                            }
-                        )
-                        NovaSlidingDrawerItem(
-                            label = if (isFa) "حافظه" else "Memory",
-                            icon = Icons.Rounded.Memory,
-                            labelAlpha = labelAlpha,
-                            onClick = {
-                                closeDrawer()
-                                onOpenMemory()
-                            }
-                        )
-                        NovaSlidingDrawerItem(
-                            label = if (isFa) "تاریخچه فعالیت‌ها" else "Activity History",
-                            icon = Icons.Rounded.History,
-                            labelAlpha = labelAlpha,
-                            onClick = {
-                                closeDrawer()
-                                onOpenHistory()
-                            }
-                        )
-                        NovaSlidingDrawerItem(
-                            label = if (isFa) "مدل‌های آفلاین" else "Offline Models",
-                            icon = Icons.Rounded.CloudOff,
-                            labelAlpha = labelAlpha,
-                            onClick = {
-                                closeDrawer()
-                                onOpenLocalModels()
-                            }
-                        )
-                        NovaSlidingDrawerItem(
-                            icon = Icons.Rounded.Tune,
-                            label = if (isFa) "ارائه‌دهندگان (۳۲ سرویس)" else "Providers (32+)",
-                            labelAlpha = labelAlpha,
-                            onClick = {
-                                closeDrawer()
-                                onOpenProviders()
-                            }
-                        )
-                        NovaSlidingDrawerItem(
-                            label = if (isFa) "مرورگر داخلی" else "WebView",
-                            icon = Icons.Rounded.Language,
-                            labelAlpha = labelAlpha,
-                            onClick = { closeDrawer(); onOpenWebView() }
-                        )
-                        NovaSlidingDrawerItem(
-                            label = if (isFa) "اتصالات" else "Connections",
-                            icon = Icons.Rounded.Tune,
-                            labelAlpha = labelAlpha,
-                            onClick = { closeDrawer(); onOpenConnections() }
-                        )
-                        NovaSlidingDrawerItem(
-                            label = if (isFa) "تنظیمات" else "Settings",
-                            icon = Icons.Rounded.Settings,
-                            labelAlpha = labelAlpha,
-                            onClick = {
-                                closeDrawer()
-                                onOpenSettings()
-                            }
-                        )
-                        if (labelAlpha >= 0.9f) {
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
-                            Text(
-                                text = if (isFa) "مکالمات اخیر" else "Recent Chats",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                            )
-                            conversations.forEach { conv ->
-                                NavigationDrawerItem(
-                                    label = { Text(conv.title, maxLines = 1) },
-                                    selected = false,
-                                    onClick = {
-                                        closeDrawer()
-                                        stateHolder.selectConversation(conv.id)
+                        }
+                        if (full) {
+                            HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = { closeDrawer(); onOpenSettings() }) {
+                                        Icon(Icons.Rounded.Settings, if (isFa) "تنظیمات" else "Settings")
                                     }
-                                )
+                                    Spacer(Modifier.weight(1f))
+                                    Button(onClick = { stateHolder.startNewConversation(); closeDrawer() }) {
+                                        Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(if (isFa) "چت جدید" else "New chat", maxLines = 1)
+                                    }
+                                }
+                            }
+                        } else {
+                            IconButton(onClick = { closeDrawer(); onOpenSettings() }) {
+                                Icon(Icons.Rounded.Settings, if (isFa) "تنظیمات" else "Settings")
+                            }
+                            IconButton(onClick = { stateHolder.startNewConversation(); closeDrawer() }) {
+                                Icon(Icons.Rounded.Add, if (isFa) "چت جدید" else "New chat")
                             }
                         }
                     }
@@ -1610,6 +1755,21 @@ internal fun novaDrawerSettle(fraction: Float): Float = when {
     fraction < NOVA_DRAWER_COMPACT / 2f -> 0f
     fraction < (NOVA_DRAWER_COMPACT + NOVA_DRAWER_EXPANDED) / 2f -> NOVA_DRAWER_COMPACT
     else -> NOVA_DRAWER_EXPANDED
+}
+
+internal enum class NovaConversationFilter { RECENT, ALPHABETICAL, WITH_PREVIEW }
+
+internal fun novaDrawerFilterConversations(
+    conversations: List<ConversationSummary>,
+    query: String,
+    filter: NovaConversationFilter
+): List<ConversationSummary> {
+    val term = query.trim()
+    val matching = conversations.filter {
+        (term.isEmpty() || it.title.contains(term, ignoreCase = true) || it.preview.contains(term, ignoreCase = true)) &&
+            (filter != NovaConversationFilter.WITH_PREVIEW || it.preview.isNotBlank())
+    }
+    return if (filter == NovaConversationFilter.ALPHABETICAL) matching.sortedBy { it.title.lowercase(Locale.ROOT) } else matching
 }
 
 @Composable
