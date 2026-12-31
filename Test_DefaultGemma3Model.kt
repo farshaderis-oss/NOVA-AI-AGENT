@@ -22,6 +22,31 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 
 class Test_DefaultGemma3Model {
+    @Test fun offlineListMatchesExactRuntimeFileNotSimilarModel() {
+        val spec = com.example.novaaiagent.platform.localai.DirectModelCatalog.models.first()
+        val model = com.example.novaaiagent.data.local.LocalModelEntity(
+            id = spec.id, name = spec.name, parametersLabel = spec.parameters,
+            sizeLabel = spec.sizeLabel, contextLabel = "", formatBadge = "MediaPipe",
+            isMediaPipeDirect = true, downloadUrl = spec.downloadUrl)
+        val unrelated = com.example.novaaiagent.platform.localai.LocalModelFile("Qwen2.5-other.task", "/other.task", 1)
+        val exact = com.example.novaaiagent.platform.localai.LocalModelFile(spec.fileName, "/real.task", 547)
+        assertEquals(exact, com.example.novaaiagent.feature.localmodels.offlineCatalogMatch(model, listOf(unrelated, exact)))
+        assertEquals(null, com.example.novaaiagent.feature.localmodels.offlineCatalogMatch(model, listOf(unrelated)))
+        assertEquals(null, com.example.novaaiagent.feature.localmodels.offlineCatalogMatch(model.copy(isMediaPipeDirect = false), listOf(exact)))
+    }
+
+    @Test fun offlineListPreservesDistinctGatedVariantsAndExplicitPath() {
+        val expected = "gemma3-1b-it-int4.task"
+        val model = com.example.novaaiagent.data.local.LocalModelEntity(
+            id = "test-gated", name = "Gemma", parametersLabel = "", sizeLabel = "",
+            contextLabel = "", formatBadge = "MediaPipe", isMediaPipeDirect = true,
+            downloadUrl = "https://example.com/blob/main/" + expected)
+        val unrelated = com.example.novaaiagent.platform.localai.LocalModelFile("gemma-2b.task", "/other.task", 1)
+        val exact = com.example.novaaiagent.platform.localai.LocalModelFile(expected, "/actual.task", 555)
+        assertEquals(exact, com.example.novaaiagent.feature.localmodels.offlineCatalogMatch(model, listOf(unrelated, exact)))
+        assertEquals(null, com.example.novaaiagent.feature.localmodels.offlineCatalogMatch(model, listOf(unrelated)))
+    }
+
     @Test
     fun freshInstallDefaultsToLocalGemma3OneB() {
         val defaults = NovaSettingsState()
