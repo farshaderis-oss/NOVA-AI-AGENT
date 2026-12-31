@@ -162,6 +162,7 @@ jobs:
           cp Test_AgentOrchestrator.kt app/src/test/java/com/example/novaaiagent/Test_AgentOrchestrator.kt
           cp Test_OpenRouterFailover.kt app/src/test/java/com/example/novaaiagent/Test_OpenRouterFailover.kt
           cp Test_LiveMonitorBackNav.kt app/src/test/java/com/example/novaaiagent/Test_LiveMonitorBackNav.kt
+          cp Test_LiquidGlassGeometry.kt app/src/test/java/com/example/novaaiagent/Test_LiquidGlassGeometry.kt
           cp Test_NovaWebView.kt app/src/test/java/com/example/novaaiagent/Test_NovaWebView.kt
           cp Test_NovaCoreEngine.kt app/src/test/java/com/example/novaaiagent/Test_NovaCoreEngine.kt
           cp Test_AdaptiveResourcePolicy.kt app/src/test/java/com/example/novaaiagent/Test_AdaptiveResourcePolicy.kt
