@@ -36,6 +36,9 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -62,8 +65,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.saveable.rememberSaveable
-import com.example.novaaiagent.ui.components.NovaGlassDropdown as DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.example.novaaiagent.ui.components.NovaGlassMenuItem as DropdownMenuItem
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.foundation.layout.Arrangement
@@ -171,6 +173,7 @@ import com.example.novaaiagent.ui.components.MarkdownMessageText
 import androidx.compose.material.icons.rounded.Tune
 
 import com.example.novaaiagent.ui.components.novaLiquidGlass
+import com.example.novaaiagent.ui.components.NovaGlassDropTrail
 import com.example.novaaiagent.ui.components.novaGlassBackdropSource
 import com.example.novaaiagent.ui.components.novaGlassPanelMaxHeight
 import com.example.novaaiagent.ui.components.novaGlassLens
@@ -345,9 +348,10 @@ fun ChatScreen(
     var showRoleDialog by remember { mutableStateOf(false) }
     var lastBackPressMillis by remember { mutableLongStateOf(0L) }
 
-    BackHandler(enabled = !keyboardVisible || showQuickTools || drawerState.isOpen || drawerState.targetValue == DrawerValue.Open || (liveMonitor.isVisible && liveMonitor.isExpanded)) {
+    BackHandler(enabled = !keyboardVisible || showQuickTools || showTopMenu || drawerState.isOpen || drawerState.targetValue == DrawerValue.Open || (liveMonitor.isVisible && liveMonitor.isExpanded)) {
         when {
             showQuickTools -> showQuickTools = false
+            showTopMenu -> showTopMenu = false
             drawerState.isOpen || drawerState.targetValue == DrawerValue.Open -> {
                 scope.launch { drawerState.close() }
             }
@@ -475,6 +479,12 @@ fun ChatScreen(
 
     val drawerMoving = drawerState.currentValue != DrawerValue.Closed || drawerState.targetValue != DrawerValue.Closed
     val glassBackdrop = rememberNovaGlassBackdrop()
+    val overflowReveal by animateFloatAsState(
+        targetValue = if (showTopMenu) 1f else 0f,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.68f, stiffness = 360f),
+        label = "liquid overflow stretch"
+    )
+    val overflowVisible = showTopMenu || overflowReveal > 0.01f
     val drawerRadius by animateDpAsState(
         targetValue = if (drawerState.targetValue == DrawerValue.Open) 34.dp else 58.dp,
         animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.62f, stiffness = 330f),
@@ -510,6 +520,8 @@ fun ChatScreen(
                 val panelHeight = novaGlassPanelMaxHeight(maxHeight.value, topGap.value, composerTopInPane, 12f).dp
                 val reveal = drawerReveal.coerceIn(0f, 1.06f)
                 val panelTitle = if (isFa) "منوی اصلی نوا" else "NOVA navigation"
+                NovaGlassDropTrail(reveal, Modifier.align(Alignment.TopStart)
+                    .padding(start = 16.dp, top = (topGap - 18.dp).coerceAtLeast(0.dp)))
                 Column(
                     modifier = Modifier.align(Alignment.TopStart)
                         .padding(top = topGap)
@@ -673,8 +685,10 @@ fun ChatScreen(
         }
         val hasScrolled by remember { derivedStateOf { chatListState.firstVisibleItemIndex > 0 || chatListState.firstVisibleItemScrollOffset > 0 } }
         val logoTopPadding by animateDpAsState(if (hasScrolled) 0.dp else 3.dp, label = "floating logo position")
+        Box(Modifier.fillMaxSize()) {
         Scaffold(
-            modifier = Modifier.novaGlassBackdropSource(glassBackdrop, drawerMoving),
+            modifier = Modifier.novaGlassBackdropSource(glassBackdrop, drawerMoving || overflowVisible)
+                .then(if (showTopMenu) Modifier.clearAndSetSemantics {} else Modifier),
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 // No Surface or gesture handler on this header: the gaps stay transparent
@@ -696,22 +710,8 @@ fun ChatScreen(
                         animated = true, active = novaWorking, markSize = 58.dp, showWordmark = false
                     )
                     Box(Modifier.align(Alignment.CenterEnd)) {
-                        IconButton(onClick = { showTopMenu = true }) {
+                        IconButton(onClick = { focusManager.clearFocus(); showTopMenu = true }) {
                             Icon(Icons.Rounded.MoreVert, contentDescription = if (isFa) "گزینه‌ها" else "Options")
-                        }
-                        DropdownMenu(expanded = showTopMenu, onDismissRequest = { showTopMenu = false }) {
-                            DropdownMenuItem(text = { Text(if (isFa) "مرورگر داخلی" else "WebView") }, onClick = { showTopMenu = false; onOpenWebView() })
-                            DropdownMenuItem(text = { Text(if (isFa) "فضای Agent" else "Agent Work") }, onClick = { showTopMenu = false; onOpenAgent("") })
-                            DropdownMenuItem(text = { Text(if (isFa) "اتصالات" else "Connections") }, onClick = { showTopMenu = false; onOpenConnections() })
-                            DropdownMenuItem(text = { Text(if (isFa) "نقش Agent" else "Agent role") }, onClick = { showTopMenu = false; showRoleDialog = true })
-                            DropdownMenuItem(text = { Text(if (isFa) "تنظیمات" else "Settings") }, onClick = { showTopMenu = false; onOpenSettings() })
-                            HorizontalDivider()
-                            DropdownMenuItem(
-                                text = { Text("${settings.selectedModel} • ${totalTokensUsed} tok") },
-                                onClick = { showTopMenu = false; onOpenProviders() }
-                            )
-                            DropdownMenuItem(text = { Text(if (isFa) connectionStatus.labelFa else connectionStatus.labelEn) },
-                                onClick = { showTopMenu = false; onOpenProviders() })
                         }
                     }
                 }
@@ -786,10 +786,10 @@ fun ChatScreen(
                                 )
                             }
                             Surface(
-                                color = MaterialTheme.colorScheme.surface,
+                                color = Color.Transparent,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
                                 shape = RoundedCornerShape(24.dp),
-                                tonalElevation = 1.dp,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().novaLiquidGlass(24.dp, panel = true)
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -893,10 +893,10 @@ fun ChatScreen(
                                 )
                                 scheduledTasks.forEach { task ->
                                     Surface(
-                                        color = MaterialTheme.colorScheme.surface,
+                                        color = Color.Transparent,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
                                         shape = RoundedCornerShape(18.dp),
-                                        tonalElevation = 1.dp,
-                                        modifier = Modifier.fillMaxWidth()
+                                        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -950,11 +950,11 @@ fun ChatScreen(
                         } else {
                             items(history.take(8), key = { "activity-" + it.id }) { record ->
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surface,
+                                    color = Color.Transparent,
+                                    contentColor = MaterialTheme.colorScheme.onSurface,
                                     shape = RoundedCornerShape(22.dp),
-                                    tonalElevation = 1.dp,
                                     modifier = Modifier
-                                        .fillMaxWidth()
+                                        .fillMaxWidth().novaLiquidGlass(22.dp, panel = true)
                                         .clickable { onOpenHistory() }
                                 ) {
                                     Row(
@@ -1083,6 +1083,76 @@ fun ChatScreen(
                     }
                 )
             }
+        }
+        // Both menus render in the SAME Compose scene and sample the real chat backdrop.
+        if (overflowVisible) {
+            val reveal = overflowReveal.coerceIn(0f, 1.05f)
+            val density = LocalDensity.current
+            val radius = (34f + 24f * (1f - reveal.coerceAtMost(1f))).dp
+            var overflowTopPx by remember { mutableStateOf(0f) }
+            val dismissInteraction = remember { MutableInteractionSource() }
+            Box(
+                Modifier.fillMaxSize().clickable(
+                    interactionSource = dismissInteraction, indication = null,
+                    onClickLabel = if (isFa) "بستن گزینه‌ها" else "Close options",
+                    onClick = { showTopMenu = false }
+                )
+            )
+            BoxWithConstraints(
+                Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 10.dp)
+                    .onGloballyPositioned { overflowTopPx = it.positionInRoot().y }
+            ) {
+                val topGap = (maxHeight * 0.12f).coerceAtMost(76.dp)
+                val composerTop = with(density) { (composerTopPx - overflowTopPx).toDp().value }
+                val panelHeight = novaGlassPanelMaxHeight(maxHeight.value, topGap.value, composerTop, 12f).dp
+                val endPivot = if (headerLayoutDirection == LayoutDirection.Rtl) 0f else 1f
+                val menuTitle = if (isFa) "گزینه‌های نوا" else "NOVA options"
+                NovaGlassDropTrail(reveal, Modifier.align(Alignment.TopEnd)
+                    .padding(end = 16.dp, top = (topGap - 18.dp).coerceAtLeast(0.dp)))
+                Column(
+                    Modifier.align(Alignment.TopEnd).padding(top = topGap)
+                        .widthIn(max = 320.dp).fillMaxWidth(0.68f).heightIn(max = panelHeight)
+                        .graphicsLayer {
+                            scaleX = 0.30f + 0.70f * reveal
+                            scaleY = 0.10f + 0.90f * reveal
+                            alpha = (reveal * 1.7f).coerceIn(0f, 1f)
+                            transformOrigin = TransformOrigin(endPivot, 0f)
+                        }
+                        .novaGlassLens(glassBackdrop, radius, overflowVisible, settled = showTopMenu && reveal >= 0.99f)
+                        .novaLiquidGlass(radius, panel = true)
+                        .semantics { paneTitle = menuTitle }
+                        .padding(horizontal = 9.dp, vertical = 10.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    DropdownMenuItem(text = { Text(if (isFa) "مرورگر داخلی" else "WebView") },
+                        leadingIcon = { Icon(Icons.Rounded.Language, contentDescription = null) },
+                        onClick = { showTopMenu = false; onOpenWebView() })
+                    DropdownMenuItem(text = { Text(if (isFa) "فضای Agent" else "Agent Work") },
+                        leadingIcon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
+                        onClick = { showTopMenu = false; onOpenAgent("") })
+                    DropdownMenuItem(text = { Text(if (isFa) "اتصالات" else "Connections") },
+                        leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                        onClick = { showTopMenu = false; onOpenConnections() })
+                    DropdownMenuItem(text = { Text(if (isFa) "نقش Agent" else "Agent role") },
+                        leadingIcon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
+                        onClick = { showTopMenu = false; showRoleDialog = true })
+                    DropdownMenuItem(text = { Text(if (isFa) "تنظیمات" else "Settings") },
+                        leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                        onClick = { showTopMenu = false; onOpenSettings() })
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 3.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    DropdownMenuItem(
+                        text = { Text("${settings.selectedModel} • ${totalTokensUsed} tok",
+                            style = MaterialTheme.typography.bodySmall) },
+                        onClick = { showTopMenu = false; onOpenProviders() }
+                    )
+                    DropdownMenuItem(text = { Text(if (isFa) connectionStatus.labelFa else connectionStatus.labelEn,
+                        style = MaterialTheme.typography.labelMedium) },
+                        onClick = { showTopMenu = false; onOpenProviders() })
+                }
+            }
+        }
         }
     }
 
