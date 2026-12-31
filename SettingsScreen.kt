@@ -23,6 +23,43 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Psychology
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.HelpOutline
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.example.novaaiagent.domain.model.AgentRolePreset
+import android.net.Uri
+import android.widget.Toast
+import android.content.Context
+import android.provider.ContactsContract
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import com.example.novaaiagent.domain.model.MemoryScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import java.io.ByteArrayOutputStream
 import androidx.compose.material3.AlertDialog
 import com.example.novaaiagent.ui.components.NovaGlassButton as Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,6 +105,66 @@ import com.example.novaaiagent.ui.theme.NovaAmber
 import com.example.novaaiagent.ui.theme.NovaTeal
 import com.example.novaaiagent.worker.BackgroundTaskScheduler
 
+
+private enum class SettingsPage(val fa: String, val en: String) {
+    ACCOUNT("مدیریت حساب", "Manage account"), USAGE("محدودیت‌های مصرف", "Usage limits"),
+    STARTUP("بازشدن ایجنت هنگام شروع", "Open agent on start"), NOTIFICATIONS("اعلان‌ها", "Notifications"),
+    PERSONAL("هوش شخصی", "Personal intelligence"), TASKS("تنظیمات وظایف", "Task settings"),
+    THEME("پوسته ظاهری", "Theme"), VOICE("صدا", "Voice"), MEDIA("رسانه", "Media"),
+    DEVICE("کنترل دستگاه", "Device controls"), NOTEBOOK("دفترچه NOVA", "NOVA Notebook"),
+    BROWSER("مرورگر", "Browser"), TRANSFER("ورود و خروج حافظه", "Memory import & export"),
+    CONTACTS("اطلاعات مخاطبین دستگاه", "Device contacts"), HISTORY("تاریخچه NOVA", "NOVA History"),
+    SHARE("پیوندهای اشتراک‌گذاری", "Sharing links"), PRIVACY("مرکز حریم خصوصی", "Privacy center"),
+    HELP("راهنما", "Help"), REPORT("گزارش مشکل", "Report a problem"),
+    ABOUT("درباره NOVA", "About"), UPDATES("به‌روزرسانی‌ها", "Updates")
+}
+
+private fun pageIcon(page: SettingsPage): ImageVector = when (page) {
+    SettingsPage.ACCOUNT, SettingsPage.CONTACTS -> Icons.Rounded.Person
+    SettingsPage.USAGE, SettingsPage.ABOUT -> Icons.Rounded.Info
+    SettingsPage.STARTUP, SettingsPage.PERSONAL -> Icons.Rounded.Psychology
+    SettingsPage.NOTIFICATIONS -> Icons.Rounded.Notifications
+    SettingsPage.TASKS, SettingsPage.DEVICE, SettingsPage.REPORT -> Icons.Rounded.Build
+    SettingsPage.THEME, SettingsPage.PRIVACY -> Icons.Rounded.Settings
+    SettingsPage.VOICE -> Icons.Rounded.Mic
+    SettingsPage.MEDIA -> Icons.Rounded.Image
+    SettingsPage.NOTEBOOK, SettingsPage.TRANSFER -> Icons.Rounded.Memory
+    SettingsPage.BROWSER -> Icons.Rounded.Language
+    SettingsPage.HISTORY -> Icons.Rounded.History
+    SettingsPage.SHARE -> Icons.Rounded.Share
+    SettingsPage.HELP -> Icons.Rounded.HelpOutline
+    SettingsPage.UPDATES -> Icons.Rounded.Refresh
+}
+
+@Composable
+private fun SettingsRow(title: String, icon: ImageVector? = null, value: String? = null, onClick: () -> Unit) {
+    val direction = LocalLayoutDirection.current
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 17.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (icon != null) Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
+        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        if (value != null) Text(value, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.graphicsLayer { scaleX = if (direction == LayoutDirection.Rtl) -1f else 1f })
+    }
+}
+
+@Composable
+private fun SettingsToggle(title: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Switch(checked = checked, onCheckedChange = change)
+    }
+}
+
+@Composable
+private fun SettingsGroup(title: String?, content: @Composable () -> Unit) {
+    if (title != null) Text(title, style = MaterialTheme.typography.labelLarge,
+        color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
+    Column(Modifier.fillMaxWidth().novaLiquidGlass(26.dp, panel = true).padding(vertical = 3.dp)) { content() }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
@@ -75,134 +172,198 @@ fun SettingsScreen(
     settings: NovaSettingsState,
     onOpenLocalModels: () -> Unit,
     onOpenProviders: () -> Unit = {},
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenMemory: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenTools: () -> Unit,
+    onOpenBrowser: () -> Unit,
+    onOpenConnections: () -> Unit,
+    onOpenVoice: () -> Unit,
+    onClearBrowserSession: () -> Unit
 ) {
     val context = LocalContext.current
     val isFa = settings.language == AppLanguage.FA
-    var activeSection by remember { mutableStateOf<SettingsSection?>(null) }
-
-    BackHandler {
-        if (activeSection != null) {
-            activeSection = null
-        } else {
-            onBack()
+    fun tr(fa: String, en: String) = if (isFa) fa else en
+    var pageName by rememberSaveable { mutableStateOf<String?>(null) }
+    var sectionName by rememberSaveable { mutableStateOf<String?>(null) }
+    val page = SettingsPage.entries.firstOrNull { it.name == pageName }
+    val section = SettingsSection.entries.firstOrNull { it.name == sectionName }
+    fun back() {
+        when {
+            section != null -> sectionName = null
+            page != null -> pageName = null
+            else -> onBack()
         }
     }
-
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
-                    scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent
-                ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                title = { Text(if (isFa) "تنظیمات (۱۵ بخش)" else "Settings (15 Sections)") }
-            )
-        }
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            item {
-                com.example.novaaiagent.ui.components.NovaPageIntro(
-                    title = if (isFa) "تنظیم NOVA مطابق نیازت" else "Make NOVA yours",
-                    description = if (isFa) "ظاهر، زبان، حریم خصوصی و رفتار دستیار را تنظیم کن." else "Configure appearance, language, privacy, and assistant behavior."
-                )
-            }
-            items(SettingsSection.entries, key = { it.id }) { section ->
-                Surface(
-                    color = androidx.compose.ui.graphics.Color.Transparent,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .novaLiquidGlass(16.dp, panel = true)
-                        .clickable { activeSection = section }
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isFa) section.titleFa else section.titleEn,
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = if (isFa) section.subtitleFa else section.subtitleEn,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+    BackHandler { back() }
+    val groups = listOf(
+        null to listOf(SettingsPage.ACCOUNT, SettingsPage.USAGE),
+        tr("تنظیمات شخصی", "Preferences") to listOf(SettingsPage.STARTUP, SettingsPage.NOTIFICATIONS, SettingsPage.PERSONAL,
+            SettingsPage.TASKS, SettingsPage.THEME, SettingsPage.VOICE, SettingsPage.MEDIA, SettingsPage.DEVICE, SettingsPage.NOTEBOOK, SettingsPage.BROWSER),
+        tr("داده‌ها و حریم خصوصی", "Data & privacy") to listOf(SettingsPage.TRANSFER, SettingsPage.CONTACTS,
+            SettingsPage.HISTORY, SettingsPage.SHARE, SettingsPage.PRIVACY),
+        tr("پشتیبانی", "Support") to listOf(SettingsPage.HELP, SettingsPage.REPORT, SettingsPage.ABOUT, SettingsPage.UPDATES)
+    )
+    val rootScroll = rememberScrollState()
+    Scaffold(containerColor = MaterialTheme.colorScheme.background, topBar = {
+        TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent),
+            navigationIcon = { IconButton(onClick = { back() }) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = tr("بازگشت", "Back"))
+            } },
+            title = { Text(section?.let { tr(it.titleFa, it.titleEn) } ?: page?.let { tr(it.fa, it.en) } ?: tr("تنظیمات", "Settings")) }
+        )
+    }) { padding ->
+        if (page == null) {
+            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rootScroll).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                groups.forEach { (title, pages) ->
+                    SettingsGroup(title) {
+                        pages.forEachIndexed { index, item ->
+                            if (index > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                            if (item == SettingsPage.STARTUP) {
+                                SettingsToggle(tr(item.fa, item.en), settings.openAgentOnStart, stateHolder::setOpenAgentOnStart)
+                            } else {
+                                val value = if (item == SettingsPage.THEME) {
+                                    if (settings.followSystemTheme) tr("سیستم", "System") else if (settings.isDarkTheme) tr("تیره", "Dark") else tr("روشن", "Light")
+                                } else null
+                                SettingsRow(tr(item.fa, item.en), pageIcon(item), value) { pageName = item.name }
+                            }
                         }
-                        when (section) {
-                            SettingsSection.THEME -> Switch(
-                                checked = settings.isDarkTheme,
-                                onCheckedChange = { stateHolder.toggleTheme() }
-                            )
-                            SettingsSection.PRIVACY -> Switch(
-                                checked = settings.privacyRedactionEnabled,
-                                onCheckedChange = { stateHolder.togglePrivacyRedaction() }
-                            )
-                            SettingsSection.MEMORY -> Switch(
-                                checked = settings.memoryEnabled,
-                                onCheckedChange = { stateHolder.toggleMemoryEnabled() }
-                            )
-                            SettingsSection.NOTIFICATIONS -> Switch(
-                                checked = settings.notificationsEnabled,
-                                onCheckedChange = { stateHolder.toggleNotificationsEnabled() }
-                            )
-                            SettingsSection.BACKGROUND_TASKS -> Switch(
-                                checked = settings.backgroundTasksEnabled,
-                                onCheckedChange = { stateHolder.toggleBackgroundTasks() }
-                            )
-                            SettingsSection.AUTOMATION -> Switch(
-                                checked = settings.automationRequireApproval,
-                                onCheckedChange = { stateHolder.toggleAutomationApproval() }
-                            )
-                            else -> Icon(Icons.Rounded.ChevronRight, contentDescription = null)
+                    }
+                }
+            }
+        } else {
+            androidx.compose.runtime.key(pageName, sectionName) {
+                Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (section != null) {
+                        SettingsSectionContent(section, stateHolder, settings, isFa,
+                            NovaPermissions.getAllStatuses(context), { NovaPermissions.openAppSettings(context) },
+                            onOpenLocalModels, onOpenProviders)
+                    } else {
+                        fun select(value: SettingsSection) { sectionName = value.name }
+                        val connected by stateHolder.connectionStatus.collectAsStateWithLifecycle()
+                        val tokens by stateHolder.totalTokensUsed.collectAsStateWithLifecycle()
+                        when (page) {
+                            SettingsPage.ACCOUNT -> SettingsGroup(null) {
+                                SettingsRow(tr("ارائه‌دهندگان", "Providers"), onClick = onOpenProviders)
+                                SettingsRow(tr("ارائه‌دهنده فعال", "Active provider"), value = settings.aiProvider) { select(SettingsSection.AI_PROVIDER) }
+                                SettingsRow(tr("کلیدهای API و سرور", "API keys & server")) { select(SettingsSection.API_CONFIG) }
+                                SettingsRow(tr("مدل و صف جایگزین", "Models & fallback"), value = settings.selectedModel) { select(SettingsSection.MODEL_SELECTION) }
+                                Text(tr(connected.labelFa, connected.labelEn), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.primary)
+                            }
+                            SettingsPage.USAGE -> {
+                                Text(tr("توکن‌های ثبت‌شده در نشست جاری: $tokens", "Recorded session tokens: $tokens"), style = MaterialTheme.typography.titleMedium)
+                                Text(tr("سقف مصرف سرویس ابری وابسته به حساب ارائه‌دهنده است؛ نوا سهمیه نامعلوم را حدس نمی‌زند.", "Cloud quota depends on the provider account; NOVA does not estimate an unknown quota."))
+                                SettingsGroup(null) {
+                                    SettingsRow(tr("مدیریت سرویس و مدل", "Provider and model"), onClick = onOpenProviders)
+                                    SettingsRow(tr("منابع و عیب‌یابی دستگاه", "Device resources")) { select(SettingsSection.DIAGNOSTICS) }
+                                }
+                            }
+                            SettingsPage.STARTUP -> SettingsToggle(tr("بازشدن فضای ایجنت", "Open agent workspace"), settings.openAgentOnStart, stateHolder::setOpenAgentOnStart)
+                            SettingsPage.NOTIFICATIONS -> {
+                                SettingsToggle(tr("اعلان‌های نوا", "NOVA notifications"), settings.notificationsEnabled) { stateHolder.toggleNotificationsEnabled() }
+                                SettingsRow(tr("خواندن اعلان‌ها و فهرست مجاز", "Notification access & allowlist")) { select(SettingsSection.NOTIFICATIONS) }
+                                SettingsRow(tr("اعلان‌های اندروید", "Android notification settings")) { NovaPermissions.openAppSettings(context) }
+                            }
+                            SettingsPage.PERSONAL -> SettingsGroup(null) {
+                                SettingsToggle(tr("حافظه شخصی", "Personal memory"), settings.memoryEnabled) { stateHolder.toggleMemoryEnabled() }
+                                SettingsRow(tr("مدیریت حافظه", "Manage memory"), onClick = onOpenMemory)
+                                SettingsRow(tr("مدل‌ها و مترجم آفلاین", "Offline models & translator"), onClick = onOpenLocalModels)
+                                SettingsRow(tr("زبان و جهت صفحه", "Language & direction")) { select(SettingsSection.LANGUAGE) }
+                                Text(tr("نقش ایجنت", "Agent role"), Modifier.padding(16.dp), style = MaterialTheme.typography.labelLarge)
+                                AgentRolePreset.entries.forEach { role ->
+                                    Row(Modifier.fillMaxWidth().clickable { stateHolder.setAgentRole(role) }.padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically) {
+                                        RadioButton(selected = settings.activeRole == role, onClick = { stateHolder.setAgentRole(role) })
+                                        Text(tr(role.labelFa, role.labelEn))
+                                    }
+                                }
+                            }
+                            SettingsPage.TASKS -> SettingsGroup(null) {
+                                SettingsToggle(tr("وظایف پس‌زمینه", "Background tasks"), settings.backgroundTasksEnabled) { stateHolder.toggleBackgroundTasks() }
+                                SettingsRow(tr("صف وظایف WorkManager", "WorkManager queue")) { select(SettingsSection.BACKGROUND_TASKS) }
+                                SettingsRow(tr("تأیید عملیات حساس", "Sensitive operation approval")) { select(SettingsSection.AUTOMATION) }
+                                SettingsRow(tr("مدیریت ابزارها", "Manage tools"), onClick = onOpenTools)
+                            }
+                            SettingsPage.THEME -> SettingsSectionContent(SettingsSection.THEME, stateHolder, settings, isFa, emptyList(), {}, onOpenLocalModels, onOpenProviders)
+                            SettingsPage.VOICE -> {
+                                SettingsSectionContent(SettingsSection.VOICE_SETTINGS, stateHolder, settings, isFa, emptyList(), {}, onOpenLocalModels, onOpenProviders)
+                                val availability by stateHolder.voiceAvailability.collectAsStateWithLifecycle()
+                                val caps = stateHolder.chatCapabilities(settings, availability = availability)
+                                Text(tr("مکالمه زنده: ", "Live voice: ") + if (caps.liveVoice) tr("در دسترس", "Available") else tr("برای مدل فعلی در دسترس نیست", "Unavailable for this model"))
+                                if (caps.liveVoice) SettingsRow(tr("بازکردن مکالمه زنده", "Open live voice"), onClick = onOpenVoice)
+                                SettingsRow(tr("تنظیمات موتور گفتار دستگاه", "Device speech settings")) {
+                                    runCatching { context.startActivity(Intent("com.android.settings.TTS_SETTINGS")) }
+                                        .onFailure { Toast.makeText(context, tr("تنظیمات گفتار در این دستگاه در دسترس نیست", "Speech settings unavailable on this device"), Toast.LENGTH_SHORT).show() }
+                                }
+                            }
+                            SettingsPage.MEDIA -> {
+                                Text(tr("دسترسی رسانه و ابزارهای تصویری بر اساس مجوز و مدل فعال تعیین می‌شود.", "Media access depends on device permissions and the active model."))
+                                SettingsRow(tr("مجوز دوربین و رسانه", "Camera & media permissions")) { select(SettingsSection.PERMISSIONS) }
+                                SettingsRow(tr("مدیریت ابزارهای رسانه", "Manage media tools"), onClick = onOpenTools)
+                                SettingsRow(tr("انتخاب موتور هوش مصنوعی", "Choose AI provider"), onClick = onOpenProviders)
+                            }
+                            SettingsPage.DEVICE -> SettingsGroup(null) {
+                                SettingsRow(tr("مجوزهای دستگاه", "Device permissions")) { select(SettingsSection.PERMISSIONS) }
+                                SettingsRow(tr("ابزارهای کنترل سیستم", "System tools"), onClick = onOpenTools)
+                                SettingsRow(tr("اتصالات و شبکه", "Connections & network"), onClick = onOpenConnections)
+                                SettingsRow(tr("باتری، حافظه و وضعیت دستگاه", "Battery, RAM and device status")) { select(SettingsSection.DIAGNOSTICS) }
+                            }
+                            SettingsPage.NOTEBOOK -> NovaNotebookPage(isFa)
+                            SettingsPage.BROWSER -> {
+                                SettingsRow(tr("مرورگر داخلی نوا", "NOVA browser"), onClick = onOpenBrowser)
+                                SettingsRow(tr("بازکردن جستجو در مرورگر سیستم", "Open search in system browser")) { openSettingsLink(context, "https://www.google.com", isFa) }
+                                var confirmClear by remember { mutableStateOf(false) }
+                                SettingsRow(tr("پاک‌کردن نشست مرورگر داخلی", "Clear internal browser session")) { confirmClear = true }
+                                if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false },
+                                    title = { Text(tr("پاک‌کردن نشست؟", "Clear session?")) },
+                                    text = { Text(tr("تاریخچه بازگشت نشست داخلی پاک می‌شود؛ کوکی‌ها و داده سایت‌ها تغییر نمی‌کنند.", "The saved internal navigation session is cleared; cookies and site data remain unchanged.")) },
+                                    confirmButton = { TextButton(onClick = { onClearBrowserSession(); confirmClear = false }) { Text(tr("پاک‌کردن", "Clear")) } },
+                                    dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(tr("انصراف", "Cancel")) } })
+                                Text(tr("گواهی نامعتبر و نشانی ناامن همچنان مسدود می‌شوند.", "Existing browser security checks remain enforced."))
+                            }
+                            SettingsPage.TRANSFER -> MemoryTransferPage(stateHolder, isFa, onOpenMemory)
+                            SettingsPage.CONTACTS -> NovaContactPage(isFa)
+                            SettingsPage.HISTORY -> {
+                                SettingsRow(tr("مشاهده تاریخچه", "View history"), onClick = onOpenHistory)
+                                SettingsRow(tr("مدیریت داده‌ها", "Manage data")) { select(SettingsSection.DATA_MANAGEMENT) }
+                            }
+                            SettingsPage.SHARE -> NovaSharePage(stateHolder, isFa)
+                            SettingsPage.PRIVACY -> SettingsGroup(null) {
+                                SettingsRow(tr("محافظت داده‌های حساس", "Sensitive data protection")) { select(SettingsSection.PRIVACY) }
+                                SettingsRow(tr("مجوزها", "Permissions")) { select(SettingsSection.PERMISSIONS) }
+                                SettingsRow(tr("مدیریت داده‌ها", "Manage data")) { select(SettingsSection.DATA_MANAGEMENT) }
+                            }
+                            SettingsPage.HELP -> {
+                                Text(tr("برای استفاده آفلاین ابتدا مدل سازگار را از کتابخانه فعال کن. ابزارهای حساس نیاز به تأیید دارند.", "For offline use, activate a compatible model in the library. Sensitive tools require approval."))
+                                SettingsRow(tr("مدل‌های آفلاین و مترجم", "Offline models & translator"), onClick = onOpenLocalModels)
+                                SettingsRow(tr("اتصال سرویس‌ها", "Connect providers"), onClick = onOpenProviders)
+                                SettingsRow(tr("راهنمای مخزن رسمی", "Official repository guide")) { openSettingsLink(context, "https://github.com/farshaderis-oss/NOVA-AI-AGENT", isFa) }
+                            }
+                            SettingsPage.REPORT -> {
+                                SettingsRow(tr("وضعیت واقعی دستگاه", "Device diagnostics")) { select(SettingsSection.DIAGNOSTICS) }
+                                NovaReportPage(isFa)
+                            }
+                            SettingsPage.ABOUT -> SettingsSectionContent(SettingsSection.ABOUT, stateHolder, settings, isFa, emptyList(), {}, onOpenLocalModels, onOpenProviders)
+                            SettingsPage.UPDATES -> {
+                                Text(tr("نسخه نصب‌شده: ", "Installed version: ") + BuildConfig.VERSION_NAME)
+                                SettingsRow(tr("نسخه‌های منتشرشده رسمی", "Official releases")) { openSettingsLink(context, "https://github.com/farshaderis-oss/NOVA-AI-AGENT/releases", isFa) }
+                                SettingsRow(tr("مدیریت به‌روزرسانی مدل‌ها", "Manage model updates"), onClick = onOpenLocalModels)
+                                Text(tr("نصب خودکار انجام نمی‌شود. نسخه رسمی باید با امضای معتبر همان برنامه تأیید شود.", "No silent installation. Official updates require a compatible verified signing identity."))
+                            }
                         }
                     }
                 }
             }
         }
     }
-
-    activeSection?.let { section ->
-        SettingsSectionDialog(
-            section = section,
-            stateHolder = stateHolder,
-            settings = settings,
-            isFa = isFa,
-            permissionsList = remember { NovaPermissions.getAllStatuses(context) },
-            onOpenAppSettings = { NovaPermissions.openAppSettings(context) },
-            onOpenLocalModels = {
-                activeSection = null
-                onOpenLocalModels()
-            },
-            onOpenProviders = {
-                activeSection = null
-                onOpenProviders()
-            },
-            onDismiss = { activeSection = null }
-        )
-    }
 }
 
 @Composable
-private fun SettingsSectionDialog(
+private fun SettingsSectionContent(
     section: SettingsSection,
     stateHolder: NovaStateHolder,
     settings: NovaSettingsState,
@@ -210,17 +371,8 @@ private fun SettingsSectionDialog(
     permissionsList: List<com.example.novaaiagent.platform.PermissionStatus>,
     onOpenAppSettings: () -> Unit,
     onOpenLocalModels: () -> Unit,
-    onOpenProviders: () -> Unit = {},
-    onDismiss: () -> Unit
+    onOpenProviders: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (isFa) section.titleFa else section.titleEn) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
                 when (section) {
                     SettingsSection.AI_PROVIDER -> {
                         val options = listOf(
@@ -502,13 +654,17 @@ private fun SettingsSectionDialog(
                         }
                     }
                     SettingsSection.THEME -> {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(if (isFa) "حالت تیره (Dark Mode)" else "Dark Mode")
-                            Switch(checked = settings.isDarkTheme, onCheckedChange = { stateHolder.toggleTheme() })
+                        listOf("system", "light", "dark").forEach { mode ->
+                            val current = if (settings.followSystemTheme) "system" else if (settings.isDarkTheme) "dark" else "light"
+                            val title = when (mode) {
+                                "system" -> if (isFa) "هماهنگ با سیستم" else "System"
+                                "light" -> if (isFa) "روشن" else "Light"
+                                else -> if (isFa) "تیره" else "Dark"
+                            }
+                            Row(Modifier.fillMaxWidth().clickable { stateHolder.setThemeMode(mode) }, verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = current == mode, onClick = { stateHolder.setThemeMode(mode) })
+                                Text(title)
+                            }
                         }
                     }
                     SettingsSection.PERMISSIONS -> {
@@ -524,18 +680,25 @@ private fun SettingsSectionDialog(
                         }
                     }
                     SettingsSection.DATA_MANAGEMENT -> {
-                        TextButton(onClick = { stateHolder.clearAllHistory() }) {
-                            Text(if (isFa) "پاک‌سازی کامل تاریخچه" else "Clear All History")
-                        }
-                        TextButton(onClick = { stateHolder.clearAllMemories() }) {
-                            Text(if (isFa) "پاک‌سازی کامل حافظه" else "Clear All Memory")
+                        var confirm by remember { mutableStateOf<String?>(null) }
+                        TextButton(onClick = { confirm = "history" }) { Text(if (isFa) "پاک‌سازی کامل تاریخچه" else "Clear all history") }
+                        TextButton(onClick = { confirm = "memory" }) { Text(if (isFa) "پاک‌سازی کامل حافظه" else "Clear all memory") }
+                        confirm?.let { target ->
+                            AlertDialog(onDismissRequest = { confirm = null },
+                                title = { Text(if (isFa) "حذف دائمی؟" else "Delete permanently?") },
+                                text = { Text(if (isFa) "این عملیات قابل بازگشت نیست." else "This action cannot be undone.") },
+                                confirmButton = { TextButton(onClick = {
+                                    if (target == "history") stateHolder.clearAllHistory() else stateHolder.clearAllMemories()
+                                    confirm = null
+                                }) { Text(if (isFa) "حذف" else "Delete") } },
+                                dismissButton = { TextButton(onClick = { confirm = null }) { Text(if (isFa) "انصراف" else "Cancel") } })
                         }
                     }
                     SettingsSection.ABOUT -> {
                         Text("NOVA AI AGENT ANDROID")
                         Text("Package: ${BuildConfig.APPLICATION_ID}")
                         Text("Version: ${BuildConfig.VERSION_NAME}")
-                        Text("Layout: Root-flat Unified v0.6.0")
+                        Text("Version code: ${BuildConfig.VERSION_CODE}")
                     }
                     SettingsSection.DIAGNOSTICS -> {
                         val ctx = LocalContext.current
@@ -619,18 +782,240 @@ private fun SettingsSectionDialog(
                         }) { Text(if (isFa) "خاموش‌کردن و پاک‌کردن فهرست مجاز" else "Disable and clear allowlist") }
                     }
                     SettingsSection.PRIVACY -> {
+                        var confirm by remember { mutableStateOf(false) }
+                        SettingsToggle(if (isFa) "پوشاندن داده‌های حساس" else "Sensitive data redaction", settings.privacyRedactionEnabled) { enabled ->
+                            if (enabled) stateHolder.togglePrivacyRedaction() else confirm = true
+                        }
+                        if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+                            title = { Text(if (isFa) "خاموش‌کردن محافظت؟" else "Disable redaction?") },
+                            text = { Text(if (isFa) "اطلاعات حساس ممکن است به ارائه‌دهنده ارسال شود." else "Sensitive information could reach a provider.") },
+                            confirmButton = { TextButton(onClick = { stateHolder.togglePrivacyRedaction(); confirm = false }) { Text(if (isFa) "تأیید" else "Confirm") } },
+                            dismissButton = { TextButton(onClick = { confirm = false }) { Text(if (isFa) "انصراف" else "Cancel") } })
                         Text(if (isFa) ScreenCapturePolicy.explanationFa() else ScreenCapturePolicy.explanationEn())
                     }
+                    SettingsSection.AUTOMATION -> {
+                        var confirm by remember { mutableStateOf(false) }
+                        SettingsToggle(if (isFa) "تأیید عملیات پرخطر" else "Require risky-operation approval", settings.automationRequireApproval) { enabled ->
+                            if (enabled) stateHolder.toggleAutomationApproval() else confirm = true
+                        }
+                        if (confirm) AlertDialog(onDismissRequest = { confirm = false },
+                            title = { Text(if (isFa) "تغییر سیاست تأیید؟" else "Change approval policy?") },
+                            text = { Text(if (isFa) "این گزینه می‌تواند تأیید برخی عملیات را کاهش دهد." else "This could reduce confirmation for some operations.") },
+                            confirmButton = { TextButton(onClick = { stateHolder.toggleAutomationApproval(); confirm = false }) { Text(if (isFa) "تأیید" else "Confirm") } },
+                            dismissButton = { TextButton(onClick = { confirm = false }) { Text(if (isFa) "انصراف" else "Cancel") } })
+                    }
+                    SettingsSection.MEMORY -> SettingsToggle(if (isFa) "حافظه شخصی" else "Personal memory", settings.memoryEnabled) { stateHolder.toggleMemoryEnabled() }
                     else -> {
                         Text(if (isFa) section.subtitleFa else section.subtitleEn)
                     }
                 }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(if (isFa) "بستن" else "Close")
-            }
+
+}
+
+private fun openSettingsLink(context: Context, url: String, isFa: Boolean) {
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+        .onFailure { Toast.makeText(context, if (isFa) "مرورگر در دسترس نیست" else "No browser available", Toast.LENGTH_SHORT).show() }
+}
+
+private fun shareSettingsText(context: Context, value: String, isFa: Boolean) {
+    runCatching {
+        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, value)
+        }, if (isFa) "اشتراک‌گذاری" else "Share"))
+    }.onFailure { Toast.makeText(context, if (isFa) "اشتراک‌گذاری ممکن نیست" else "Sharing unavailable", Toast.LENGTH_SHORT).show() }
+}
+
+private data class NotebookNote(val id: String, val title: String, val body: String)
+
+@Composable
+private fun NovaNotebookPage(isFa: Boolean) {
+    val context = LocalContext.current
+    val prefs = remember(context) { context.getSharedPreferences("nova_private_notebook", Context.MODE_PRIVATE) }
+    var loadError by remember { mutableStateOf(false) }
+    var notes by remember {
+        mutableStateOf(runCatching {
+            val a = JSONArray(prefs.getString("notes", "[]"))
+            List(a.length()) { i -> a.getJSONObject(i).let { NotebookNote(it.getString("id"), it.getString("title"), it.getString("body")) } }
+        }.getOrElse { loadError = true; emptyList() })
+    }
+    var query by rememberSaveable { mutableStateOf("") }
+    var editing by remember { mutableStateOf<NotebookNote?>(null) }
+    var deleting by remember { mutableStateOf<NotebookNote?>(null) }
+    fun save(next: List<NotebookNote>) {
+        if (loadError) return
+        val data = JSONArray()
+        next.forEach { data.put(JSONObject().put("id", it.id).put("title", it.title).put("body", it.body)) }
+        prefs.edit().putString("notes", data.toString()).apply()
+        notes = next
+    }
+    Text(if (isFa) "یادداشت‌ها فقط در فضای خصوصی برنامه ذخیره می‌شوند و حافظه خودکار ایجنت نیستند." else "Notes stay in app-private storage and are not agent memory.")
+    if (loadError) {
+        Text(if (isFa) "خواندن دفترچه ممکن نیست؛ داده قبلی دست‌نخورده باقی ماند." else "Could not read notebook; previous data was preserved.")
+        return
+    }
+    OutlinedTextField(query, { query = it }, label = { Text(if (isFa) "جستجو" else "Search") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
+    Button(onClick = { editing = NotebookNote(UUID.randomUUID().toString(), "", "") }, enabled = notes.size < 100) { Text(if (isFa) "یادداشت جدید" else "New note") }
+    notes.filter { it.title.contains(query, true) || it.body.contains(query, true) }.forEach { note ->
+        SettingsGroup(null) {
+            SettingsRow(note.title) { editing = note }
+            Text(note.body.take(240), Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            TextButton(onClick = { deleting = note }) { Text(if (isFa) "حذف" else "Delete") }
         }
-    )
+    }
+    editing?.let { note ->
+        var title by remember(note.id) { mutableStateOf(note.title) }
+        var body by remember(note.id) { mutableStateOf(note.body) }
+        AlertDialog(onDismissRequest = { editing = null }, title = { Text(if (isFa) "یادداشت" else "Note") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(title, { title = it.take(160) }, label = { Text(if (isFa) "عنوان" else "Title") })
+                OutlinedTextField(body, { body = it.take(10000) }, label = { Text(if (isFa) "متن" else "Text") }, minLines = 4, maxLines = 8)
+            } },
+            confirmButton = { TextButton(enabled = title.isNotBlank() && body.isNotBlank(), onClick = {
+                save(listOf(note.copy(title = title.trim(), body = body.trim())) + notes.filterNot { it.id == note.id })
+                editing = null
+            }) { Text(if (isFa) "ذخیره" else "Save") } },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text(if (isFa) "انصراف" else "Cancel") } })
+    }
+    deleting?.let { note ->
+        AlertDialog(onDismissRequest = { deleting = null }, title = { Text(if (isFa) "حذف یادداشت؟" else "Delete note?") },
+            confirmButton = { TextButton(onClick = { save(notes.filterNot { it.id == note.id }); deleting = null }) { Text(if (isFa) "حذف" else "Delete") } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(if (isFa) "انصراف" else "Cancel") } })
+    }
+}
+
+private const val MEMORY_BACKUP_MAX = 2 * 1024 * 1024
+private fun parseMemoryBackup(raw: String): List<Triple<MemoryScope, String, String>> {
+    val obj = JSONObject(raw)
+    require(obj.getInt("version") == 1 && obj.getString("format") == "nova-memory")
+    val a = obj.getJSONArray("entries")
+    require(a.length() <= 500)
+    return List(a.length()) { i ->
+        val item = a.getJSONObject(i)
+        val title = item.getString("title").trim()
+        val content = item.getString("content").trim()
+        require(title.isNotEmpty() && title.length <= 160 && content.isNotEmpty() && content.length <= 10000)
+        Triple(MemoryScope.valueOf(item.getString("scope")), title, content)
+    }.distinct()
+}
+
+@Composable
+private fun MemoryTransferPage(stateHolder: NovaStateHolder, isFa: Boolean, onOpenMemory: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val memories by stateHolder.memories.collectAsStateWithLifecycle()
+    var pending by remember { mutableStateOf<List<Triple<MemoryScope, String, String>>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+    val exportFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            try {
+                val snapshot = memories
+                withContext(Dispatchers.IO) {
+                    require(snapshot.size <= 500)
+                    val a = JSONArray()
+                    snapshot.forEach { m -> a.put(JSONObject().put("scope", m.scope.name).put("title", m.title).put("content", m.content)) }
+                    val bytes = JSONObject().put("version", 1).put("format", "nova-memory").put("entries", a).toString().toByteArray(Charsets.UTF_8)
+                    require(bytes.size <= MEMORY_BACKUP_MAX)
+                    requireNotNull(context.contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes) }
+                }
+                status = if (isFa) "فایل پشتیبان ذخیره شد" else "Backup saved"
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { status = if (isFa) "ذخیره فایل ناموفق بود" else "Backup could not be saved" }
+            finally { busy = false }
+        }
+    }
+    val importFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            busy = true
+            try {
+                pending = withContext(Dispatchers.IO) {
+                    val out = ByteArrayOutputStream()
+                    requireNotNull(context.contentResolver.openInputStream(uri)).use { input ->
+                        val block = ByteArray(8192)
+                        while (true) {
+                            val n = input.read(block)
+                            if (n < 0) break
+                            require(out.size() + n <= MEMORY_BACKUP_MAX)
+                            out.write(block, 0, n)
+                        }
+                    }
+                    parseMemoryBackup(out.toString("UTF-8"))
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { status = if (isFa) "فایل حافظه معتبر نیست یا حجم آن زیاد است" else "Invalid or oversized memory backup" }
+            finally { busy = false }
+        }
+    }
+    Text(if (isFa) "پشتیبان JSON شامل متن حافظه شخصی است؛ آن را فقط در مکان امن ذخیره کن. کلیدهای API در فایل نیستند." else "The JSON backup contains personal memory text. Store it safely; API keys are excluded.")
+    Text(if (isFa) "تعداد حافظه: ${memories.size}" else "Memory entries: ${memories.size}")
+    Button(enabled = !busy, onClick = { exportFile.launch("nova-memory.json") }) { Text(if (isFa) "خروجی حافظه" else "Export memory") }
+    Button(enabled = !busy, onClick = { importFile.launch(arrayOf("application/json", "text/plain")) }) { Text(if (isFa) "ورود فایل حافظه" else "Import memory file") }
+    SettingsRow(if (isFa) "مدیریت حافظه" else "Manage memory", onClick = onOpenMemory)
+    if (status.isNotBlank()) Text(status)
+    pending?.let { entries ->
+        AlertDialog(onDismissRequest = { pending = null }, title = { Text(if (isFa) "ورود ${entries.size} مورد؟" else "Import ${entries.size} entries?") },
+            text = { Text(if (isFa) "موارد تکراری رد می‌شوند؛ هیچ داده موجود حذف یا بازنویسی نمی‌شود." else "Duplicates are skipped; existing data is not deleted or overwritten.") },
+            confirmButton = { TextButton(onClick = {
+                pending = null
+                scope.launch {
+                    busy = true
+                    try {
+                        val count = stateHolder.importMemoryBackup(entries)
+                        status = if (isFa) "$count مورد وارد شد" else "$count entries imported"
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { status = if (isFa) "ورود حافظه ناموفق بود" else "Import failed" }
+                    finally { busy = false }
+                }
+            }) { Text(if (isFa) "تأیید" else "Import") } },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text(if (isFa) "انصراف" else "Cancel") } })
+    }
+}
+
+@Composable
+private fun NovaContactPage(isFa: Boolean) {
+    val context = LocalContext.current
+    var contact by remember { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickContact()) { uri ->
+        contact = if (uri == null) "" else runCatching {
+            context.contentResolver.query(uri, arrayOf(ContactsContract.Contacts.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0).orEmpty() else ""
+            }.orEmpty()
+        }.getOrElse { if (isFa) "خواندن مخاطب ممکن نیست" else "Contact unavailable" }
+    }
+    Text(if (isFa) "فقط مخاطب انتخاب‌شده توسط خودت خوانده می‌شود؛ نوا به کل دفترچه تلفن دسترسی نمی‌گیرد و اطلاعات را ارسال نمی‌کند." else "Only a contact you explicitly select is read. No full address-book access or transmission.")
+    Button(onClick = { runCatching { picker.launch(null) }.onFailure {
+        contact = if (isFa) "انتخابگر مخاطبین موجود نیست" else "Contact picker unavailable"
+    } }) { Text(if (isFa) "انتخاب مخاطب" else "Pick contact") }
+    if (contact.isNotBlank()) {
+        Text(contact, style = MaterialTheme.typography.titleMedium)
+        TextButton(onClick = { contact = "" }) { Text(if (isFa) "پاک کردن انتخاب" else "Clear selection") }
+    }
+}
+
+@Composable
+private fun NovaSharePage(stateHolder: NovaStateHolder, isFa: Boolean) {
+    val context = LocalContext.current
+    val messages by stateHolder.messages.collectAsStateWithLifecycle()
+    var preview by remember { mutableStateOf<String?>(null) }
+    Text(if (isFa) "اشتراک‌گذاری متن مکالمه با انتخاب خودت انجام می‌شود. بدون سرور میزبانی مجاز، پیوند عمومی ساخته نمی‌شود." else "Share conversation text with an explicit choice. Public links require an authorized hosting service.")
+    val chat = messages.filterNot { it.id == "msg-welcome" }
+    Button(enabled = chat.isNotEmpty(), onClick = {
+        preview = chat.joinToString("\n\n") { (if (it.isUser) if (isFa) "شما" else "You" else "NOVA") + ": " + it.text }.take(50000)
+    }) { Text(if (isFa) "پیش‌نمایش اشتراک مکالمه فعلی" else "Preview sharing current conversation") }
+    preview?.let { value ->
+        Text(value)
+        Button(onClick = { shareSettingsText(context, value, isFa); preview = null }) { Text(if (isFa) "اشتراک‌گذاری متن" else "Share text") }
+        TextButton(onClick = { preview = null }) { Text(if (isFa) "انصراف" else "Cancel") }
+    }
+}
+
+@Composable
+private fun NovaReportPage(isFa: Boolean) {
+    val context = LocalContext.current
+    val report = remember { "NOVA ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\nAndroid API ${android.os.Build.VERSION.SDK_INT}\nABI: ${android.os.Build.SUPPORTED_ABIS.joinToString()}" }
+    Text(if (isFa) "این گزارش فقط اطلاعات نسخه و معماری دارد؛ کلید API و متن مکالمات در آن نیست." else "This report includes version and architecture only, not keys or conversations.")
+    Text(report)
+    Button(onClick = { shareSettingsText(context, report, isFa) }) { Text(if (isFa) "اشتراک‌گذاری گزارش" else "Share report") }
 }
