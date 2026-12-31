@@ -2,6 +2,12 @@ package com.example.novaaiagent.feature.chat
 
 import android.app.Activity
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -51,6 +57,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -65,6 +72,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -97,7 +105,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.SelectAll
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.ThumbDown
+import androidx.compose.material.icons.rounded.ThumbUp
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Build
@@ -132,6 +148,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -145,7 +162,10 @@ import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.core.ai.LocalInferenceProvider
 import com.example.novaaiagent.platform.localai.DirectModelCatalog
 import com.example.novaaiagent.feature.localmodels.DirectModelControls
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.input.pointer.pointerInput
@@ -166,6 +186,9 @@ import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.ConversationSummary
 import com.example.novaaiagent.domain.model.ChatMessage
+import com.example.novaaiagent.domain.model.MessageFeedback
+import com.example.novaaiagent.domain.model.MessageReportReason
+import com.example.novaaiagent.domain.model.ReplyQuote
 import com.example.novaaiagent.domain.model.NovaSettingsState
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.platform.LocalContext
@@ -217,6 +240,7 @@ fun ChatScreen(
     onOpenReportWeb: (String) -> Unit = { onOpenWebView() }
 ) {
     val messages by stateHolder.messages.collectAsStateWithLifecycle()
+    val replyTarget by stateHolder.replyTarget.collectAsStateWithLifecycle()
     val conversations by stateHolder.conversations.collectAsStateWithLifecycle()
     val history by stateHolder.history.collectAsStateWithLifecycle()
     val agentState by stateHolder.agentState.collectAsStateWithLifecycle()
@@ -252,6 +276,18 @@ fun ChatScreen(
         if (showAgent && (explicitWeb?.url != null || routedTool != null)) showLivePreview = true
     }
     val haptic = LocalHapticFeedback.current
+    val ttsContext = LocalContext.current
+    var actionMenuMessageId by remember { mutableStateOf<String?>(null) }
+    var selectTextMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var reportMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    val ttsController = remember(ttsContext.applicationContext) { MessageTtsController(ttsContext.applicationContext) }
+    DisposableEffect(ttsController) { onDispose { ttsController.release() } }
+    LaunchedEffect(messages) {
+        if (actionMenuMessageId != null && messages.none { it.id == actionMenuMessageId }) actionMenuMessageId = null
+        if (selectTextMessage != null && messages.none { it.id == selectTextMessage?.id }) selectTextMessage = null
+        if (reportMessage != null && messages.none { it.id == reportMessage?.id }) reportMessage = null
+        if (ttsController.speakingMessageId != null && messages.none { it.id == ttsController.speakingMessageId }) ttsController.stop()
+    }
     val focusManager = LocalFocusManager.current
     val logoInteraction = remember { MutableInteractionSource() }
     var drawerTarget by remember { mutableStateOf(0f) }
@@ -872,7 +908,15 @@ fun ChatScreen(
                     }
                     items(items = messages, key = { message: ChatMessage -> message.id }) { message: ChatMessage ->
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ChatBubble(message = message)
+                            ChatBubble(
+                                message = message,
+                                isFa = isFa,
+                                isSpeaking = ttsController.speakingMessageId == message.id,
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    actionMenuMessageId = message.id
+                                }
+                            )
                             if (!message.isUser &&
                                 settings.aiProvider == "local_mediapipe" &&
                                 localStatus.loadedModelName == null &&
@@ -935,6 +979,10 @@ fun ChatScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp)
                     )
+                }
+                replyTarget?.let { target ->
+                    ReplyQuoteComposerChip(target, isFa, { stateHolder.clearReplyTarget() },
+                        Modifier.padding(horizontal = if (keyboardVisible) 10.dp else 24.dp, vertical = 2.dp))
                 }
                 NovaChatComposer(
                     modifier = Modifier.onGloballyPositioned { composerTopPx = it.positionInRoot().y },
@@ -1441,6 +1489,42 @@ fun ChatScreen(
         )
     }
 
+    actionMenuMessageId?.let { id -> messages.firstOrNull { it.id == id } }?.let { selected ->
+        MessageActionMenuDialog(
+            message = selected,
+            isFa = isFa,
+            isSpeaking = ttsController.speakingMessageId == selected.id,
+            onDismiss = { actionMenuMessageId = null },
+            onFeedback = { stateHolder.setMessageFeedback(selected.id, it) },
+            onReply = { stateHolder.startReplyToMessage(selected); actionMenuMessageId = null },
+            onCopy = { copyTextToClipboard(context, selected.text, isFa); actionMenuMessageId = null },
+            onShare = { shareMessageText(context, selected.text, isFa); actionMenuMessageId = null },
+            onSelectText = { selectTextMessage = selected; actionMenuMessageId = null },
+            onToggleListen = {
+                ttsController.toggleSpeak(selected.id, selected.text, settings.language) {
+                    Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                }
+                actionMenuMessageId = null
+            },
+            onReport = { reportMessage = selected; actionMenuMessageId = null }
+        )
+    }
+    selectTextMessage?.let { selected ->
+        SelectMessageTextDialog(selected, isFa,
+            { copyTextToClipboard(context, selected.text, isFa) }, { selectTextMessage = null })
+    }
+    reportMessage?.let { selected ->
+        ReportMessageDialog(selected, isFa, { reportMessage = null }) { reason, note ->
+            stateHolder.submitMessageReport(selected, reason, note) { success ->
+                if (success) reportMessage = null
+                Toast.makeText(context, if (isFa) {
+                    if (success) "گزارش به‌صورت محلی ثبت شد." else "ثبت گزارش ناموفق بود."
+                } else {
+                    if (success) "Report saved locally." else "Report could not be saved."
+                }, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     ExpandedLiveViewOverlay(
         monitor = liveMonitor,
         language = settings.language,
@@ -1449,8 +1533,9 @@ fun ChatScreen(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatBubble(message: ChatMessage) {
+private fun ChatBubble(message: ChatMessage, isFa: Boolean = true, isSpeaking: Boolean = false, onLongClick: () -> Unit = {}) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start,
@@ -1475,8 +1560,22 @@ private fun ChatBubble(message: ChatMessage) {
             contentColor = MaterialTheme.colorScheme.onSurface,
             shape = RoundedCornerShape(22.dp),
             modifier = Modifier.widthIn(max = 720.dp).novaLiquidGlass(22.dp, accent = message.isUser)
+                .combinedClickable(onClick = {}, onLongClick = onLongClick)
         ) {
             Column(modifier = Modifier.padding(if (message.isUser) 14.dp else 10.dp)) {
+                message.replyToPreview?.takeIf { it.isNotBlank() }?.let { preview ->
+                    Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        shape = RoundedCornerShape(10.dp), modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(horizontal = 8.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(Icons.AutoMirrored.Rounded.Reply, if (isFa) "پاسخ به" else "Replying to",
+                                tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                            Text(preview, style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
                 message.attachmentLabel?.let {
                     Text(
                         text = it,
@@ -1514,11 +1613,14 @@ private fun ChatBubble(message: ChatMessage) {
                     } else {
                         Spacer(modifier = Modifier.width(1.dp))
                     }
-                    Text(
-                        text = message.timestampLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (isSpeaking) Icon(Icons.Rounded.VolumeUp, if (isFa) "در حال پخش" else "Speaking",
+                            tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
+                        MessageFeedback.fromStorage(message.feedback)?.let { fb ->
+                            Text(if (fb == MessageFeedback.UP) "👍" else "👎", style = MaterialTheme.typography.labelSmall)
+                        }
+                        Text(message.timestampLabel, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -1800,5 +1902,235 @@ private fun NovaSlidingDrawerItem(
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+
+private class MessageTtsController(context: Context) : TextToSpeech.OnInitListener {
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var tts: TextToSpeech? = null
+    private var ready = false
+    private var activeUtteranceId: String? = null
+    private var released = false
+    var speakingMessageId by mutableStateOf<String?>(null)
+        private set
+
+    init { tts = runCatching { TextToSpeech(appContext, this) }.getOrNull() }
+
+    override fun onInit(status: Int) {
+        mainHandler.post {
+            if (!released) {
+                ready = status == TextToSpeech.SUCCESS
+                if (ready) tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) = finish(utteranceId)
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) = finish(utteranceId)
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(utteranceId)
+                })
+            }
+        }
+    }
+
+    private fun finish(utteranceId: String?) {
+        mainHandler.post {
+            if (utteranceId != null && activeUtteranceId == utteranceId) {
+                activeUtteranceId = null
+                speakingMessageId = null
+            }
+        }
+    }
+
+    fun toggleSpeak(messageId: String, rawText: String, language: AppLanguage, onUnavailable: (String) -> Unit) {
+        if (speakingMessageId == messageId) { stop(); return }
+        val isFa = language == AppLanguage.FA
+        val cleaned = MessageActionLogic.prepareTtsText(rawText)
+        if (cleaned.isEmpty()) {
+            onUnavailable(if (isFa) "متنی برای خواندن وجود ندارد." else "No text to read aloud.")
+            return
+        }
+        val engine = tts
+        if (!ready || engine == null) {
+            onUnavailable(if (isFa) "موتور تبدیل متن به گفتار روی دستگاه آماده نیست." else "Text-to-speech engine is not ready on this device.")
+            return
+        }
+        val locale = if (isFa) Locale("fa", "IR") else Locale.US
+        // Never send private chat text through a network-only TTS voice.
+        val offlineVoice = runCatching {
+            engine.voices.orEmpty().filter { !it.isNetworkConnectionRequired && it.locale.language == locale.language }
+                .sortedByDescending { it.locale == locale }.firstOrNull()
+        }.getOrNull()
+        if (offlineVoice == null || engine.setVoice(offlineVoice) != TextToSpeech.SUCCESS) {
+            onUnavailable(if (isFa) "صدای آفلاین فارسی روی این دستگاه آماده نیست." else "An offline voice pack for this language is not available.")
+            return
+        }
+        val utteranceId = UUID.randomUUID().toString()
+        activeUtteranceId = utteranceId
+        if (engine.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.SUCCESS) {
+            speakingMessageId = messageId
+        } else {
+            stop()
+            onUnavailable(if (isFa) "پخش صوتی پیام ناموفق بود." else "Unable to speak this message.")
+        }
+    }
+
+    fun stop() {
+        activeUtteranceId = null
+        speakingMessageId = null
+        runCatching { tts?.stop() }
+    }
+
+    fun release() {
+        released = true
+        stop()
+        runCatching { tts?.shutdown() }
+        tts = null
+        ready = false
+    }
+}
+
+private fun copyTextToClipboard(context: Context, text: String, isFa: Boolean) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    if (cm == null) {
+        Toast.makeText(context, if (isFa) "دسترسی به کلیپ‌بورد ممکن نیست." else "Clipboard unavailable.", Toast.LENGTH_SHORT).show()
+        return
+    }
+    cm.setPrimaryClip(ClipData.newPlainText("NOVA message", text))
+    Toast.makeText(context, if (isFa) "کپی شد." else "Copied.", Toast.LENGTH_SHORT).show()
+}
+
+private fun shareMessageText(context: Context, text: String, isFa: Boolean) {
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    try {
+        context.startActivity(Intent.createChooser(sendIntent, if (isFa) "اشتراک‌گذاری پیام" else "Share message"))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, if (isFa) "برنامه‌ای برای اشتراک‌گذاری یافت نشد." else "No app available to share text.", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun ReplyQuoteComposerChip(reply: ReplyQuote, isFa: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(16.dp), modifier = modifier.fillMaxWidth().novaLiquidGlass(16.dp, panel = true)) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.AutoMirrored.Rounded.Reply, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (isFa) { if (reply.isUser) "در پاسخ به پیام شما" else "در پاسخ به NOVA" }
+                    else { if (reply.isUser) "Replying to you" else "Replying to NOVA" },
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                Text(reply.preview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = onDismiss, integrated = true) {
+                Icon(Icons.Rounded.Close, if (isFa) "لغو پاسخ" else "Dismiss reply", modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageActionMenuDialog(
+    message: ChatMessage, isFa: Boolean, isSpeaking: Boolean, onDismiss: () -> Unit,
+    onFeedback: (MessageFeedback) -> Unit, onReply: () -> Unit, onCopy: () -> Unit, onShare: () -> Unit,
+    onSelectText: () -> Unit, onToggleListen: () -> Unit, onReport: () -> Unit
+) {
+    val activeFeedback = MessageFeedback.fromStorage(message.feedback)
+    val layoutDir = if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr
+    Dialog(onDismissRequest = onDismiss) {
+        CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
+            Surface(color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
+                shape = RoundedCornerShape(24.dp),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 320.dp).novaLiquidGlass(24.dp, panel = true)) {
+                Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 12.dp, horizontal = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(MessageActionLogic.buildReplyPreview(message.text, maxChars = 42),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(8.dp))
+                        Row(Modifier.novaLiquidGlass(999.dp, accent = activeFeedback != null).padding(horizontal = 4.dp, vertical = 2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(onClick = { onFeedback(MessageFeedback.UP) }, integrated = true) {
+                                Icon(Icons.Rounded.ThumbUp, if (isFa) "پسندیدم" else "Thumbs up",
+                                    tint = if (activeFeedback == MessageFeedback.UP) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(onClick = { onFeedback(MessageFeedback.DOWN) }, integrated = true) {
+                                Icon(Icons.Rounded.ThumbDown, if (isFa) "نپسندیدم" else "Thumbs down",
+                                    tint = if (activeFeedback == MessageFeedback.DOWN) NovaRed else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    HorizontalDivider(Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    DropdownMenuItem(text = { Text(if (isFa) "پاسخ" else "Reply") },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Rounded.Reply, null) }, onClick = onReply)
+                    DropdownMenuItem(text = { Text(if (isFa) "کپی" else "Copy") },
+                        leadingIcon = { Icon(Icons.Rounded.ContentCopy, null) }, onClick = onCopy)
+                    DropdownMenuItem(text = { Text(if (isFa) "اشتراک‌گذاری" else "Share") },
+                        leadingIcon = { Icon(Icons.Rounded.Share, null) }, onClick = onShare)
+                    DropdownMenuItem(text = { Text(if (isFa) "انتخاب متن" else "Select text") },
+                        leadingIcon = { Icon(Icons.Rounded.SelectAll, null) }, onClick = onSelectText)
+                    DropdownMenuItem(text = { Text(if (isSpeaking) { if (isFa) "توقف پخش" else "Stop" } else { if (isFa) "شنیدن" else "Listen" }) },
+                        leadingIcon = { Icon(if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp, null) }, onClick = onToggleListen)
+                    DropdownMenuItem(text = { Text(if (isFa) "گزارش" else "Report") },
+                        leadingIcon = { Icon(Icons.Rounded.Flag, null) }, onClick = onReport)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectMessageTextDialog(message: ChatMessage, isFa: Boolean, onCopyAll: () -> Unit, onDismiss: () -> Unit) {
+    CompositionLocalProvider(LocalLayoutDirection provides if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        AlertDialog(onDismissRequest = onDismiss, title = { Text(if (isFa) "انتخاب متن پیام" else "Select message text") },
+            text = {
+                SelectionContainer {
+                    Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+                        Text(message.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = onDismiss) { Text(if (isFa) "بستن" else "Close") } },
+            dismissButton = { TextButton(onClick = onCopyAll) { Text(if (isFa) "کپی کامل" else "Copy all") } })
+    }
+}
+
+@Composable
+private fun ReportMessageDialog(message: ChatMessage, isFa: Boolean, onDismiss: () -> Unit, onSubmit: (MessageReportReason, String) -> Unit) {
+    var selectedReason by remember { mutableStateOf(MessageReportReason.INACCURATE) }
+    var note by remember { mutableStateOf("") }
+    val canSubmit = MessageActionLogic.isValidReport(selectedReason.id, note)
+    CompositionLocalProvider(LocalLayoutDirection provides if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        AlertDialog(onDismissRequest = onDismiss, title = { Text(if (isFa) "گزارش پیام (محلی)" else "Report message (local)") },
+            text = {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(MessageActionLogic.buildReplyPreview(message.text, maxChars = 80), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    MessageReportReason.entries.forEach { reason ->
+                        Row(Modifier.fillMaxWidth().clickable { selectedReason = reason }.padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = selectedReason == reason, onClick = { selectedReason = reason })
+                            Text(if (isFa) reason.labelFa else reason.labelEn, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    OutlinedTextField(value = note, onValueChange = { note = it.take(MessageActionLogic.MAX_REPORT_NOTE_LENGTH) },
+                        label = { Text(if (isFa) { if (selectedReason == MessageReportReason.OTHER) "توضیح (الزامی)" else "توضیح اختیاری" }
+                            else { if (selectedReason == MessageReportReason.OTHER) "Note (required)" else "Optional note" }) },
+                        maxLines = 3, modifier = Modifier.fillMaxWidth())
+                    Text(if (isFa) "این گزارش فقط روی دستگاه ذخیره می‌شود و به سرور بیرونی ارسال نمی‌گردد."
+                        else "Saved locally on this device only. No external network call is made.",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = { TextButton(enabled = canSubmit, onClick = { onSubmit(selectedReason, note) }) { Text(if (isFa) "ثبت گزارش" else "Submit") } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text(if (isFa) "انصراف" else "Cancel") } })
     }
 }
