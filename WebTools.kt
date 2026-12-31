@@ -21,6 +21,8 @@ class WebFetchPreviewTool(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
+        .followSslRedirects(false)
         .build()
 ) : ToolContract {
     override val id = "web_fetch_preview"

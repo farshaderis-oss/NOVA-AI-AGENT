@@ -19,6 +19,7 @@ class NovaCoreEngine(
 ) {
 
     enum class OfflineIntent {
+        TODAY,
         BATTERY,
         DEVICE,
         NETWORK,
@@ -40,6 +41,11 @@ class NovaCoreEngine(
         val classified = classify(rawCommand)
         return try {
             when (classified.intent) {
+                OfflineIntent.TODAY -> if (isFa) {
+                    val locale = android.icu.util.ULocale("fa_IR@calendar=persian")
+                    val date = android.icu.text.SimpleDateFormat("EEEE d MMMM yyyy", locale).format(java.util.Date())
+                    "امروز $date است."
+                } else "Today is ${java.time.LocalDate.now()}."
                 OfflineIntent.BATTERY -> if (SafeDiagnosticsContract.authorize("battery") is DiagnosticCheckResult.Permitted) batteryStatus(isFa) else null
                 OfflineIntent.DEVICE -> if (SafeDiagnosticsContract.authorize("ram") is DiagnosticCheckResult.Permitted) deviceStatus(isFa) else null
                 OfflineIntent.NETWORK -> if (SafeDiagnosticsContract.authorize("network") is DiagnosticCheckResult.Permitted) networkStatus(isFa) else null
@@ -63,9 +69,51 @@ class NovaCoreEngine(
     }
 
     companion object {
+        fun canLearn(answer: String) = answer.isNotBlank() && !LocalInferenceProvider.hasSetupNotice(answer) &&
+            !answer.startsWith("نتوانستم") && !answer.startsWith("ممنون از بازخورد") && !answer.startsWith("باشه، در این گفتگو")
+
+        // Reuse only formatting, never the earlier answer or a device reading.
+        fun confirmedStyle(history: List<AiMessage>): Pair<String, String>? {
+            for (i in history.lastIndex downTo 2) {
+                val ack = history[i]
+                val feedback = history[i - 1]
+                val reply = history[i - 2]
+                if (ack.isUser || !feedback.isUser || reply.isUser || !canLearn(reply.text)) continue
+                if (ack.text != "باشه، در این گفتگو سبک همین پاسخ را در نظر می‌گیرم." ||
+                    feedback.text.trimEnd('!', '.', '؟') !in setOf("درست بود", "همین خوبه", "همینطوری جواب بده")) continue
+                return when {
+                    reply.text.contains("```") -> " کد را در بلوک کد بنویس." to " Format code in fenced blocks."
+                    reply.text.lines().size >= 3 -> " پاسخ را مرحله‌بندی کن." to " Use steps."
+                    else -> " جواب مستقیم را اول بگو." to " Lead with the answer."
+                }
+            }
+            return null
+        }
+
+        private fun normalizedLocalQuery(text: String) = normalizeNetworkCommand(text.lowercase())
+            .replace("آدرس", "ادرس").replace("نووا", "nova").replace("نوا", "nova")
+            .removePrefix("لطفا ").trim()
+
+        fun isModelFolderQuery(text: String): Boolean {
+            val command = normalizedLocalQuery(text)
+            return command in setOf("ادرس پوشه nova را بده", "ادرس پوشه nova رو بده",
+                "ادرس پوشه nova", "مسیر پوشه nova", "مسیر پوشه nova را بده",
+                "پوشه nova کجاست", "ادرس پوشه مدل ها را بده", "مسیر مدل ها",
+                "nova folder path", "show nova folder path", "where is the nova folder")
+        }
+
+        fun isTranslatePrevious(text: String): Boolean =
+            normalizedLocalQuery(text) in setOf("کل پیام ترجمه شود", "کل پیام را ترجمه کن",
+                "پیام قبلی را ترجمه کن", "پاسخ قبلی را ترجمه کن", "translate the previous reply")
+
+        fun isStop(text: String) = normalizeNetworkCommand(text.lowercase()) in
+            setOf("استاپ", "توقف", "بس کن", "متوقف شو", "متوقف کن", "stop")
+        private val today = setOf("تاریخ امروز را بگو", "تاریخ امروز رو بگو", "تاریخ امروز", "امروز چندمه", "امروز چندم است",
+            "امروز چندمه بگو", "تاریخ امروز چیه", "امروز چه روزیه", "what is today's date", "today's date")
         private val batteryCommands = setOf("باتری", "وضعیت باتری", "battery", "battery status")
         private val deviceCommands = setOf("دستگاه", "وضعیت دستگاه", "device info", "ram", "رم")
         private val networkCommands = setOf(
+            "دسترسی تو به وای فای برقرار هست یا نه", "به وای فای وصلی", "وای فای وصله", "وای فای", "اینترنت وصله",
             "شبکه", "وضعیت شبکه", "network", "network status",
             "وضعیت وای فای", "وضعیت وایفای", "بررسی شبکه", "شبکه را بررسی کن",
             "وای فای را بررسی کن", "وایفای را بررسی کن",
@@ -89,6 +137,7 @@ class NovaCoreEngine(
             val socialPhrase = normalized.trimEnd('!', '?', '؟', '.', '،', '…', ' ').trim()
 
             return when {
+                normalizeNetworkCommand(normalized).removePrefix("لطفا ") in today -> ClassifiedCommand(OfflineIntent.TODAY)
                 socialPhrase in greetings -> ClassifiedCommand(OfflineIntent.GREETING)
                 socialPhrase in wellbeing -> ClassifiedCommand(OfflineIntent.WELLBEING)
                 socialPhrase in thanks -> ClassifiedCommand(OfflineIntent.THANKS)
@@ -113,7 +162,7 @@ class NovaCoreEngine(
         private fun normalizeNetworkCommand(command: String): String =
             command.replace('ي', 'ی').replace('ك', 'ک').replace('\u200c', ' ')
                 .trimEnd('!', '?', '؟', '.', '،', '…', ' ').trim()
-                .replace(Regex("\\s+"), " ")
+                .replace(Regex("\\s+"), " ").replace("وایفای", "وای فای")
 
         private fun buildOfflineHelp(isFa: Boolean, hasMemory: Boolean): String {
             return if (isFa) {

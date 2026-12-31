@@ -11,7 +11,8 @@
   - `FileProvider` restricted to camera cache path (`exported="false"`).
   - Notification listener source includes package filtering, OTP/banking keyword filtering and a six-hour in-memory buffer. However, the current archive does not yet wire an in-app setting to enable capture or configure the allowlist; capture remains disabled by default.
   - `RiskPolicyEngine` enforces user approval on `MEDIUM`, `HIGH`, and `CRITICAL` actions with prompt-injection override checks.
-- **CI/CD**: Single authoritative workflow at `.github/workflows/android.yml` running `testDebugUnitTest`, `lintDebug`, `assembleDebug`, and generating a SHA-256 checksum.
+- **CI/CD**: The authoritative workflow runs `testCompactUnitTest`, `lintCompact`, and `assembleCompact`, validates signature and required ARM64 native engines, checks the 55,000,000-byte APK limit against the approved 52,314,419-byte baseline, and generates a SHA-256 checksum.
+- **Standard ARM64 APK**: CI uploads `NOVA-ARM64-APK` as the default installable artifact. It keeps R8/resource shrinking and the validated `.compact` application ID and existing debug signing configuration, so the accepted build identity is unchanged. Upgrades require the same signing certificate; the separate legacy `.debug` app retains its private data. Production `release` retains its existing application ID and signing requirements and uses ARM64 with the same shrinking. Debug remains available for development, not as the default artifact.
 
 - **Agent web reports:** the live status/preview floats under the crystal; completed reports are saved in their originating conversation with bounded local image/HTML previews and an explicit Open Browser action. Snapshot HTML is rendered with scripts, network, and file access disabled; it is not a full remote browser recording.
 

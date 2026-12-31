@@ -38,20 +38,9 @@ import java.util.UUID
 sealed class AgentEvent {
     data class StateChanged(val state: AgentLifecycleState, val note: String) : AgentEvent()
     data class ToolCompleted(val toolId: String, val output: ToolOutput) : AgentEvent()
+    // One-shot request from an explicit user command, only after the security gate.
+    data class OpenWebsite(val conversationId: String?, val url: String) : AgentEvent()
     data class RunReport(val runId: String, val conversationId: String?, val summary: String, val url: String?, val html: String?, val image: ByteArray?) : AgentEvent()
-}
-
-enum class AgentExecutionPhase {
-    CREATED,
-    PLANNING,
-    WAITING_FOR_APPROVAL,
-    RUNNING,
-    PAUSED,
-    CANCELLING,
-    CANCELLED,
-    FAILED,
-    COMPLETED,
-    RECOVERABLE
 }
 
 class AgentOrchestrator(
@@ -89,7 +78,9 @@ class AgentOrchestrator(
         model: String,
         requireApprovalForRisky: Boolean = true,
         providerId: String? = null,
-        conversationId: String? = null
+        conversationId: String? = null,
+        chatPlan: ChatToolPlan? = null,
+        localReportFormat: (suspend (ToolOutput) -> String?)? = null
     ) {
         cancelAll()
         lastRequest = userRequest.trim().ifEmpty {
@@ -101,7 +92,9 @@ class AgentOrchestrator(
         lastConversationId = conversationId
         val runId = "run-${UUID.randomUUID()}"
         val startMillis = System.currentTimeMillis()
-        val plannedTools = selectToolsForIntent(lastRequest)
+        val verifiedPlan = chatPlan?.takeIf { it in ChatToolRouter.candidates(lastRequest) }
+        val plannedTools = if (chatPlan != null) listOfNotNull(verifiedPlan?.let { toolRegistry.get(it.toolId) })
+            else selectToolsForIntent(lastRequest)
 
         val steps = plannedTools.mapIndexed { idx, tool ->
             AgentStep(
@@ -125,7 +118,8 @@ class AgentOrchestrator(
             statusNoteFa = "مرحله ۱–۳: درک هدف، بازیابی حافظه و برنامه‌ریزی…",
             statusNoteEn = "Stages 1–3: Intent, Context, and Planning…"
         )
-        val detectedUrl = extractHttpsUrl(lastRequest)
+        val explicitWeb = parseExplicitWebCommand(lastRequest)
+        val detectedUrl = verifiedPlan?.input?.params?.get("url") ?: explicitWeb?.url ?: extractHttpsUrl(lastRequest)
         _liveMonitor.value = LiveMonitorState(
             isVisible = true,
             isExpanded = false,
@@ -134,7 +128,7 @@ class AgentOrchestrator(
             statusEn = if (detectedUrl != null) "Browsing the web" else "Thinking…",
             thinkingSummaryFa = "در حال تحلیل درخواست و انتخاب ابزارهای مناسب…",
             thinkingSummaryEn = "Analyzing request and selecting tools…",
-            activeUrl = detectedUrl,
+            activeUrl = null,
             activeToolName = plannedTools.firstOrNull()?.id,
             pointerXFraction = 0.4f,
             pointerYFraction = 0.42f,
@@ -156,6 +150,9 @@ class AgentOrchestrator(
         runJob = scope.launch {
             persistRun(runId, lastRequest, AgentLifecycleState.PLANNING, startMillis, steps)
             val collectedOutputs = mutableListOf<ToolOutput>()
+            if ((explicitWeb != null || chatPlan != null) && plannedTools.isEmpty()) collectedOutputs += ToolOutput(
+                chatPlan?.toolId ?: "web_fetch_preview", false, "ابزار یا فرمان معتبر در دسترس نیست؛ هیچ کاری اجرا نشد.",
+                "Tool or valid command unavailable; no action executed.", errorCode = "TOOL_UNAVAILABLE")
             var reportUrl: String? = null
             var reportHtml: String? = null
             var reportImage: ByteArray? = null
@@ -173,6 +170,8 @@ class AgentOrchestrator(
                 var stepApproved = false
                 if (enabledBeforeApproval && initialGuardDecision != GuardDecision.DENY &&
                     (policy != PolicyDecision.ALLOW || initialGuardDecision == GuardDecision.REQUIRE_APPROVAL)) {
+                    val deferred = CompletableDeferred<Boolean>()
+                    approvalDeferred = deferred
                     currentSteps = updateStep(currentSteps, stepNum, AgentLifecycleState.WAITING_APPROVAL, null)
                     _state.update {
                         it.copy(
@@ -195,8 +194,6 @@ class AgentOrchestrator(
                         isTyping = false
                     )
                     persistRun(runId, lastRequest, AgentLifecycleState.WAITING_APPROVAL, startMillis, currentSteps)
-                    val deferred = CompletableDeferred<Boolean>()
-                    approvalDeferred = deferred
                     val approved = deferred.await()
                     approvalDeferred = null
                     if (!approved) {
@@ -219,7 +216,7 @@ class AgentOrchestrator(
                     )
                 }
 
-                val toolInput = buildToolInput(tool, lastRequest)
+                val toolInput = verifiedPlan?.input ?: buildToolInput(tool, lastRequest)
                 val stepUrl = toolInput.params["url"]?.takeIf { it.startsWith("https://") } ?: extractHttpsUrl(lastRequest)
                 val isWebTool = tool.id.contains("web", ignoreCase = true) || stepUrl != null
                 pushMonitorEvent(
@@ -259,6 +256,14 @@ class AgentOrchestrator(
                 } else if (circuitOpen) {
                     ToolOutput(tool.id, false, "ابزار پس از خطاهای متوالی موقتاً متوقف است.", "Tool temporarily blocked after repeated failures.", errorCode = "CIRCUIT_OPEN")
                 } else try {
+                    // The internal browser must not depend on an OkHttp preview succeeding.
+                    // Never navigate to a URL produced by an AI or returned by a website.
+                    val requestedUrl = explicitWeb?.url
+                    if (tool.id == "web_fetch_preview" && requestedUrl != null &&
+                        requestedUrl == toolInput.params["url"] &&
+                        (verifiedPlan == null || verifiedPlan.choiceId == "OPEN_WEB")) {
+                        _events.emit(AgentEvent.OpenWebsite(conversationId, requestedUrl))
+                    }
                     withTimeoutOrNull(tool.timeoutMs) {
                         tool.execute(toolInput)
                     } ?: ToolOutput(
@@ -281,12 +286,15 @@ class AgentOrchestrator(
                 }
                 // The monitor retains a bounded visual result locally; do not pass it into history or provider summaries.
                 if (tool.id == "web_fetch_preview") {
+                    reportUrl = null
+                    reportImage = null
+                    reportHtml = null
                     if (validated.success) {
                         reportUrl = validated.data["url"]?.takeIf { it.startsWith("https://", ignoreCase = true) }
                         reportHtml = validated.previewHtml
                         reportImage = validated.previewImage
                     }
-                    _liveMonitor.update { it.copy(previewImage = reportImage, previewHtml = reportHtml) }
+                    _liveMonitor.update { it.copy(activeUrl = reportUrl, previewImage = reportImage, previewHtml = reportHtml) }
                 }
                 collectedOutputs.add(validated.copy(previewImage = null, previewHtml = null))
                 _events.tryEmit(AgentEvent.ToolCompleted(tool.id, validated.copy(previewImage = null, previewHtml = null)))
@@ -319,7 +327,20 @@ class AgentOrchestrator(
             }
 
             // Stage 9–10: Final Response (Gemini if key set, else deterministic summary)
-            val finalNote = buildFinalSummary(collectedOutputs, language, model, providerId)
+            // Explicit browsing reports the verified tool result, never a model's invented success.
+            val finalNote = if (chatPlan != null && collectedOutputs.size == 1) {
+                val result = collectedOutputs.single()
+                if (result.success && localReportFormat != null) pushMonitorEvent(
+                    kind = AgentActionKind.THINKING, statusFa = "در حال تنظیم گزارش واقعی…", statusEn = "Formatting verified report…",
+                    titleFa = "تنظیم گزارش از نتیجه ابزار", titleEn = "Formatting tool result", isTyping = true
+                )
+                val format = if (result.success && localReportFormat != null) try {
+                    withTimeoutOrNull(10_000L) { localReportFormat(result) }
+                } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null } else null
+                ChatToolRouter.verifiedReport(result, format)
+            } else if (explicitWeb != null) {
+                collectedOutputs.joinToString(" • ") { it.summaryFa } to collectedOutputs.joinToString(" • ") { it.summaryEn }
+            } else buildFinalSummary(collectedOutputs, language, model, providerId)
             val finalLifecycle = if (collectedOutputs.all { it.success }) {
                 AgentLifecycleState.COMPLETED
             } else {
@@ -480,7 +501,7 @@ class AgentOrchestrator(
                 statusEn = statusEn,
                 thinkingSummaryFa = if (detail.isNotBlank()) detail else titleFa,
                 thinkingSummaryEn = if (detail.isNotBlank()) detail else titleEn,
-                activeUrl = url ?: current.activeUrl,
+                // Only a successful preview may supply a navigable address.
                 activeToolName = toolName ?: current.activeToolName,
                 pointerXFraction = pointerX ?: current.pointerXFraction,
                 pointerYFraction = pointerY ?: current.pointerYFraction,
@@ -492,6 +513,78 @@ class AgentOrchestrator(
     }
 
     companion object {
+        data class ExplicitWebCommand(val url: String?)
+
+        // Deterministic pronunciations, not a model-generated address or a lookup on guessed names.
+        private val spokenLabels = mapOf(
+            "گوگل" to "google", "یوتیوب" to "youtube", "یو تیوب" to "youtube",
+            "گیت هاب" to "github", "گیتهاب" to "github", "چت جی پی تی" to "chatgpt",
+            "ویکی پدیا" to "wikipedia", "ویکیپدیا" to "wikipedia",
+            "کام" to "com", "کوم" to "com", "نت" to "net", "اورگ" to "org", "ارگ" to "org",
+            "آی آر" to "ir", "ای آر" to "ir", "آی او" to "io", "ای او" to "io",
+            "آی انفو" to "info", "اینفو" to "info", "دِو" to "dev", "دیو" to "dev",
+            "دبلیو دبلیو دبلیو" to "www"
+        )
+        private val namedSites = mapOf(
+            "گوگل" to "google.com", "google" to "google.com",
+            "یوتیوب" to "youtube.com", "یو تیوب" to "youtube.com", "youtube" to "youtube.com",
+            "گیت هاب" to "github.com", "گیتهاب" to "github.com", "github" to "github.com",
+            "چت جی پی تی" to "chatgpt.com", "chatgpt" to "chatgpt.com",
+            "ویکی پدیا" to "wikipedia.org", "ویکیپدیا" to "wikipedia.org", "wikipedia" to "wikipedia.org"
+        )
+
+        private fun normalizeSpokenText(text: String) = text.trim()
+            .replace('\u200c', ' ')
+            .replace(Regex("""\s+"""), " ")
+
+        private fun validateHttpsTarget(raw: String): String? {
+            if (raw.any { it.isWhitespace() || it == '\\' || it.isISOControl() }) return null
+            val candidate = if (raw.contains("://")) raw else "https://$raw"
+            val uri = runCatching { java.net.URI(candidate) }.getOrNull() ?: return null
+            if (!uri.scheme.equals("https", ignoreCase = true) || uri.host?.contains('.') != true ||
+                uri.rawUserInfo != null || uri.port !in -1..65535) return null
+            return uri.toASCIIString()
+        }
+
+        /** Accept arbitrary written ASCII HTTPS domains and spoken separators. Known Persian names
+         * are normalized locally. Unknown phonetic labels remain unresolved instead of guessing. */
+        private fun normalizeWebTarget(target: String): String? {
+            validateHttpsTarget(target)?.let { return it }
+            if (target.contains("://") || target.contains('@') || target.contains('/') ||
+                target.contains('\\') || target.contains(':') || target.any { it.isISOControl() }) return null
+            val normalized = normalizeSpokenText(target).replace('ي', 'ی').replace('ك', 'ک').lowercase(Locale.ROOT)
+            namedSites[normalized]?.let { return validateHttpsTarget(it) }
+            val host = normalized.replace(Regex("""\s+(?:دات|نقطه|dot)\s+""", RegexOption.IGNORE_CASE), ".")
+                .replace(Regex("""\s*\.\s*"""), ".")
+            val labels = host.split('.')
+            if (labels.size < 2) return null
+            val asciiLabels = labels.map { label ->
+                val translated = spokenLabels[label.trim()] ?: label.trim()
+                if (!Regex("""[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?""").matches(translated)) return null
+                translated
+            }
+            return validateHttpsTarget(asciiLabels.joinToString("."))
+        }
+
+        /** Narrow direct commands from user input only. Never execute URLs found in model output. */
+        fun parseExplicitWebCommand(text: String): ExplicitWebCommand? {
+            val command = normalizeSpokenText(text).trimEnd('!', '؟', '?', '،', '؛')
+            val patterns = listOf(
+                Regex("""^(?:لطفا[ً]? )?(?:سایت |سايت |وب سایت |وبسایت |صفحه وب |آدرس )?(.+?)(?: (?:رو|را))? باز (?:کن|بکن)$""", RegexOption.IGNORE_CASE),
+                Regex("""^(?:لطفا[ً]? )?باز (?:کن|بکن) (?:سایت |وب سایت |وبسایت |صفحه وب )?(.+)$""", RegexOption.IGNORE_CASE),
+                Regex("""^(?:لطفا[ً]? )?(?:برو به|برو توی|برو تو|برو داخل) (?:سایت |وب سایت |وبسایت )?(.+)$""", RegexOption.IGNORE_CASE),
+                Regex("""^(?:لطفا[ً]? )?وارد (?:سایت |وب سایت |وبسایت )?(.+?) شو$""", RegexOption.IGNORE_CASE),
+                Regex("""^(?:please )?(?:open|visit|go to) (?:the )?(?:website )?(.+)$""", RegexOption.IGNORE_CASE)
+            )
+            val target = patterns.firstNotNullOfOrNull { it.matchEntire(command)?.groupValues?.get(1) }?.trim() ?: return null
+            val normalized = normalizeWebTarget(target)
+            val siteCue = Regex("""(?:^| )(?:سایت|سايت|وبسایت|وب سایت|صفحه وب|website)(?: |$)""", RegexOption.IGNORE_CASE).containsMatchIn(command)
+            val addressCue = target.contains('.') || target.contains("://") ||
+                Regex("""(?:^| )(?:دات|نقطه|dot)(?: |$)""", RegexOption.IGNORE_CASE).containsMatchIn(target)
+            // Do not turn unrelated commands, educational examples or unknown guessed URLs into browser actions.
+            return if (normalized != null || siteCue || addressCue) ExplicitWebCommand(normalized) else null
+        }
+
         fun extractHttpsUrl(text: String): String? {
             return Regex("https://\\S+").find(text)?.value
         }
@@ -516,6 +609,9 @@ class AgentOrchestrator(
     }
 
     fun selectToolsForIntent(request: String): List<ToolContract> {
+        val explicitWeb = parseExplicitWebCommand(request)
+        if (explicitWeb != null) return if (explicitWeb.url != null)
+            listOfNotNull(toolRegistry.get("web_fetch_preview")) else emptyList()
         val q = request.lowercase()
         val chosen = mutableListOf<ToolContract>()
         fun addIfPresent(id: String) {
@@ -552,7 +648,7 @@ class AgentOrchestrator(
         val q = request.lowercase()
         return when (tool.id) {
             "web_fetch_preview" -> {
-                val url = Regex("https://\\S+").find(request)?.value.orEmpty()
+                val url = parseExplicitWebCommand(request)?.url ?: extractHttpsUrl(request).orEmpty()
                 ToolInput(query = request, params = mapOf("url" to url))
             }
             "sys_launch_intent" -> {

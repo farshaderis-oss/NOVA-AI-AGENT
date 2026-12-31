@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-debug:
-    name: Build Debug APK & Run Unit Tests
+  build-arm64:
+    name: Build optimized ARM64 APK & Run Unit Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -179,38 +179,49 @@ jobs:
           echo "NOVA AI Agent v0.8.0-Pro structure assembled successfully."
 
       - name: Run unit tests
-        run: gradle testDebugUnitTest --no-daemon --stacktrace
+        run: gradle testCompactUnitTest --no-daemon --stacktrace
 
       - name: Upload unit test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-AI-Agent-unit-tests
-          path: app/build/test-results/testDebugUnitTest/*.xml
+          path: app/build/test-results/testCompactUnitTest/*.xml
           if-no-files-found: error
 
       - name: Run Android Lint
-        run: gradle lintDebug --no-daemon
+        run: gradle lintCompact --no-daemon
 
       - name: Upload Lint report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-AI-Agent-lint-report
-          path: app/build/reports/lint-results-debug.html
+          path: app/build/reports/lint-results-compact.html
           if-no-files-found: ignore
 
-      - name: Assemble Debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
+      - name: Build and verify standard ARM64 APK
+        run: |
+          set -euo pipefail
+          gradle assembleCompact --no-daemon --stacktrace
+          apk=app/build/outputs/apk/compact/app-compact.apk
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+          size=$(stat -c %s "$apk")
+          echo "ARM64 APK: $size bytes (validated baseline: 52314419; limit: 55000000)" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$size" -le 55000000
+          unzip -Z1 "$apk" > /tmp/nova-arm64-apk-entries.txt
+          abis=$(grep '^lib/' /tmp/nova-arm64-apk-entries.txt | cut -d/ -f2 | sort -u)
+          test "$abis" = "arm64-v8a"
+          for lib in liblitertlm_jni.so libllm_inference_engine_jni.so libtranslate_jni.so; do
+            grep -Fx "lib/arm64-v8a/$lib" /tmp/nova-arm64-apk-entries.txt
+          done
 
-      - name: Compute APK SHA-256 checksum
-        run: sha256sum app/build/outputs/apk/debug/app-debug.apk | tee app/build/outputs/apk/debug/app-debug.apk.sha256
-
-      - name: Upload Debug APK artifact
+      - name: Upload standard ARM64 APK
         uses: actions/upload-artifact@v4
         with:
-          name: NOVA-AI-Agent-debug-apk
+          name: NOVA-ARM64-APK
           path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/apk/debug/app-debug.apk.sha256
+            app/build/outputs/apk/compact/app-compact.apk
+            app/build/outputs/apk/compact/app-compact.apk.sha256
           if-no-files-found: error

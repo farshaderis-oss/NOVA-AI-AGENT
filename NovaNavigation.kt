@@ -2,6 +2,17 @@ package com.example.novaaiagent.ui.navigation
 
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.tween
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -16,6 +27,7 @@ import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.feature.agent.AgentWorkspaceScreen
 import com.example.novaaiagent.feature.chat.ChatScreen
 import com.example.novaaiagent.feature.chat.NovaWebViewScreen
+import com.example.novaaiagent.feature.chat.NovaBrowserSession
 import com.example.novaaiagent.feature.chat.NovaConnectionsScreen
 import com.example.novaaiagent.feature.history.HistoryScreen
 import com.example.novaaiagent.feature.localmodels.LocalModelsScreen
@@ -46,6 +58,23 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
     val navController = rememberNavController()
     val settings by stateHolder.settings.collectAsStateWithLifecycle()
     var browserStartUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    val browserSession = remember { NovaBrowserSession() }
+    fun openBrowser(url: String?, resume: Boolean = false) {
+        if (!resume || browserStartUrl != url) browserSession.clear()
+        browserStartUrl = url
+        navController.navigateSingleTop(NovaRoutes.WEB_VIEW)
+    }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(stateHolder, navController, lifecycle) {
+        // Do not open a website after leaving the conversation or while the app is backgrounded.
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            stateHolder.websiteRequests.collect { url ->
+                if (navController.currentDestination?.route in setOf(NovaRoutes.CHAT, NovaRoutes.AGENT_WORKSPACE)) {
+                    openBrowser(url)
+                }
+            }
+        }
+    }
 
     NavHost(
         navController = navController,
@@ -69,19 +98,25 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                 onOpenMemory = { navController.navigateSingleTop(NovaRoutes.MEMORY) },
                 onOpenHistory = { navController.navigateSingleTop(NovaRoutes.HISTORY) },
                 onOpenSettings = { navController.navigateSingleTop(NovaRoutes.SETTINGS) },
-                onOpenWebView = { browserStartUrl = null; navController.navigateSingleTop(NovaRoutes.WEB_VIEW) },
-                onOpenReportWeb = { url -> browserStartUrl = url; navController.navigateSingleTop(NovaRoutes.WEB_VIEW) },
+                onOpenWebView = { openBrowser(null) },
+                onOpenReportWeb = { url -> openBrowser(url, resume = true) },
                 onOpenConnections = { navController.navigateSingleTop(NovaRoutes.CONNECTIONS) }
             )
         }
-        composable(NovaRoutes.WEB_VIEW) {
-            NovaWebViewScreen(language = settings.language, onBack = { navController.safePopBack() }, initialUrl = browserStartUrl)
+        composable(
+            NovaRoutes.WEB_VIEW,
+            enterTransition = { fadeIn(tween(220)) + slideInVertically(tween(260)) { it / 6 } },
+            popExitTransition = { fadeOut(tween(180)) + slideOutVertically(tween(220)) { it / 6 } }
+        ) {
+            key(browserStartUrl) {
+                NovaWebViewScreen(language = settings.language, onBack = { navController.safePopBack() }, initialUrl = browserStartUrl, session = browserSession)
+            }
         }
         composable(NovaRoutes.CONNECTIONS) {
             NovaConnectionsScreen(
                 language = settings.language,
                 onBack = { navController.safePopBack() },
-                onOpenWeb = { browserStartUrl = null; navController.navigateSingleTop(NovaRoutes.WEB_VIEW) },
+                onOpenWeb = { openBrowser(null) },
                 onOpenProviders = { navController.navigateSingleTop(NovaRoutes.PROVIDERS) }
             )
         }

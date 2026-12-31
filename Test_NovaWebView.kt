@@ -20,6 +20,14 @@ class Test_NovaWebView {
             assertNull(it, safeNovaWebUrl(it))
         }
     }
+    @Test fun browserSessionClearDropsPreviousLocation() {
+        val session = com.example.novaaiagent.feature.chat.NovaBrowserSession()
+        session.lastUrl = "https://example.com/previous"
+        session.clear()
+        assertNull(session.lastUrl)
+        assertNull(session.history)
+    }
+
     @Test fun previewPrefersSameOriginMetadataImage() {
         val page = "https://example.com/articles/read".toHttpUrl()
         val html = """<img src="/fallback.png"><meta content="/hero.jpg" property="og:image">"""

@@ -8,9 +8,17 @@ import androidx.lifecycle.viewModelScope
 import com.example.novaaiagent.agent.AgentOrchestrator
 import com.example.novaaiagent.agent.AgentEvent
 import com.example.novaaiagent.agent.ToolRegistry
+import com.example.novaaiagent.agent.ChatToolPlan
+import com.example.novaaiagent.agent.ChatToolRouter
+import kotlinx.coroutines.withTimeoutOrNull
 import com.example.novaaiagent.core.ai.AiMessage
 import com.example.novaaiagent.core.ai.LanguageBridgeMode
 import com.example.novaaiagent.core.ai.BridgePackStatus
+import com.example.novaaiagent.core.ai.BridgeProbePolicy
+import com.example.novaaiagent.core.ai.BridgeProbeResult
+import com.example.novaaiagent.core.ai.BridgeProbeStatus
+import com.google.mlkit.common.MlKitException
+import kotlinx.coroutines.CancellationException
 import com.example.novaaiagent.platform.localai.MlKitLanguageBridge
 import com.example.novaaiagent.platform.localai.NovaDownloadCoordinator
 import android.net.Uri
@@ -29,6 +37,8 @@ import com.example.novaaiagent.data.local.LocalModelEntity
 import com.example.novaaiagent.platform.localai.LocalEngineStatus
 import com.example.novaaiagent.platform.localai.LocalInferenceEngine
 import com.example.novaaiagent.platform.localai.LocalModelFile
+import com.example.novaaiagent.platform.localai.SharedModelCandidate
+import com.example.novaaiagent.platform.localai.ModelBackupResult
 import com.example.novaaiagent.platform.localai.LocalModelDownloader
 import com.example.novaaiagent.platform.localai.DirectModelCatalog
 import com.example.novaaiagent.platform.localai.ModelDownloadState
@@ -56,6 +66,9 @@ import com.example.novaaiagent.domain.model.HistoryLoadState
 import com.example.novaaiagent.domain.model.HistoryRecord
 import com.example.novaaiagent.domain.model.HistoryType
 import com.example.novaaiagent.domain.model.LiveMonitorState
+import com.example.novaaiagent.domain.model.AgentActionEvent
+import com.example.novaaiagent.domain.model.AgentActionKind
+import kotlinx.coroutines.ensureActive
 import com.example.novaaiagent.domain.model.MemoryEntry
 import com.example.novaaiagent.domain.model.MemoryScope
 import com.example.novaaiagent.domain.model.NovaSettingsState
@@ -65,6 +78,8 @@ import com.example.novaaiagent.domain.model.ToolCategory
 import com.example.novaaiagent.domain.model.VoiceSessionState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -134,6 +149,88 @@ class NovaStateHolder(
     val localModels: StateFlow<List<LocalModelFile>>
         get() = localInferenceEngine?.models ?: _emptyLocalModels
 
+    private val _sharedModelCandidates = MutableStateFlow<List<SharedModelCandidate>>(emptyList())
+    val sharedModelCandidates = _sharedModelCandidates.asStateFlow()
+    private val _modelStorageBusy = MutableStateFlow(false)
+    val modelStorageBusy = _modelStorageBusy.asStateFlow()
+    private val _modelStorageNotice = MutableStateFlow("")
+    val modelStorageNotice = _modelStorageNotice.asStateFlow()
+    private val emptyBackupFolder = MutableStateFlow<String?>(null)
+    val modelBackupFolder: StateFlow<String?> get() = localInferenceEngine?.backupFolder ?: emptyBackupFolder
+    private val emptyBackupResult = MutableStateFlow<ModelBackupResult?>(null)
+    val modelBackupResult: StateFlow<ModelBackupResult?> get() = localInferenceEngine?.backupResult ?: emptyBackupResult
+
+    private fun storageOperation(block: suspend (LocalInferenceEngine) -> Unit) {
+        val engine = localInferenceEngine ?: return
+        if (modelDownloadRunning.value || !_modelStorageBusy.compareAndSet(false, true)) return
+        _modelStorageNotice.value = ""
+        viewModelScope.launch {
+            try { block(engine) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { storageNotice("دسترسی به پوشه یا فایل ممکن نبود.", "Could not access folder or file.") }
+            finally { _modelStorageBusy.value = false }
+        }
+    }
+
+    private fun storageNotice(fa: String, en: String) {
+        _modelStorageNotice.value = if (_settings.value.language == AppLanguage.FA) fa else en
+    }
+
+    fun scanSharedModelFolder(uri: Uri) = storageOperation { engine ->
+        _sharedModelCandidates.value = emptyList()
+        val result = engine.scanSharedFolder(uri)
+        _sharedModelCandidates.value = result.files
+        storageNotice(
+            "تعداد فایل‌های مدل: ${result.files.size}" + if (result.truncated) " (اسکن محدود؛ پوشه کوچک‌تر انتخاب کن)" else "",
+            "Model files found: ${result.files.size}" + if (result.truncated) " (scan bounded; choose a smaller folder)" else ""
+        )
+    }
+
+    fun reportDefaultStorageDenied() {
+        storageNotice("دسترسی فایل‌های نوا داده نشد؛ دانلود آغاز نشد.", "NOVA storage permission denied; download did not start.")
+    }
+
+    fun prepareDefaultModelStorage(syncTranslation: Boolean = true, onReady: () -> Unit = {}) {
+        val engine = localInferenceEngine ?: return
+        if (modelDownloadRunning.value || !_modelStorageBusy.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            var ready = false
+            try {
+                ready = engine.configureDefaultBackupFolder(syncTranslation)
+                if (ready) {
+                    val result = engine.scanSharedFolder(com.example.novaaiagent.platform.localai.NovaDownloadFolder.uri())
+                    _sharedModelCandidates.value = result.files
+                    storageNotice("پوشه NOVA AGENT DOWNLOAD آماده است؛ ${result.files.size} فایل یافت شد.", "NOVA AGENT DOWNLOAD ready; ${result.files.size} files found.")
+                } else reportDefaultStorageDenied()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { ready = false; storageNotice("خواندن پوشه نوا ممکن نبود؛ دانلود شروع نشد.", "NOVA folder unavailable; download not started.") }
+            finally { _modelStorageBusy.value = false }
+            if (ready) onReady()
+        }
+    }
+
+    fun configureModelBackupFolder(uri: Uri) = storageOperation { engine ->
+        if (engine.configureBackupFolder(uri)) {
+            val result = engine.scanSharedFolder(uri)
+            _sharedModelCandidates.value = result.files
+            storageNotice("پوشه ماندگار فعال شد؛ ${result.files.size} فایل یافت شد.", "Persistent model folder enabled; ${result.files.size} files found.")
+        } else storageNotice("پوشه محلی قابل‌نوشتن انتخاب کن؛ پوشه ابری مجاز نیست.", "Select a writable local folder; cloud folders are not supported.")
+    }
+
+    fun forgetModelBackupFolder() = storageOperation { engine ->
+        engine.forgetBackupFolder()
+        _sharedModelCandidates.value = emptyList()
+        storageNotice("اتصال پوشه قطع شد؛ هیچ فایلی حذف نشد.", "Folder disconnected; no files deleted.")
+    }
+
+    fun backupLocalModel(path: String) = storageOperation { engine ->
+        when (engine.backupLocalModel(path)) {
+            ModelBackupResult.SAVED -> storageNotice("نسخه ماندگار با بررسی SHA-256 ذخیره شد.", "Persistent copy verified with SHA-256.")
+            ModelBackupResult.NOT_CONFIGURED -> storageNotice("ابتدا دسترسی پوشه NOVA AGENT DOWNLOAD را فعال کن.", "Enable NOVA AGENT DOWNLOAD first.")
+            ModelBackupResult.FAILED -> storageNotice("پشتیبان ذخیره نشد؛ فضای آزاد یا فایل هم‌نام را بررسی کن.", "Backup failed; check free space or conflicting file.")
+        }
+    }
+
     private val _languageBridgeModes = MutableStateFlow<Map<String, LanguageBridgeMode>>(emptyMap())
     val languageBridgeModes = _languageBridgeModes.asStateFlow()
     private val _emptyBridgeStatus = MutableStateFlow(BridgePackStatus.UNKNOWN)
@@ -141,22 +238,67 @@ class NovaStateHolder(
     private val _emptyBridgeErrorCode = MutableStateFlow<Int?>(null)
     val languageBridgeErrorCode: StateFlow<Int?> get() = languageBridge?.errorCode ?: _emptyBridgeErrorCode
     private var bridgeDownloadJob: Job? = null
+    private val _bridgeCheckRunning = MutableStateFlow(false)
+    val bridgeCheckRunning = _bridgeCheckRunning.asStateFlow()
+    private val _bridgeLastCheck = MutableStateFlow<Pair<Long, BridgePackStatus>?>(null)
+    val bridgeLastCheck = _bridgeLastCheck.asStateFlow()
+    private val _bridgeProbe = MutableStateFlow(BridgeProbeResult())
+    val bridgeProbe = _bridgeProbe.asStateFlow()
+    private val _emptyBridgeRunning = MutableStateFlow(false)
+    val bridgeDownloadRunning: StateFlow<Boolean> get() = downloadCoordinator?.bridgeRunning ?: _emptyBridgeRunning
     private val emptyServiceError = MutableStateFlow<String?>(null)
     val downloadServiceError: StateFlow<String?> get() = downloadCoordinator?.error ?: emptyServiceError
 
     fun setLanguageBridgeMode(modelName: String, mode: LanguageBridgeMode) {
         if (localEngineStatus.value.loadedModelName != modelName) return
         val prefs = preferencesStore ?: return
-        viewModelScope.launch { prefs.saveLanguageBridgeMode(modelName, mode) }
+        viewModelScope.launch {
+            if (mode in setOf(LanguageBridgeMode.AUTO, LanguageBridgeMode.ENHANCED) && languageBridge?.ready() != true) return@launch
+            if (localEngineStatus.value.loadedModelName == modelName) prefs.saveLanguageBridgeMode(modelName, mode)
+        }
     }
 
     fun refreshLanguageBridge() {
-        if (bridgeDownloadJob?.isActive == true || downloadCoordinator?.bridgeRunning?.value == true) return
-        bridgeDownloadJob = viewModelScope.launch { languageBridge?.refresh() }
+        if (bridgeDownloadJob?.isActive == true || bridgeDownloadRunning.value) return
+        val bridge = languageBridge
+        if (bridge == null) {
+            _bridgeLastCheck.value = System.currentTimeMillis() to BridgePackStatus.ERROR
+            return
+        }
+        bridgeDownloadJob = viewModelScope.launch {
+            _bridgeCheckRunning.value = true
+            try {
+                bridge.refresh()
+            } finally {
+                _bridgeLastCheck.value = System.currentTimeMillis() to bridge.status.value
+                if (bridge.status.value != BridgePackStatus.READY) _bridgeProbe.value = BridgeProbeResult()
+                _bridgeCheckRunning.value = false
+            }
+        }
+    }
+
+    fun testLanguageBridge() {
+        if (bridgeDownloadJob?.isActive == true || bridgeDownloadRunning.value) return
+        val bridge = languageBridge ?: return
+        bridgeDownloadJob = viewModelScope.launch {
+            if (!bridge.ready()) return@launch
+            _bridgeProbe.value = BridgeProbeResult(BridgeProbeStatus.RUNNING)
+            try {
+                _bridgeProbe.value = BridgeProbePolicy.run(timeoutMillis = maxOf(30_000L, bridge.translationBudgetMillis()), translate = bridge::translate)
+            } catch (cancelled: CancellationException) {
+                _bridgeProbe.value = BridgeProbeResult(BridgeProbeStatus.STOPPED)
+                throw cancelled
+            } catch (error: Exception) {
+                _bridgeProbe.value = BridgeProbeResult(
+                    BridgeProbeStatus.ERROR, errorCode = (error as? MlKitException)?.errorCode
+                )
+            }
+        }
     }
 
     fun downloadLanguageBridge(wifiOnly: Boolean) {
-        if (bridgeDownloadJob?.isActive == true) return
+        if (bridgeDownloadJob?.isActive == true || bridgeDownloadRunning.value) return
+        _bridgeProbe.value = BridgeProbeResult()
         downloadCoordinator?.startBridge(wifiOnly)
     }
 
@@ -176,9 +318,14 @@ class NovaStateHolder(
     fun downloadDirectModel(modelId: String) {
         val spec = DirectModelCatalog.find(modelId) ?: return
         val engine = localInferenceEngine ?: return
-        if (modelDownloadRunning.value || !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
+        if (modelDownloadRunning.value || modelStorageBusy.value || !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
             engine.models.value.any { it.name == spec.fileName }) return
-        downloadCoordinator?.startModel(modelId)
+        val coordinator = downloadCoordinator ?: return
+        coordinator.startModel(modelId)
+        viewModelScope.launch {
+            coordinator.modelRunning.first { !it }
+            if (engine.status.value.loadedModelName == spec.fileName) updateProvider("local_mediapipe")
+        }
     }
 
     fun cancelDirectModelDownload() {
@@ -218,6 +365,31 @@ class NovaStateHolder(
 
     private val _lastFailoverPath = MutableStateFlow<String?>(null)
     val lastFailoverPath: StateFlow<String?> = _lastFailoverPath.asStateFlow()
+
+    private var replyJob: Job? = null
+    private val _chatActivity = MutableStateFlow<LiveMonitorState?>(null)
+    val chatActivity = _chatActivity.asStateFlow()
+    private val _chatToolPlan = MutableStateFlow<ChatToolPlan?>(null)
+    val chatToolPlan = _chatToolPlan.asStateFlow()
+    private val _websiteRequests = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val websiteRequests = _websiteRequests.asSharedFlow()
+
+    fun stopReply() {
+        replyJob?.cancel()
+        stopVoiceSpeaking()
+    }
+
+    private fun recordChatStep(request: MessageEntity, kind: AgentActionKind, fa: String, en: String, detail: String = "") {
+        if (request.conversationId != activeConversationId) return
+        val event = AgentActionEvent(
+            id = "chat-${request.id}-${UUID.randomUUID()}", kind = kind, titleFa = fa, titleEn = en,
+            detail = detail.take(320), url = null, timestampLabel = currentTimeLabel()
+        )
+        _chatActivity.value = LiveMonitorState(
+            isVisible = true, statusFa = fa, statusEn = en, activeKind = kind,
+            events = _chatActivity.value?.events.orEmpty().takeLast(5) + event
+        )
+    }
 
     private val _isSendingMessage = MutableStateFlow(false)
     val isSendingMessage: StateFlow<Boolean> = _isSendingMessage.asStateFlow()
@@ -277,7 +449,15 @@ class NovaStateHolder(
                 engine.state.collect { _agentState.value = it }
             }
             viewModelScope.launch {
-                engine.events.collect { event -> if (event is AgentEvent.RunReport) saveAgentReport(event) }
+                engine.events.collect { event ->
+                    when (event) {
+                        is AgentEvent.RunReport -> saveAgentReport(event)
+                        is AgentEvent.OpenWebsite -> if (event.conversationId == activeConversationId) {
+                            _websiteRequests.emit(event.url)
+                        }
+                        else -> Unit
+                    }
+                }
             }
         }
     }
@@ -365,6 +545,7 @@ class NovaStateHolder(
     }
 
     private fun observeMessages(conversationId: String) {
+        _chatActivity.value = null
         val db = database ?: return
         messageObserverJob?.cancel()
         messageObserverJob = viewModelScope.launch {
@@ -449,13 +630,6 @@ class NovaStateHolder(
         _settings.update { it.copy(language = language) }
         _voiceState.update { it.copy(selectedLanguage = language) }
         persistSettings()
-    }
-
-    private fun hasAnyConfiguredProvider(): Boolean {
-        return secureStorage?.hasOpenRouterKey() == true ||
-            secureStorage?.hasApiKey() == true ||
-            localInferenceEngine?.status?.value?.loadedModelPath != null ||
-            ProviderCatalog.entries.any { secureStorage?.hasProviderKey(it.id) == true }
     }
 
     private fun isProviderConfigured(providerId: String): Boolean {
@@ -820,11 +994,10 @@ class NovaStateHolder(
         localInferenceEngine?.refresh()
     }
 
-    fun importLocalModel(uri: Uri, displayName: String) {
-        val engine = localInferenceEngine ?: return
-        viewModelScope.launch {
-            engine.importModel(uri, displayName)
-        }
+    fun importLocalModel(uri: Uri, displayName: String) = storageOperation { engine ->
+        val path = engine.importModel(uri, displayName)
+        if (path != null) storageNotice("مدل وارد شد؛ برای آزمایش بارگذاری را بزن.", "Imported. Tap Load to test runtime compatibility.")
+        else storageNotice("وارد کردن ناموفق؛ فرمت، سلامت، فضای خالی یا نام تکراری را بررسی کن.", "Import failed; check format, integrity, storage or duplicate name.")
     }
 
     fun loadLocalModel(modelPath: String) {
@@ -950,6 +1123,11 @@ class NovaStateHolder(
     }
 
     fun sendUserMessage(text: String, attachmentLabel: String? = null, speakReplyOverride: Boolean = false) {
+        if (attachmentLabel == null && com.example.novaaiagent.core.ai.NovaCoreEngine.isStop(text)) {
+            stopReply()
+            if (_chatToolPlan.value != null || AgentOrchestrator.parseExplicitWebCommand(_agentState.value.userRequest) != null) cancelAgent()
+            return
+        }
         if (_isSendingMessage.value || attachmentLabel != null) return
         val requestSettings = _settings.value
         val trimmed = text.trim()
@@ -978,7 +1156,8 @@ class NovaStateHolder(
         }
 
         _isSendingMessage.value = true
-        viewModelScope.launch {
+        recordChatStep(userEntity, AgentActionKind.THINKING, "در حال پردازش پیام…", "Processing message…")
+        replyJob = viewModelScope.launch {
             try {
                 // Read only the initiating conversation from Room. The visible message list
                 // can still belong to the previous conversation while its Flow switches.
@@ -993,29 +1172,120 @@ class NovaStateHolder(
                 )
                 database.messageDao().upsert(userEntity)
 
+                val webCommand = AgentOrchestrator.parseExplicitWebCommand(content)
+                val unsupportedWebAction = ChatToolRouter.requiresUnsupportedWebAction(content)
+                val candidates = ChatToolRouter.candidates(content)
+                val eligible = candidates.filter { candidate ->
+                    toolRegistry?.get(candidate.toolId)?.let { isAgentToolEnabled(it.category) } == true
+                }
+                val busyAgent = _agentState.value.lifecycle in setOf(AgentLifecycleState.PLANNING,
+                    AgentLifecycleState.RUNNING, AgentLifecycleState.RETRYING,
+                    AgentLifecycleState.WAITING_APPROVAL, AgentLifecycleState.WAITING_USER, AgentLifecycleState.PAUSED)
+                val engine = localInferenceEngine?.takeIf {
+                    requestSettings.aiProvider == "local_mediapipe" && it.status.value.loadedModelName != null
+                }
+                val selectedPlan = when {
+                    eligible.size == 1 && candidates.size == 1 -> eligible.single()
+                    eligible.size > 1 && eligible.size == candidates.size && engine != null && !busyAgent -> {
+                        recordChatStep(userEntity, AgentActionKind.THINKING,
+                            "در حال انتخاب ابزار مرتبط…", "Selecting a relevant tool…")
+                        val selection = withTimeoutOrNull(12_000L) {
+                            engine.generate(ChatToolRouter.selectionPrompt(content, eligible)).getOrNull()
+                        }
+                        selection?.let { ChatToolRouter.acceptSelection(eligible, it) }
+                    }
+                    else -> null
+                }
+                ensureActive()
+                if (selectedPlan != null && orchestrator != null && !busyAgent) {
+                    _chatActivity.value = null
+                    _chatToolPlan.value = selectedPlan
+                    orchestrator.startTask(
+                        userRequest = content, language = requestSettings.language,
+                        model = requestSettings.selectedModel,
+                        requireApprovalForRisky = requestSettings.automationRequireApproval,
+                        providerId = requestSettings.aiProvider, conversationId = userEntity.conversationId,
+                        chatPlan = selectedPlan,
+                        localReportFormat = if (engine != null) { result ->
+                            // Only select the format of the verified data; no generated facts or further tool calls.
+                            engine.generate(ChatToolRouter.reportPrompt(content, result)).getOrNull()
+                        } else null
+                    )
+                    return@launch
+                }
+
                 val activeProviderId = requestSettings.aiProvider
                 val apiKey = activeKeyForProvider(activeProviderId)
                 val provider = providerRegistry?.get(activeProviderId)
                 val canCallWithoutKey = activeProviderId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
+                val rememberStyle = activeProviderId == "local_mediapipe" && isAgentToolEnabled(ToolCategory.MEMORY)
+                val style = if (rememberStyle) com.example.novaaiagent.core.ai.NovaCoreEngine.confirmedStyle(historySnapshot) else null
                 val replyText: String
                 val usedTokens: Int
                 var answeredModel: String? = null
                 var failoverCount = 0
 
-                if (provider != null && (apiKey.isNotBlank() || canCallWithoutKey)) {
+                if (webCommand != null || candidates.isNotEmpty() || unsupportedWebAction) {
+                    replyText = when {
+                        unsupportedWebAction -> if (isFa) "کنترل خودکار کلیک و فرم هنوز به ابزارهای نوا متصل نیست؛ هیچ کاری اجرا نشد. در مرورگر داخلی می‌توانی دستی ادامه بدهی." else "Automatic clicks and form actions are not connected yet; no action executed. Continue manually in the internal browser."
+                        webCommand != null && webCommand.url == null -> if (isFa) "نام یا نشانی سایت روشن نیست. آدرس دقیق را مثل example.com وارد کن؛ هیچ سایتی باز نشد." else "Enter a valid HTTPS address; no site was opened."
+                        orchestrator == null || eligible.isEmpty() -> if (isFa) "ابزار در دسترس نیست یا در تنظیمات غیرفعال است؛ کاری اجرا نشد." else "Tool unavailable or disabled; no action executed."
+                        busyAgent -> if (isFa) "یک مأموریت دیگر در حال اجراست؛ ابتدا آن را متوقف کن یا صبر کن." else "Another task is running; stop it or wait for completion."
+                        else -> if (isFa) "بین چند ابزار تردید دارم؛ لطفاً مشخص کن کدام کار را انجام بدهم: " +
+                            candidates.joinToString("، ") { it.titleFa } else "Multiple possible tools; please choose: " +
+                            candidates.joinToString(", ") { it.titleEn }
+                    }
+                    usedTokens = 0
+                } else if (com.example.novaaiagent.core.ai.NovaCoreEngine.isModelFolderQuery(content)) {
+                    replyText = localInferenceEngine?.describeBackupFolder(isFa)
+                        ?: if (isFa) "مدیریت مدل‌های محلی در دسترس نیست." else "Local model storage is unavailable."
+                    answeredModel = "nova-core-basic"
+                    usedTokens = 0
+                } else if (activeProviderId == "local_mediapipe" &&
+                    com.example.novaaiagent.core.ai.NovaCoreEngine.isTranslatePrevious(content)) {
+                    val previous = historySnapshot.lastOrNull { !it.isUser }?.text
+                    val bridge = languageBridge
+                    replyText = when {
+                        previous == null -> if (isFa) "پیام قبلی برای ترجمه پیدا نشد." else "No earlier reply to translate."
+                        bridge == null || !bridge.ready() -> if (isFa) "مترجم آفلاین آماده نیست؛ وضعیت بسته را در مدل‌های آفلاین بررسی کن." else "Offline translation pack is not ready."
+                        else -> com.example.novaaiagent.core.ai.NovaLanguageBridge(
+                            { LanguageBridgeMode.ENHANCED }, { true }, bridge::translate
+                        ).complete(com.example.novaaiagent.core.ai.BridgePrepared(
+                            AiRequest(model = requestSettings.selectedModel, systemInstruction = "", history = emptyList(), userPrompt = content),
+                            translated = true
+                        ), com.example.novaaiagent.core.ai.LanguageBridgePolicy.stripAttribution(previous)
+                            .removeSuffix("\n\nبخش‌های فنی بدون ترجمه حفظ شده‌اند."))
+                    }
+                    answeredModel = "nova-core-basic"
+                    usedTokens = 0
+                } else if (activeProviderId == "local_mediapipe" && content.trimEnd('!', '.', '؟') in setOf("درست بود", "همین خوبه", "همینطوری جواب بده")) {
+                    val previous = historySnapshot.lastOrNull()
+                    replyText = if (rememberStyle && previous != null && !previous.isUser &&
+                        com.example.novaaiagent.core.ai.NovaCoreEngine.canLearn(previous.text)) {
+                        "باشه، در این گفتگو سبک همین پاسخ را در نظر می‌گیرم."
+                    } else "ممنون از بازخوردت."
+                    answeredModel = "nova-core-basic"
+                    usedTokens = 0
+                } else if (provider != null && (apiKey.isNotBlank() || canCallWithoutKey)) {
                     val role = requestSettings.activeRole
                     val sysPrompt = if (isFa) "${role.systemPromptFa} پاسخ باید صددرصد به زبان فارسی معیار و روان باشد." else role.systemPromptEn
+                    val codeRequest = Regex("اسکریپت|کدنویسی|کد بنویس|script|write code", RegexOption.IGNORE_CASE).containsMatchIn(content)
+                    recordChatStep(userEntity, AgentActionKind.THINKING,
+                        if (codeRequest) "در حال بررسی درخواست کدنویسی…" else "در حال آماده‌سازی پاسخ…",
+                        if (codeRequest) "Processing coding request…" else "Preparing response…",
+                        requestSettings.selectedModel)
                     when (val result = provider.sendMessage(
                         apiKey = apiKey,
                         request = AiRequest(
                             model = requestSettings.selectedModel,
-                            systemInstruction = sysPrompt,
+                            systemInstruction = sysPrompt + (style?.first ?: ""),
                             history = historySnapshot,
                             userPrompt = content,
-                            bridgeSystemInstructionEn = role.systemPromptEn
+                            bridgeSystemInstructionEn = role.systemPromptEn + (style?.second ?: "")
                         )
                     )) {
                         is AiResult.Success -> {
+                            ensureActive()
                             replyText = result.data.text
                             usedTokens = result.data.usage.totalTokens
                             answeredModel = result.data.model
@@ -1054,6 +1324,7 @@ class NovaStateHolder(
                     usedTokens = 0
                 }
 
+                ensureActive()
                 // A conversation deleted while the provider was working must not be recreated.
                 if (!database.conversationDao().exists(userEntity.conversationId)) return@launch
                 val assistantMsgId = "a-${UUID.randomUUID()}"
@@ -1063,9 +1334,17 @@ class NovaStateHolder(
                 database.messageDao().upsert(
                     replyForRequest(userEntity, assistantMsgId, replyText, currentTimeLabel(), usedTokens, System.currentTimeMillis())
                 )
+                val code = replyText.substringAfter("```", "").substringBefore("```").trim()
+                when {
+                    answeredModel == null -> recordChatStep(userEntity, AgentActionKind.ERROR, "پاسخ دریافت نشد", "No response", replyText)
+                    code.isNotBlank() -> recordChatStep(userEntity, AgentActionKind.COMPLETED, "پیش‌نمایش کد", "Code preview", code)
+                    else -> recordChatStep(userEntity, AgentActionKind.COMPLETED, "پاسخ دریافت شد", "Response received", replyText)
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                recordChatStep(userEntity, AgentActionKind.ERROR, "پاسخ متوقف شد", "Reply stopped")
                 throw cancelled
             } catch (_: Exception) {
+                recordChatStep(userEntity, AgentActionKind.ERROR, "خطا در ارسال یا ذخیره", "Could not send or save")
                 _connectionStatus.value = ConnectionStatus.ERROR
                 _connectionMessage.value = if (isFa) "ارسال یا ذخیره پاسخ انجام نشد. دوباره تلاش کنید." else "Sending or saving the response failed. Try again."
             } finally {
@@ -1126,6 +1405,8 @@ class NovaStateHolder(
     }
 
     fun startAgentTask(requestText: String) {
+        _chatToolPlan.value = null
+        _chatActivity.value = null
         orchestrator?.let {
             val (providerLabel, _, modelLabel) = activeConnectionSummary()
             it.startTask(

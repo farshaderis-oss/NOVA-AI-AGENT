@@ -51,9 +51,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -190,7 +188,13 @@ fun ChatScreen(
     val agentState by stateHolder.agentState.collectAsStateWithLifecycle()
     val connectionStatus by stateHolder.connectionStatus.collectAsStateWithLifecycle()
     val totalTokensUsed by stateHolder.totalTokensUsed.collectAsStateWithLifecycle()
-    val liveMonitor by stateHolder.liveMonitor.collectAsStateWithLifecycle()
+    val agentMonitor by stateHolder.liveMonitor.collectAsStateWithLifecycle()
+    val chatActivity by stateHolder.chatActivity.collectAsStateWithLifecycle()
+    val routedTool by stateHolder.chatToolPlan.collectAsStateWithLifecycle()
+    val showAgent = agentState.lifecycle in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING,
+        AgentLifecycleState.RETRYING, AgentLifecycleState.WAITING_APPROVAL, AgentLifecycleState.WAITING_USER, AgentLifecycleState.PAUSED)
+    val chatMonitor = chatActivity.takeUnless { showAgent }
+    val liveMonitor = chatMonitor?.copy(isExpanded = agentMonitor.isExpanded) ?: agentMonitor
     val isSending by stateHolder.isSendingMessage.collectAsStateWithLifecycle()
     val localStatus by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
     val voiceAvailability by stateHolder.voiceAvailability.collectAsStateWithLifecycle()
@@ -204,7 +208,15 @@ fun ChatScreen(
     val novaWorking = isSending || agentState.lifecycle in setOf(AgentLifecycleState.PLANNING, AgentLifecycleState.RUNNING, AgentLifecycleState.RETRYING)
     // The mini monitor is a persistent overlay, independent of Agent lifecycle.
     // Keep the user's choice through recomposition, keyboard changes and navigation.
-    var showLivePreview by rememberSaveable { mutableStateOf(true) }
+    var showLivePreview by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(liveMonitor.previewHtml, liveMonitor.previewImage) {
+        if (liveMonitor.previewImage != null || !liveMonitor.previewHtml.isNullOrBlank()) showLivePreview = true
+    }
+    val explicitWeb = com.example.novaaiagent.agent.AgentOrchestrator.parseExplicitWebCommand(agentState.userRequest)
+    LaunchedEffect(showAgent, explicitWeb?.url, routedTool?.choiceId) {
+        if (showAgent && (explicitWeb?.url != null || routedTool != null)) showLivePreview = true
+    }
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
     val logoInteraction = remember { MutableInteractionSource() }
@@ -243,6 +255,7 @@ fun ChatScreen(
         }
     }
     var inputText by rememberSaveable { mutableStateOf("") }
+    val stopCommand = com.example.novaaiagent.core.ai.NovaCoreEngine.isStop(inputText)
     // Dictation updates the draft; Live Voice uses the existing real-time conversation route.
     val dictationLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -347,6 +360,21 @@ fun ChatScreen(
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris -> addAttachments(uris) }
+
+    if (agentState.lifecycle == AgentLifecycleState.WAITING_APPROVAL && (routedTool != null || explicitWeb?.url != null)) {
+        AlertDialog(
+            onDismissRequest = { stateHolder.cancelAgent() },
+            title = { Text(if (isFa) "تأیید اجرای ابزار" else "Approve tool execution") },
+            text = { Text(routedTool?.let { plan -> (if (isFa) plan.titleFa else plan.titleEn) +
+                (plan.input.params["url"]?.let { "\n$it" } ?: "") } ?: explicitWeb?.url.orEmpty()) },
+            confirmButton = {
+                TextButton(onClick = stateHolder::approveAgentAction) { Text(if (isFa) "اجرا کن" else "Run") }
+            },
+            dismissButton = {
+                TextButton(onClick = stateHolder::cancelAgent) { Text(if (isFa) "لغو" else "Cancel") }
+            }
+        )
+    }
 
     if (showScheduleDialog) {
         AlertDialog(
@@ -609,10 +637,10 @@ fun ChatScreen(
                             .clickable(
                                 interactionSource = logoInteraction,
                                 indication = null,
-                                onClickLabel = if (isFa) "باز کردن مرورگر" else "Open WebView"
+                                onClickLabel = if (isFa) "نمایش یا جمع کردن فعالیت نوا" else "Toggle NOVA activity"
                             ) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onOpenWebView()
+                                showLivePreview = !showLivePreview
                             },
                         animated = true, active = novaWorking, markSize = 58.dp, showWordmark = false
                     )
@@ -654,18 +682,7 @@ fun ChatScreen(
                     .imePadding()
                     .navigationBarsPadding()
             ) {
-                Box(modifier = Modifier.weight(1f).pointerInput(drawerState.isOpen, liveMonitor.isExpanded, showQuickTools) {
-                    var distance = 0f
-                    val threshold = 96.dp.toPx()
-                    if (!drawerState.isOpen && !liveMonitor.isExpanded && !showQuickTools) {
-                        detectHorizontalDragGestures(
-                            onDragStart = { distance = 0f },
-                            onDragCancel = { distance = 0f },
-                            onDragEnd = { if (distance >= threshold) onOpenWebView() },
-                            onHorizontalDrag = { change, amount -> change.consume(); distance += amount }
-                        )
-                    }
-                }) {
+                Box(modifier = Modifier.weight(1f)) {
                 LazyColumn(
                     state = chatListState,
                     modifier = Modifier.fillMaxSize(),
@@ -960,7 +977,8 @@ fun ChatScreen(
                         isFa = isFa,
                         previewExpanded = miniMonitor.showPreview,
                         previewHeight = miniMonitor.previewHeightDp.dp,
-                        processingMessage = isSending,
+                        processingMessage = isSending && !showAgent,
+                        onOpenPage = onOpenReportWeb,
                         onToggle = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             showLivePreview = !showLivePreview
@@ -994,7 +1012,7 @@ fun ChatScreen(
                     attachmentUris = pendingAttachmentUris,
                     attachments = attachmentDetails,
                     attachmentsReady = attachmentsReady,
-                    textEnabled = capabilities.text && !isSending,
+                    textEnabled = capabilities.text && (!isSending || stopCommand),
                     dictationEnabled = capabilities.dictation,
                     liveVoiceEnabled = capabilities.liveVoice && !isSending,
                     isFa = isFa,
@@ -1005,7 +1023,7 @@ fun ChatScreen(
                     onDictation = { openDictation() },
                     onLiveVoice = onOpenVoice,
                     onSend = {
-                        if (capabilities.text && !isSending && attachmentsReady && inputText.isNotBlank() && pendingAttachmentUris.isEmpty()) {
+                        if (capabilities.text && (!isSending || stopCommand) && attachmentsReady && inputText.isNotBlank() && pendingAttachmentUris.isEmpty()) {
                             val label = attachmentDetails.takeIf { it.isNotEmpty() }?.joinToString(" • ") { it.name }
                             stateHolder.sendUserMessage(inputText, label)
                             inputText = ""
@@ -1110,7 +1128,7 @@ fun ChatScreen(
         monitor = liveMonitor,
         language = settings.language,
         onClose = { stateHolder.collapseLiveMonitor() },
-        onCancelAgent = { stateHolder.cancelAgent() }
+        onCancelAgent = { if (chatMonitor != null) stateHolder.stopReply() else stateHolder.cancelAgent() }
     )
 }
 

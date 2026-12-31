@@ -4,6 +4,16 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import android.net.http.SslError
+import android.os.Bundle
+import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalFocusManager
 import android.webkit.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
@@ -27,12 +37,13 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.novaaiagent.domain.model.AppLanguage
+import kotlinx.coroutines.delay
 
 private const val START_URL = "https://chatgpt.com/"
 
 internal fun safeNovaWebUrl(value: String): String? {
     val trimmed = value.trim()
-    if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it == '\\' }) return null
+    if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it.isISOControl() || it == '\\' }) return null
     val normalized = if (trimmed.contains("://")) trimmed else "https://$trimmed"
     val uri = runCatching { java.net.URI(normalized) }.getOrNull() ?: return null
     if (!uri.scheme.equals("https", ignoreCase = true) || uri.host.isNullOrBlank() ||
@@ -40,22 +51,44 @@ internal fun safeNovaWebUrl(value: String): String? {
     return uri.toASCIIString()
 }
 
+// In-memory only; no WebView, credentials or history are written to disk by NOVA.
+class NovaBrowserSession {
+    var history: Bundle? = null
+    var lastUrl: String? = null
+    fun clear() { history = null; lastUrl = null }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: String? = null) {
+fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: String? = null, session: NovaBrowserSession = remember { NovaBrowserSession() }) {
     val isFa = language == AppLanguage.FA
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
     val safeStart = initialUrl?.let(::safeNovaWebUrl) ?: START_URL
-    var address by rememberSaveable(safeStart) { mutableStateOf(safeStart) }
+    var address by rememberSaveable(safeStart) { mutableStateOf(session.lastUrl?.let(::safeNovaWebUrl) ?: safeStart) }
     var visited by rememberSaveable(safeStart) { mutableStateOf(safeStart) }
     var progress by remember { mutableIntStateOf(0) }
+    var loading by remember { mutableStateOf(true) }
+    var loadAttempt by remember { mutableIntStateOf(0) }
+    var rendererGone by remember { mutableStateOf(false) }
+    var rendererGeneration by remember { mutableIntStateOf(0) }
     var canGoBack by remember { mutableStateOf(false) }
+    var canGoForward by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    fun syncHistory(view: WebView) {
+        canGoBack = view.canGoBack()
+        canGoForward = view.canGoForward()
+    }
     var error by remember { mutableStateOf<String?>(null) }
-    val web = remember(context) {
+    val rendererDead = remember(rendererGeneration) { mutableStateOf(false) }
+    val web = remember(context, rendererGeneration) {
         WebView(context).apply {
+            setBackgroundColor(android.graphics.Color.WHITE)
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            settings.useWideViewPort = true
+            settings.loadWithOverviewMode = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -68,80 +101,210 @@ fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: Str
                     safeNovaWebUrl(request.url.toString()) == null
                 override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
                     error = null
+                    loading = true
+                    progress = 0
                     address = url
                     visited = url
-                    canGoBack = view.canGoBack()
+                    syncHistory(view)
+                }
+                override fun onPageCommitVisible(view: WebView, url: String) {
+                    loading = false
+                    syncHistory(view)
                 }
                 override fun onPageFinished(view: WebView, url: String) {
-                    canGoBack = view.canGoBack()
+                    loading = false
+                    syncHistory(view)
+                }
+                override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+                    safeNovaWebUrl(url)?.let { visited = it; address = it }
+                    syncHistory(view)
+                }
+                override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                    loading = false
+                    rendererDead.value = true
+                    rendererGone = true
+                    canGoBack = false
+                    canGoForward = false
+                    session.history = null
+                    error = if (isFa) "موتور مرورگر متوقف شد. دوباره بارگذاری کنید." else "Browser renderer stopped. Reload to retry."
+                    return true
                 }
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, failure: WebResourceError) {
-                    if (request.isForMainFrame) error = if (isFa) "صفحه باز نشد. در مرورگر دستگاه امتحان کنید." else "This page could not load. Try your device browser."
+                    if (request.isForMainFrame) {
+                        loading = false
+                        error = if (isFa) "صفحه باز نشد (کد ${failure.errorCode}). اتصال اینترنت را بررسی کنید." else "Page failed to load (${failure.errorCode}). Check your connection."
+                    }
                 }
                 override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
                     if (request.isForMainFrame && response.statusCode >= 400) {
-                        error = if (isFa) "سایت این مرورگر را نپذیرفت یا خطایی رخ داد." else "The site rejected this browser or returned an error."
+                        loading = false
+                        error = if (isFa) "سایت پاسخ HTTP ${response.statusCode} داد." else "Website returned HTTP ${response.statusCode}."
                     }
                 }
                 override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, sslError: SslError) {
                     handler.cancel()
+                    loading = false
                     error = if (isFa) "اتصال امن برقرار نشد." else "Secure connection failed."
                 }
             }
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, newProgress: Int) { progress = newProgress }
             }
-            loadUrl(safeNovaWebUrl(visited) ?: START_URL)
         }
     }
-    DisposableEffect(web) {
-        onDispose { web.stopLoading(); web.destroy() }
+    LaunchedEffect(web, loadAttempt, loading) {
+        if (loading) {
+            delay(25_000)
+            if (loading && !rendererGone) {
+                loading = false
+                web.stopLoading()
+                error = if (isFa) "صفحه در زمان تعیین‌شده نمایش داده نشد. دوباره تلاش کنید." else "Page did not render in time. Retry."
+            }
+        }
+    }
+    fun navigateTo(url: String) {
+        visited = url
+        address = url
+        error = null
+        progress = 0
+        loading = true
+        loadAttempt++
+        if (rendererGone) {
+            rendererGone = false
+            rendererGeneration++
+        } else web.loadUrl(url)
     }
     fun openAddress() {
         val url = safeNovaWebUrl(address)
         if (url == null) error = if (isFa) "آدرس HTTPS معتبر وارد کنید." else "Enter a valid HTTPS address."
-        else { error = null; web.loadUrl(url) }
+        else { focusManager.clearFocus(); navigateTo(url) }
     }
-    fun browserBack() { if (web.canGoBack()) web.goBack() else onBack() }
+    fun leaveBrowser(keepSession: Boolean) {
+        if (keepSession) {
+            session.lastUrl = safeNovaWebUrl(visited)
+            if (!rendererGone) {
+                val snapshot = Bundle()
+                session.history = runCatching { web.saveState(snapshot) }.getOrNull()?.let { snapshot }
+            }
+        } else session.clear()
+        onBack()
+    }
+    fun browserBack() {
+        if (!rendererGone && web.canGoBack()) web.goBack() else leaveBrowser(true)
+    }
+    fun reload() {
+        if (rendererGone) navigateTo(safeNovaWebUrl(visited) ?: safeStart)
+        else { error = null; progress = 0; loading = true; loadAttempt++; web.reload() }
+    }
     fun external() {
-        val url = safeNovaWebUrl(visited) ?: START_URL
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-            .onFailure { error = if (isFa) "مرورگر در دسترس نیست." else "No browser available." }
+        val url = Uri.parse(safeNovaWebUrl(visited) ?: safeStart)
+        val chrome = runCatching {
+            CustomTabsIntent.Builder().setShowTitle(true).build().apply {
+                intent.setPackage("com.android.chrome")
+            }.launchUrl(context, url)
+        }
+        if (chrome.isFailure) {
+            runCatching { CustomTabsIntent.Builder().setShowTitle(true).build().launchUrl(context, url) }
+                .recoverCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url)) }
+                .onFailure { error = if (isFa) "مرورگر در دسترس نیست." else "No browser available." }
+        }
+    }
+    fun sharePage() {
+        val url = safeNovaWebUrl(visited) ?: return
+        runCatching {
+            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, url)
+            }, null))
+        }.onFailure { error = if (isFa) "اشتراک‌گذاری در دسترس نیست." else "Sharing unavailable." }
     }
     BackHandler { browserBack() }
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text(if (isFa) "مرورگر NOVA" else "NOVA WebView") },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, if (isFa) "بازگشت به گفتگو" else "Return to chat") } },
+            title = { Text("NOVA Browser", style = MaterialTheme.typography.titleMedium) },
+            navigationIcon = {
+                IconButton(onClick = { leaveBrowser(true) }) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, if (isFa) "کوچک کردن و بازگشت" else "Minimize and return")
+                }
+            },
             actions = {
-                IconButton(onClick = { web.reload() }) { Icon(Icons.Rounded.Refresh, if (isFa) "بارگذاری مجدد" else "Reload") }
-                IconButton(onClick = { external() }) { Icon(Icons.Rounded.OpenInBrowser, if (isFa) "مرورگر دستگاه" else "Open in device browser") }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Rounded.MoreVert, if (isFa) "گزینه‌ها" else "Options") }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(text = { Text(if (isFa) "باز کردن با Chrome یا مرورگر گوشی" else "Open with Chrome or device browser") },
+                            onClick = { menuOpen = false; external() })
+                        DropdownMenuItem(text = { Text(if (isFa) "اشتراک‌گذاری لینک" else "Share link") },
+                            onClick = { menuOpen = false; sharePage() })
+                    }
+                }
+                IconButton(onClick = { leaveBrowser(false) }) { Icon(Icons.Rounded.Close, if (isFa) "بستن مرورگر" else "Close browser") }
             }
         )
+    }, bottomBar = {
+        Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { web.goBack() }, enabled = canGoBack && !rendererGone) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, if (isFa) "صفحهٔ قبلی" else "Previous page")
+                    }
+                    IconButton(onClick = { web.goForward() }, enabled = canGoForward && !rendererGone) {
+                        Icon(Icons.Rounded.ArrowForward, if (isFa) "صفحهٔ بعدی" else "Next page")
+                    }
+                    IconButton(onClick = { reload() }) { Icon(Icons.Rounded.Refresh, if (isFa) "بارگذاری مجدد" else "Reload") }
+                    IconButton(onClick = { navigateTo(safeStart) }) { Icon(Icons.Rounded.Home, if (isFa) "صفحهٔ آغازین" else "Start page") }
+                    IconButton(onClick = { sharePage() }) { Icon(Icons.Rounded.Share, if (isFa) "اشتراک‌گذاری" else "Share") }
+                    IconButton(onClick = { external() }) { Icon(Icons.Rounded.OpenInBrowser, if (isFa) "مرورگر گوشی" else "Device browser") }
+                }
+            }
+        }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { browserBack() }, enabled = canGoBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Browser back") }
-                    OutlinedTextField(
-                        value = address, onValueChange = { address = it }, modifier = Modifier.weight(1f),
-                        singleLine = true, placeholder = { Text("https://") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                        keyboardActions = KeyboardActions(onGo = { openAddress() })
-                    )
-                    IconButton(onClick = { openAddress() }) { Icon(Icons.Rounded.ArrowForward, "Go") }
-                }
+                OutlinedTextField(
+                    value = address, onValueChange = { address = it },
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+                    singleLine = true, placeholder = { Text("https://") },
+                    shape = RoundedCornerShape(28.dp),
+                    leadingIcon = { Icon(if (error == null && !loading && safeNovaWebUrl(visited) != null) Icons.Rounded.Lock else Icons.Rounded.Language, null) },
+                    trailingIcon = { IconButton(onClick = { openAddress() }) { Icon(Icons.Rounded.ArrowForward, if (isFa) "باز کردن آدرس" else "Go to address") } },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+                    keyboardActions = KeyboardActions(onGo = { openAddress() })
+                )
             }
-            if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+            AnimatedVisibility(visible = loading, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+                if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
             error?.let { message ->
                 Surface(color = MaterialTheme.colorScheme.errorContainer) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
+                        TextButton(onClick = { navigateTo(safeNovaWebUrl(visited) ?: START_URL) }) { Text(if (isFa) "تلاش مجدد" else "Retry") }
                         TextButton(onClick = { external() }) { Text(if (isFa) "باز کردن در مرورگر دستگاه" else "Open in device browser") }
                     }
                 }
             }
-            AndroidView(factory = { web }, modifier = Modifier.weight(1f).fillMaxWidth())
+            if (!rendererGone) {
+                key(web) {
+                    AndroidView(factory = {
+                        web.apply {
+                            val saved = session.history
+                            session.history = null
+                            if (saved == null || runCatching { restoreState(saved) }.getOrNull() == null) {
+                                loadUrl(safeNovaWebUrl(visited) ?: safeStart)
+                            } else {
+                                syncHistory(this)
+                                url?.let { current -> safeNovaWebUrl(current)?.let { visited = it; address = it } }
+                            }
+                        }
+                    }, modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)),
+                        onRelease = { released ->
+                            if (!rendererDead.value) released.stopLoading()
+                            released.destroy()
+                        })
+                }
+            } else Spacer(Modifier.weight(1f))
         }
     }
 }
