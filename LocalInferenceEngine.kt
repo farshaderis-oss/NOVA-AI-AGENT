@@ -67,7 +67,7 @@ object NovaDownloadFolder {
         require((root.isDirectory || root.mkdirs()) && root.canRead() && root.canWrite())
         for (name in listOf(AGENTS, TRANSLATION)) {
             val folder = File(root, name)
-            require(contained(root, folder) && folder.canonicalFile.parentFile == root.canonicalFile &&
+            require(contained(root, folder) && folder.canonicalFile == File(root.canonicalFile, name) &&
                 (folder.isDirectory || folder.mkdirs()) && folder.canRead() && folder.canWrite())
         }
         return root
@@ -124,15 +124,18 @@ object NovaDownloadFolder {
                 require(category == AGENTS || category == TRANSLATION)
                 require(source.isFile && SharedModelPolicy.safeName(source.name) == source.name)
                 val destination = File(File(root, category), source.name)
-                require(contained(root, destination))
+                require(contained(root, destination) && destination.canonicalFile == File(destination.parentFile!!.canonicalFile, source.name))
                 if (destination.isFile) return@withContext if (digest(destination) == expectedHash)
                     ModelBackupResult.SAVED else ModelBackupResult.FAILED
-                val scan = scan(context)
-                for (candidate in scan.files.filter { it.name == source.name && it.sizeBytes == source.length() }) {
-                    val existing = File(requireNotNull(candidate.uri.path))
-                    if (digest(existing) == expectedHash) return@withContext ModelBackupResult.SAVED
+                if (category == TRANSLATION) {
+                    val scan = scan(context)
+                    for (candidate in scan.files.filter { it.name == source.name && it.sizeBytes == source.length() }) {
+                        val existing = File(requireNotNull(candidate.uri.path))
+                        if (digest(existing) == expectedHash) return@withContext ModelBackupResult.SAVED
+                    }
+                    if (scan.truncated) return@withContext ModelBackupResult.FAILED
                 }
-                if (scan.truncated || destination.parentFile!!.usableSpace < source.length()) return@withContext ModelBackupResult.FAILED
+                if (destination.parentFile!!.usableSpace < source.length()) return@withContext ModelBackupResult.FAILED
                 val temp = File.createTempFile("nova-", ".saving", destination.parentFile)
                 staging = temp
                 val copied = temp.outputStream().use { digest(source, it) }
@@ -198,6 +201,8 @@ class LocalInferenceEngine(context: Context) {
     private val _status = MutableStateFlow(buildBaseStatus())
     val status: StateFlow<LocalEngineStatus> = _status.asStateFlow()
 
+    // Only rescan shared storage on demand; keep discovered entries across runtime refreshes.
+    @Volatile private var discoveredModels: List<LocalModelFile> = emptyList()
     private val _models = MutableStateFlow<List<LocalModelFile>>(scanModels())
     val models: StateFlow<List<LocalModelFile>> = _models.asStateFlow()
 
@@ -235,7 +240,9 @@ class LocalInferenceEngine(context: Context) {
 
 
     fun refresh() {
-        _models.value = scanModels()
+        _models.value = (scanModels() + discoveredModels.filter {
+            NovaDownloadFolder.hasAccess(appContext) && File(it.path).isFile
+        }).distinctBy { it.path }
         val base = buildBaseStatus()
         _status.value = _status.value.copy(
             isArm64Supported = base.isArm64Supported,
@@ -257,6 +264,7 @@ class LocalInferenceEngine(context: Context) {
             }
         }
         val sorted = found.sortedBy { it.name.lowercase() }
+        discoveredModels = sorted.filterNot { it.isManaged }
         _models.value = sorted
         refreshStatusRam()
         sorted
@@ -465,19 +473,49 @@ class LocalInferenceEngine(context: Context) {
         }
     }
 
-    /** Catalog models are restored only with their pinned file size and SHA-256. */
-    suspend fun restoreBeforeDownload(spec: DirectModelSpec): ModelRestoreResult = withContext(Dispatchers.IO) {
-        val tree = _backupFolder.value?.let(Uri::parse) ?: return@withContext ModelRestoreResult.NOT_FOUND
+    fun hasDefaultStorageAccess(): Boolean = NovaDownloadFolder.hasAccess(appContext)
+
+    /** Scan once, prefer the Agents directory, and load only catalog-verified bundles.
+     * Legacy root/private copies remain untouched; invalid or unavailable files never cause
+     * an automatic replacement download. */
+    suspend fun restoreBeforeDownload(spec: DirectModelSpec, allowOtherCatalog: Boolean = false): ModelRestoreResult = withContext(Dispatchers.IO) {
         try {
-            val scan = scanSharedFolder(tree)
-            val matches = scan.files.filter { it.name == spec.fileName }
-            if (matches.isEmpty()) return@withContext if (scan.truncated) ModelRestoreResult.INVALID_OR_UNAVAILABLE else ModelRestoreResult.NOT_FOUND
-            for (file in matches) {
-                if (file.sizeBytes >= 0L && file.sizeBytes != spec.sizeBytes) continue
-                val path = importModel(file.uri, file.name)
-                if (path != null) return@withContext ModelRestoreResult.RESTORED
+            val root = if (hasDefaultStorageAccess()) NovaDownloadFolder.prepare(appContext) else null
+            val shared = if (root != null) NovaDownloadFolder.scan(appContext) else SharedModelScan(emptyList(), false)
+            discoveredModels = shared.files.filter { it.isMediaPipeCandidate }.map {
+                LocalModelFile(it.name, requireNotNull(it.uri.path), it.sizeBytes / (1024L * 1024L), true, false)
             }
-            ModelRestoreResult.INVALID_OR_UNAVAILABLE
+            refresh()
+            val specs = if (allowOtherCatalog) listOf(spec) + DirectModelCatalog.models.filter { it.id != spec.id } else listOf(spec)
+            var found = false
+            for (candidateSpec in specs) {
+                val candidates = _models.value.filter { it.name == candidateSpec.fileName }
+                    .sortedBy { entry ->
+                        if (!entry.isManaged && root != null &&
+                            NovaDownloadFolder.contained(File(root, NovaDownloadFolder.AGENTS), File(entry.path))) 0
+                        else if (entry.isManaged) 1 else 2
+                    }
+                for (entry in candidates) {
+                    currentCoroutineContext().ensureActive()
+                    found = true
+                    val file = File(entry.path)
+                    if (!entry.isManaged && (root == null || !NovaDownloadFolder.contained(root, file))) continue
+                    if (!file.isFile || file.length() != candidateSpec.sizeBytes) continue
+                    val cancellation = currentCoroutineContext()
+                    if (!ModelDownloadValidator.sha256File(file) { cancellation.ensureActive() }.equals(candidateSpec.sha256, true)) continue
+                    // A legacy copy can be safely restored to Agents, without deleting the original.
+                    val destination = root?.let { File(File(it, NovaDownloadFolder.AGENTS), file.name) }
+                    val loadFile = if (destination != null && file.canonicalFile != destination.canonicalFile &&
+                        NovaDownloadFolder.save(appContext, file, NovaDownloadFolder.AGENTS, candidateSpec.sha256) == ModelBackupResult.SAVED)
+                        destination else file
+                    if (!entry.isManaged || loadFile != file) {
+                        discoveredModels = (discoveredModels + LocalModelFile(loadFile.name, loadFile.absolutePath,
+                            loadFile.length() / (1024L * 1024L), true, false)).distinctBy { it.path }
+                    }
+                    if (loadModel(loadFile.absolutePath)) return@withContext ModelRestoreResult.RESTORED
+                }
+            }
+            if (found || shared.truncated || root == null) ModelRestoreResult.INVALID_OR_UNAVAILABLE else ModelRestoreResult.NOT_FOUND
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { ModelRestoreResult.INVALID_OR_UNAVAILABLE }
     }
