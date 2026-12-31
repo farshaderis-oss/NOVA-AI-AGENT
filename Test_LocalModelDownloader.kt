@@ -275,6 +275,42 @@ class Test_LocalModelDownloader {
     }
 
     @Test
+    fun newDownloadsUseAgentsAndLegacyPartialsKeepTheirBytes() {
+        val root = Files.createTempDirectory("nova_agent_paths").toFile()
+        try {
+            val privateDir = File(root, "private").apply { mkdirs() }
+            val agents = File(root, "Agents").apply { mkdirs() }
+            val spec = requireNotNull(DirectModelCatalog.find(DirectModelCatalog.RECOMMENDED_ID))
+            val downloader = LocalModelDownloader(privateDir, { Long.MAX_VALUE }, persistentDirectory = { agents })
+            assertEquals(agents, downloader.downloadDirectory(spec.fileName, agents))
+            val legacy = File(privateDir, "${spec.fileName}.part").apply { writeBytes(payload) }
+            assertEquals(privateDir, downloader.downloadDirectory(spec.fileName, agents))
+            assertTrue(legacy.readBytes().contentEquals(payload))
+            val shared = File(agents, "${spec.fileName}.part").apply { writeBytes(payload.copyOfRange(0, 4)) }
+            val recreated = LocalModelDownloader(privateDir, { Long.MAX_VALUE }, persistentDirectory = { agents })
+            assertEquals(agents, recreated.downloadDirectory(spec.fileName, agents))
+            assertEquals(4L, recreated.partialDownloads.value[spec.id])
+            assertTrue(legacy.exists() && shared.exists())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun verifiedPartialPublishesDirectlyInAgentsWithoutNetwork() = runBlocking {
+        val root = Files.createTempDirectory("nova_agent_publish").toFile()
+        try {
+            val privateDir = File(root, "private").apply { mkdirs() }
+            val agents = File(root, "Agents").apply { mkdirs() }
+            File(agents, "model.task.part").writeBytes(payload)
+            val downloader = LocalModelDownloader(privateDir, { 0L }, persistentDirectory = { agents }) { error("No network needed") }
+            val result = downloader.downloadModel("test", modelUrl, "model.task", 10L, digest, destinationDirectory = agents)
+            assertEquals(ModelDownloadStatus.READY, result.status)
+            assertTrue(File(agents, "model.task").readBytes().contentEquals(payload))
+            assertFalse(File(privateDir, "model.task").exists())
+            assertFalse(File(root, "model.task").exists())
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
     fun rangeValidationRejectsUnexpectedOffsetsAndSizes() {
         assertEquals(6L, ModelContentRange.parse("bytes 4-9/10", 4L, 10L)?.length)
         assertEquals(null, ModelContentRange.parse("bytes 0-9/10", 0L, 10L))
@@ -283,4 +319,18 @@ class Test_LocalModelDownloader {
         assertEquals(null, ModelContentRange.parse("bytes 4-10/10", 4L, 10L))
         assertEquals(null, ModelContentRange.parse("bytes 4-9/*", 4L, 10L))
     }
+    @Test
+    fun translatorUsesDedicatedFolderAndOnlyDownloadsAfterConclusiveMiss() {
+        val policy = com.example.novaaiagent.platform.localai.GemmaTextStoragePolicy
+        val root = File("NOVA AGENT DOWNLOAD")
+        assertEquals(File(File(File(root, "Translation"), "TranslateGemma"), policy.FILE_NAME), policy.targetAt(root))
+        assertTrue(policy.matches(policy.ORIGINAL_NAME))
+        assertTrue(policy.matches(policy.FILE_NAME))
+        assertTrue(policy.shouldDownload(true, false, com.example.novaaiagent.platform.localai.ModelRestoreResult.NOT_FOUND))
+        assertFalse(policy.shouldDownload(false, false, com.example.novaaiagent.platform.localai.ModelRestoreResult.NOT_FOUND))
+        assertFalse(policy.shouldDownload(true, true, com.example.novaaiagent.platform.localai.ModelRestoreResult.NOT_FOUND))
+        assertFalse(policy.shouldDownload(true, false, com.example.novaaiagent.platform.localai.ModelRestoreResult.RESTORED))
+        assertFalse(policy.shouldDownload(true, false, com.example.novaaiagent.platform.localai.ModelRestoreResult.INVALID_OR_UNAVAILABLE))
+    }
+
 }

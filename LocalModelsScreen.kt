@@ -159,12 +159,13 @@ fun LocalModelsScreen(
     val currentDownload by stateHolder.modelDownloadState.collectAsStateWithLifecycle()
     val advancedAvailable by GemmaTextPack.available.collectAsStateWithLifecycle()
     val translationMode by GemmaTextPack.selected.collectAsStateWithLifecycle()
-    val defaultFolderAccess = rememberNovaStorageAccess(stateHolder) {}
-    val bridgeWifi = rememberNovaStorageAccess(stateHolder) { stateHolder.downloadLanguageBridge(wifiOnly = true) }
-    val bridgeAnyNetwork = rememberNovaStorageAccess(stateHolder) { stateHolder.downloadLanguageBridge(wifiOnly = false) }
+    val defaultFolderAccess = rememberNovaStorageAccess(stateHolder) { stateHolder.ensureOfflineModel() }
+    val bridgeWifi = { stateHolder.downloadLanguageBridge(wifiOnly = true) }
+    val bridgeAnyNetwork = { stateHolder.downloadLanguageBridge(wifiOnly = false) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var modelFilter by rememberSaveable { mutableStateOf("all") }
     var bridgeExpanded by rememberSaveable { mutableStateOf(false) }
+    var translationDetailsExpanded by rememberSaveable { mutableStateOf(false) }
     var storageExpanded by rememberSaveable { mutableStateOf(false) }
     var extraModelsExpanded by rememberSaveable { mutableStateOf(false) }
     var emergencyDialog by rememberSaveable { mutableStateOf(false) }
@@ -187,7 +188,8 @@ fun LocalModelsScreen(
         stateHolder.refreshLanguageBridge()
         GemmaTextPack.selected.value = GemmaTextPack.prefs(context).getString("mode", "fast") ?: "fast"
         GemmaTextPack.verifyLocal(context)
-        if (NovaDownloadFolder.hasAccess(context)) stateHolder.prepareDefaultModelStorage()
+        GemmaTextPack.syncIfNeeded(context, backupFolder)
+        if (NovaDownloadFolder.hasAccess(context)) stateHolder.prepareDefaultModelStorage(syncTranslation = false)
     }
 
     val filePicker = rememberLauncherForActivityResult(
@@ -265,9 +267,6 @@ fun LocalModelsScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = stateHolder::scanDeviceForLocalModels, enabled = !storageBusy && !modelRunning) {
-                        Icon(Icons.Rounded.Refresh, if (isFa) "اسکن گوشی" else "Scan device")
-                    }
                     IconButton(onClick = { filePicker.launch(arrayOf("*/*")) }, enabled = !storageBusy && !modelRunning) {
                         Icon(Icons.Rounded.UploadFile, contentDescription = if (isFa) "وارد کردن مدل" else "Import model")
                     }
@@ -399,7 +398,7 @@ fun LocalModelsScreen(
                 Text(if (isFa) "مدل قابل اجرا مطابق این فیلتر پیدا نشد." else "No runnable models match this filter.", style = MaterialTheme.typography.bodySmall)
             }
             item(key = "bridge-section") {
-                OfflineSection(title = "NOVA Language Bridge",
+                OfflineSection(title = if (isFa) "مترجم‌های آفلاین" else "Offline translators",
                     subtitle = when {
                         translationJobs.any { !it.state.isFinished } -> if (isFa) "در حال دریافت یا بررسی TranslateGemma" else "Checking or downloading TranslateGemma"
                         bridgeCheckRunning || bridgeDownloadRunning -> if (isFa) "در حال بررسی یا دریافت ML Kit" else "Checking or downloading ML Kit"
@@ -410,9 +409,6 @@ fun LocalModelsScreen(
                         }
                     },
                     expanded = bridgeExpanded, onToggle = { bridgeExpanded = !bridgeExpanded }) {
-                        Text(if (isFa) "ترجمهٔ فارسی ↔ انگلیسی روی گوشی برای مدل‌های آفلاین؛ ممکن است خطا یا تأخیر اضافه کند." else "On-device Persian ↔ English for offline models; may introduce errors or latency.")
-                        Text(if (isFa) "ترجمه توسط Google Translate (ML Kit) انجام می‌شود. متن و پاسخ روی دستگاه پردازش می‌شوند؛ SDK ممکن است اطلاعات آماری عملکرد و به‌روزرسانی‌ها را با گوگل تبادل کند." else "Powered by Google Translate (ML Kit). Text and output are processed on-device; the SDK may exchange usage metrics and updates with Google.",
-                            style = MaterialTheme.typography.bodySmall)
                         fun packLabel(packStatus: BridgePackStatus) = when (packStatus) {
                             BridgePackStatus.UNKNOWN -> if (isFa) "وضعیت بسته هنوز بررسی نشده" else "Pack not checked"
                             BridgePackStatus.CHECKING -> if (isFa) "در حال بررسی بستهٔ ترجمه…" else "Checking translation pack…"
@@ -431,8 +427,46 @@ fun LocalModelsScreen(
                         val packBusy = bridgeDownloadRunning || bridgeCheckRunning ||
                             bridgeStatus == BridgePackStatus.DOWNLOADING || bridgeStatus == BridgePackStatus.CHECKING
                         val bridgeBusy = packBusy || probing
-                        Text(packLabel(bridgeStatus), color = if (mlKitReady) NovaGreen else MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(if (isFa) "حجم تقریبی هر بسته: ۳۰ مگابایت؛ حجم دقیق و درصد زنده توسط ML Kit اعلام نمی‌شود." else "Typical language pack: about 30 MB; ML Kit does not expose exact size or live download percentage.",
+                        TranslationPackCard {
+                            Text(if (isFa) "مترجم سبک" else "Lightweight translator", fontWeight = FontWeight.SemiBold)
+                            Text("ML Kit • " + if (isFa) "فارسی ↔ انگلیسی" else "Persian ↔ English")
+                            Text(if (isFa) "حدود ۳۰ مگابایت" else "About 30 MB", style = MaterialTheme.typography.bodySmall)
+                            Text(packLabel(bridgeStatus), color = if (mlKitReady) NovaGreen else MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (packBusy) {
+                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                                OutlinedButton(onClick = { stateHolder.stopWaitingForLanguageBridge() }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (isFa) "توقف انتظار" else "Stop waiting")
+                                }
+                            } else if (!mlKitReady) {
+                                var networkMenu by remember { mutableStateOf(false) }
+                                Box {
+                                    Button(onClick = { networkMenu = true }, enabled = !probing, modifier = Modifier.fillMaxWidth()) {
+                                        Text(if (isFa) "دریافت بسته" else "Get pack")
+                                    }
+                                    DropdownMenu(expanded = networkMenu, onDismissRequest = { networkMenu = false }) {
+                                        DropdownMenuItem(text = { Text(if (isFa) "فقط وای‌فای" else "Wi-Fi only") },
+                                            onClick = { networkMenu = false; bridgeWifi() })
+                                        DropdownMenuItem(text = { Text(if (isFa) "اینترنت فعلی (شامل دیتا)" else "Current network (includes mobile data)") },
+                                            onClick = { networkMenu = false; bridgeAnyNetwork() })
+                                    }
+                                }
+                            }
+                        }
+                        TranslationPackCard {
+                            TranslationAdvancedPack(stateHolder, isFa, translationJobs, onPendingActivation = { pendingTranslationActivation = it })
+                        }
+                        val activeModel = status.loadedModelName
+                        TranslationPackCard {
+                            Text(if (isFa) "حالت ترجمه" else "Translation mode", fontWeight = FontWeight.SemiBold)
+                            TranslationModePicker(isFa, bridgeBusy || translationJobs.any { !it.state.isFinished }, advancedAvailable) {
+                                activeModel?.let { stateHolder.setLanguageBridgeMode(it, LanguageBridgeMode.ENHANCED) }
+                            }
+                        }
+                        OfflineSection(title = if (isFa) "تنظیمات پیشرفته و آزمایش مترجم" else "Advanced settings & translator test",
+                            subtitle = if (isFa) "وضعیت، آزمایش، حالت اختصاصی مدل" else "Status, test, per-model mode",
+                            expanded = translationDetailsExpanded, onToggle = { translationDetailsExpanded = !translationDetailsExpanded }) {
+                        Text(if (isFa) "ترجمهٔ فارسی ↔ انگلیسی روی گوشی برای مدل‌های آفلاین؛ ممکن است خطا یا تأخیر اضافه کند." else "On-device Persian ↔ English for offline models; may introduce errors or latency.")
+                        Text(if (isFa) "ترجمه توسط Google Translate (ML Kit) انجام می‌شود. متن و پاسخ روی دستگاه پردازش می‌شوند؛ SDK ممکن است اطلاعات آماری عملکرد و به‌روزرسانی‌ها را با گوگل تبادل کند." else "Powered by Google Translate (ML Kit). Text and output are processed on-device; the SDK may exchange usage metrics and updates with Google.",
                             style = MaterialTheme.typography.bodySmall)
                         bridgeLastCheck?.let { (time, result) ->
                             val checkedAt = java.text.DateFormat.getTimeInstance().format(java.util.Date(time))
@@ -446,38 +480,6 @@ fun LocalModelsScreen(
                         Text(if (isFa) "دانلود با اعلان نوا در پس‌زمینه ادامه می‌یابد؛ با بستن کامل نوا یا توقف اعلان، دریافت مدل متوقف می‌شود." else "Downloads continue in the background with the NOVA notification; closing NOVA completely or choosing Stop pauses model transfers.",
                             style = MaterialTheme.typography.bodySmall)
                         bridgeErrorCode?.let { code -> Text("ML Kit: $code", style = MaterialTheme.typography.labelSmall) }
-                        if (packBusy) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Text(if (bridgeCheckRunning) {
-                                if (isFa) "در حال بررسی نصب بسته…" else "Checking installation…"
-                            } else if (isFa) "در حال انتظار برای سرویس دریافت بسته…" else "Waiting for pack download service…",
-                                style = MaterialTheme.typography.bodySmall)
-                            OutlinedButton(onClick = { stateHolder.stopWaitingForLanguageBridge() }, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (isFa) "توقف انتظار" else "Stop waiting")
-                            }
-                            if (bridgeStatus == BridgePackStatus.DOWNLOADING) {
-                                Text(if (isFa) "حداکثر ۲ دقیقه منتظر می‌مانیم. اگر دانلود قبلی فقط با وای‌فای شروع شده باشد، ممکن است اتصال وای‌فای لازم باشد." else "Wait up to two minutes. A previously queued Wi-Fi-only download may still require Wi-Fi.",
-                                    style = MaterialTheme.typography.bodySmall)
-                            }
-                        } else {
-                            OutlinedButton(onClick = { stateHolder.refreshLanguageBridge() }, enabled = !bridgeBusy, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (isFa) "بررسی مجدد نصب بسته" else "Recheck pack installation")
-                            }
-                            if (bridgeStatus != BridgePackStatus.READY) {
-                                var networkMenu by remember { mutableStateOf(false) }
-                                Box {
-                                    Button(onClick = { networkMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                                        Text(if (isFa) "دانلود بستهٔ سبک" else "Download lightweight pack")
-                                    }
-                                    DropdownMenu(expanded = networkMenu, onDismissRequest = { networkMenu = false }) {
-                                        DropdownMenuItem(text = { Text(if (isFa) "فقط وای‌فای" else "Wi-Fi only") },
-                                            onClick = { networkMenu = false; bridgeWifi() })
-                                        DropdownMenuItem(text = { Text(if (isFa) "اینترنت فعلی (شامل دیتا)" else "Current network (includes mobile data)") },
-                                            onClick = { networkMenu = false; bridgeAnyNetwork() })
-                                    }
-                                }
-                            }
-                        }
                         Text(if (isFa) "حالت بافت و لحن از مدل چت روی گوشی استفاده می‌کند و بستهٔ گوگل لازم ندارد. برای امتحان، Qwen 2.5 1.5B را از فهرست مدل‌ها بارگذاری کن. پردازش دو مرحله‌ای کندتر است و ممکن است اصطلاحات محلی را اشتباه بفهمد."
                             else "Context and tone uses the loaded chat model without Google translation. Try Qwen 2.5 1.5B. Two passes are slower and regional expressions can be misunderstood.",
                             style = MaterialTheme.typography.bodySmall)
@@ -515,13 +517,6 @@ fun LocalModelsScreen(
                             Text("EN → FA: ${BridgeProbePolicy.ENGLISH_SAMPLE} → $output", style = MaterialTheme.typography.bodySmall)
                         }
                         HorizontalDivider()
-                        Text(if (isFa) "موتور و حالت ترجمه" else "Translation engine and mode",
-                            fontWeight = FontWeight.SemiBold)
-                        val activeModel = status.loadedModelName
-                        TranslationEnginePicker(stateHolder, isFa, bridgeBusy, backupFolder, translationJobs,
-                            onPendingActivation = { pendingTranslationActivation = it }) {
-                            activeModel?.let { stateHolder.setLanguageBridgeMode(it, LanguageBridgeMode.ENHANCED) }
-                        }
                         val selectedMode = activeModel?.let { bridgeModes[it] } ?: LanguageBridgeMode.DIRECT
                         if (activeModel == null) {
                             Text(if (isFa) "برای چت، یک مدل زبانی بارگذاری کن. آزمایش مترجم مستقل است." else "Load a language model for chat. Translator testing is independent.")
@@ -543,6 +538,7 @@ fun LocalModelsScreen(
                             }
                         }
                         Text(if (isFa) "دستورهای فنی و ابزارهای واقعی بدون ترجمه اجرا می‌شوند. حالت مستقیم پیش‌فرض است." else "Technical requests and real tools bypass translation. Direct mode is the default.", style = MaterialTheme.typography.bodySmall)
+                        }
                 }
             }
             item(key = "storage-section") {
@@ -553,17 +549,15 @@ fun LocalModelsScreen(
                         Text(if (isFa) "مسیر پیش‌فرض: /storage/emulated/0/NOVA AGENT DOWNLOAD. با مجوز اندروید، پوشه و زیرپوشه‌ها خودکار ساخته می‌شوند. نوا مدل سالم را قبل از دانلود بازیابی می‌کند." else
                             "Default: /storage/emulated/0/NOVA AGENT DOWNLOAD. With Android access, NOVA creates and scans its folders before downloading.",
                             style = MaterialTheme.typography.bodySmall)
-                        Text(if (isFa) "برای اجرا یک کپی در حافظه خصوصی نوا لازم است؛ فضای کافی برای دو نسخه را در نظر بگیر. حذف پوشه عمومی فقط دستی است." else
-                            "The runtime needs a private copy; allow space for both copies. Delete the shared folder manually when no longer needed.",
+                        Text(if (isFa) "مدل‌های رسمی در Agents ذخیره می‌شوند و هنگام نیاز خودکار شناسایی و بررسی می‌شوند. فایل‌های قبلی حذف نمی‌شوند." else
+                            "Catalog models are stored in Agents and checked automatically when needed. Existing files are kept.",
                             style = MaterialTheme.typography.bodySmall)
                         val selectedFolder = backupFolder?.let(Uri::parse)
                         val selectedDefault = selectedFolder?.let(NovaDownloadFolder::isDefault) == true
-                        Button(onClick = {
-                            if (selectedFolder == null || selectedDefault) defaultFolderAccess()
-                            else stateHolder.scanSharedModelFolder(selectedFolder)
-                        }, enabled = !storageBusy && !modelRunning, modifier = Modifier.fillMaxWidth()) {
-                            Text(if (selectedFolder == null) (if (isFa) "فعال‌سازی پوشه نوا" else "Enable NOVA folder")
-                                else (if (isFa) "اسکن پوشه ماندگار" else "Scan persistent folder"))
+                        if (selectedFolder == null || !NovaDownloadFolder.hasAccess(context)) {
+                            Button(onClick = defaultFolderAccess, enabled = !storageBusy && !modelRunning, modifier = Modifier.fillMaxWidth()) {
+                                Text(if (isFa) "فعال‌سازی دسترسی پوشه نوا" else "Enable NOVA folder access")
+                            }
                         }
                         if (selectedFolder != null) {
                             val id = if (selectedDefault) selectedFolder.path else
@@ -784,7 +778,7 @@ fun DirectModelControls(
     val status by stateHolder.localEngineStatus.collectAsStateWithLifecycle()
     val models by stateHolder.localModels.collectAsStateWithLifecycle()
     val matchingFiles = models.filter { it.name == spec.fileName && it.isMediaPipeCompatible }
-    val localFile = matchingFiles.firstOrNull()
+    val localFile = matchingFiles.firstOrNull { it.path == status.loadedModelPath } ?: matchingFiles.firstOrNull()
     val active = localFile != null && status.loadedModelPath == localFile.path
     val thisDownload = running && download.modelId == spec.id
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -896,80 +890,72 @@ internal fun matchesBundle(name: String, expected: String): Boolean {
 }
 
 @Composable
-private fun TranslationEnginePicker(stateHolder: NovaStateHolder, isFa: Boolean, busy: Boolean, backupFolder: String?,
-    jobs: List<androidx.work.WorkInfo>, onPendingActivation: (Boolean) -> Unit, activate: (() -> Unit)?) {
+private fun TranslationPackCard(content: @Composable () -> Unit) {
+    Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun TranslationAdvancedPack(stateHolder: NovaStateHolder, isFa: Boolean,
+    jobs: List<androidx.work.WorkInfo>, onPendingActivation: (Boolean) -> Unit) {
     val context = LocalContext.current
-    val prefs = remember { GemmaTextPack.prefs(context) }
-    val mode by GemmaTextPack.selected.collectAsStateWithLifecycle()
     val download = rememberNovaStorageAccess(stateHolder, syncTranslation = false) {
         onPendingActivation(true)
         GemmaTextPack.enqueue(context, allowNetwork = true, activate = true)
     }
-    val restoreOrBackup = rememberNovaStorageAccess(stateHolder, syncTranslation = false) {
-        val activateRestored = !GemmaTextPack.available.value
-        onPendingActivation(activateRestored)
-        GemmaTextPack.enqueue(context, allowNetwork = false, activate = activateRestored)
-    }
     val manager = remember { androidx.work.WorkManager.getInstance(context) }
     val running = jobs.firstOrNull { !it.state.isFinished }
     val installed by GemmaTextPack.available.collectAsStateWithLifecycle()
-    val status by GemmaTextPack.activity.collectAsStateWithLifecycle()
-    val backedUp = remember(jobs, backupFolder) {
-        backupFolder != null && prefs.getString("saved_folder", null) == backupFolder
-    }
-    val lastStorage = jobs.firstOrNull { it.state.isFinished }?.outputData?.getString("storage")
-    val supported = android.os.Build.VERSION.SDK_INT >= 29 && "arm64-v8a" in android.os.Build.SUPPORTED_ABIS
-    Text(if (isFa) "موتور ترجمهٔ متنی آفلاین" else "Offline text engine", fontWeight = FontWeight.Bold)
-    Text(if (isFa) "TranslateGemma 4B • نسخهٔ تبدیل‌شدهٔ barakplasma • ۲٫۰۱ گیگابایت • حداقل ۶ گیگابایت رم آزاد. بستهٔ ML Kit برای حالت پشتیبان اختیاری است."
-        else "TranslateGemma 4B • barakplasma conversion • 2.01 GB • 6 GB free RAM. ML Kit is optional for fallback.")
+    val activity by GemmaTextPack.activity.collectAsStateWithLifecycle()
+    val supported = GemmaTextPack.supported()
+    Text(if (isFa) "مترجم پیشرفته" else "Advanced translator", fontWeight = FontWeight.SemiBold)
+    Text("TranslateGemma 4B • barakplasma")
+    Text(if (isFa) "۲٫۰۱ گیگابایت • ۶ گیگابایت رم آزاد" else "2.01 GB • 6 GB free RAM", style = MaterialTheme.typography.bodySmall)
     if (!supported) Text("Android 10+ • ARM64")
     else if (running != null) {
-        Text(if (isFa) "در حال بررسی، بازیابی یا دانلود فایل مترجم" else "Checking, restoring or downloading translation pack")
-        if (running.progress.getLong("mb", 0) > 0) Text("TranslateGemma • ${running.progress.getLong("mb", 0)} / 2010 MB")
-        OutlinedButton(onClick = { manager.cancelUniqueWork(GemmaTextPack.WORK) }) {
-            Text(if (isFa) "توقف و نگهداری بخش دانلودشده" else "Pause and keep partial download")
+        Text(if (isFa) "در حال بررسی، بازیابی یا دریافت…" else "Checking, restoring or downloading…")
+        LinearProgressIndicator(Modifier.fillMaxWidth())
+        if (running.progress.getLong("mb", 0) > 0) Text("${running.progress.getLong("mb", 0)} / 2010 MB")
+        OutlinedButton(onClick = { manager.cancelUniqueWork(GemmaTextPack.WORK) }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (isFa) "توقف و نگهداری دانلود" else "Pause and keep download")
         }
     } else if (!installed) {
-            jobs.firstOrNull { it.state == androidx.work.WorkInfo.State.FAILED }?.let {
-                Text(it.outputData.getString("error") ?: if (isFa) "دانلود ناموفق بود" else "Download failed")
-            }
-            OutlinedButton(onClick = download) {
-                Text(if (isFa) "بازیابی یا دانلود خودکار" else "Restore or download automatically")
-            }
-    } else Text(if (isFa) "فایل بررسی و نصب شد؛ آماده بارگذاری محلی" else "File verified and installed; ready for local loading")
-    if (backupFolder == null) {
-        Text(if (isFa) "برای حفظ مترجم پس از حذف برنامه، با اولین دانلود مجوز پوشه پیش‌فرض نوا داده می‌شود."
-            else "First download requests the default NOVA folder to retain the translator after reinstall.")
-    } else {
-        Text(if (backedUp) {
-            if (isFa) "نسخه ماندگار مترجم در پوشه انتخابی ثبت شده است" else "Persistent translator copy recorded in selected folder"
-        } else if (isFa) "پوشه ماندگار انتخاب شده؛ نسخه مترجم هنوز تأیید نشده است" else "Persistent folder selected; translator copy not yet verified")
-        if (lastStorage == "PERMISSION_REQUIRED") Text(if (isFa) "مجوز پوشه نوا داده نشده؛ دریافت متوقف شد." else "NOVA folder permission required.")
-        if (lastStorage == "FAILED" || lastStorage == "INVALID_OR_UNAVAILABLE") {
-            Text(if (isFa) "فایل پشتیبان قابل تأیید نبود؛ نسخه هم‌نام و فضای آزاد را بررسی کن."
-                else "Backup could not be verified; check conflicting files and free storage.")
+        Text(if (isFa) "نصب نشده" else "Not installed")
+        jobs.firstOrNull { it.state == androidx.work.WorkInfo.State.FAILED }?.let {
+            Text(it.outputData.getString("error") ?: if (isFa) "دریافت ناموفق بود" else "Download failed",
+                color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
-        OutlinedButton(onClick = restoreOrBackup, enabled = supported && running == null) {
-            Text(if (installed) {
-                if (isFa) "بررسی و ذخیره نسخه ماندگار" else "Verify and save persistent copy"
-            } else if (isFa) "بازیابی مترجم از پوشه گوشی (بدون اینترنت)" else "Restore translator from phone (offline)")
+        Button(onClick = download, modifier = Modifier.fillMaxWidth()) {
+            Text(if (isFa) "دریافت بسته" else "Get pack")
         }
-    }
+    } else Text(if (isFa) "نصب شده • آماده" else "Installed • Ready", color = NovaGreen)
+    if (running != null && activity.isNotBlank()) Text(activity, style = MaterialTheme.typography.bodySmall)
+    else if (!installed && jobs.any { it.state.isFinished && it.outputData.getString("storage") == "INVALID_OR_UNAVAILABLE" })
+        Text(if (isFa) "فایل محلی یا دسترسی قابل تأیید نیست؛ دانلود انجام نشد." else "Local file or access could not be verified; no download started.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+}
+
+@Composable
+private fun TranslationModePicker(isFa: Boolean, busy: Boolean, installed: Boolean, activate: () -> Unit) {
+    val context = LocalContext.current
+    val mode by GemmaTextPack.selected.collectAsStateWithLifecycle()
     listOf("fast" to (if (isFa) "سریع • ML Kit" else "Fast • ML Kit"),
         "pro" to (if (isFa) "پیشرفته • TranslateGemma" else "Advanced • TranslateGemma"),
         "auto" to (if (isFa) "هوشمند • بر اساس طول متن و رم" else "Smart • length and RAM")
     ).forEach { (key, label) ->
         Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected = mode == key, enabled = !busy && (key == "fast" || (supported && installed)),
+            RadioButton(selected = mode == key, enabled = !busy && (key == "fast" || (GemmaTextPack.supported() && installed)),
                 onClick = {
                     GemmaTextPack.setMode(context, key)
                     GemmaTextPack.activity.value = ""
-                    if (key != "fast") activate?.invoke()
+                    if (key != "fast") activate()
                 })
             Text(label)
         }
     }
-    Text(if (isFa) "انتخاب موتور برای همهٔ مدل‌هاست. انتخاب پیشرفته یا هوشمند، ترجمهٔ تقویت‌شده را برای مدل فعال روشن می‌کند. در کمبود حافظه، در صورت نصب ML Kit از آن استفاده می‌شود."
-        else "Global engine. Advanced or Smart enables enhanced translation for the loaded model. Low memory uses ML Kit if installed.")
-    if (status.isNotBlank()) Text(status)
 }

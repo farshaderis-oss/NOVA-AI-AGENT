@@ -67,7 +67,7 @@ object NovaDownloadFolder {
         require((root.isDirectory || root.mkdirs()) && root.canRead() && root.canWrite())
         for (name in listOf(AGENTS, TRANSLATION)) {
             val folder = File(root, name)
-            require(contained(root, folder) && folder.canonicalFile.parentFile == root.canonicalFile &&
+            require(contained(root, folder) && folder.canonicalFile == File(root.canonicalFile, name) &&
                 (folder.isDirectory || folder.mkdirs()) && folder.canRead() && folder.canWrite())
         }
         return root
@@ -124,15 +124,18 @@ object NovaDownloadFolder {
                 require(category == AGENTS || category == TRANSLATION)
                 require(source.isFile && SharedModelPolicy.safeName(source.name) == source.name)
                 val destination = File(File(root, category), source.name)
-                require(contained(root, destination))
+                require(contained(root, destination) && destination.canonicalFile == File(destination.parentFile!!.canonicalFile, source.name))
                 if (destination.isFile) return@withContext if (digest(destination) == expectedHash)
                     ModelBackupResult.SAVED else ModelBackupResult.FAILED
-                val scan = scan(context)
-                for (candidate in scan.files.filter { it.name == source.name && it.sizeBytes == source.length() }) {
-                    val existing = File(requireNotNull(candidate.uri.path))
-                    if (digest(existing) == expectedHash) return@withContext ModelBackupResult.SAVED
+                if (category == TRANSLATION) {
+                    val scan = scan(context)
+                    for (candidate in scan.files.filter { it.name == source.name && it.sizeBytes == source.length() }) {
+                        val existing = File(requireNotNull(candidate.uri.path))
+                        if (digest(existing) == expectedHash) return@withContext ModelBackupResult.SAVED
+                    }
+                    if (scan.truncated) return@withContext ModelBackupResult.FAILED
                 }
-                if (scan.truncated || destination.parentFile!!.usableSpace < source.length()) return@withContext ModelBackupResult.FAILED
+                if (destination.parentFile!!.usableSpace < source.length()) return@withContext ModelBackupResult.FAILED
                 val temp = File.createTempFile("nova-", ".saving", destination.parentFile)
                 staging = temp
                 val copied = temp.outputStream().use { digest(source, it) }
@@ -198,6 +201,8 @@ class LocalInferenceEngine(context: Context) {
     private val _status = MutableStateFlow(buildBaseStatus())
     val status: StateFlow<LocalEngineStatus> = _status.asStateFlow()
 
+    // Only rescan shared storage on demand; keep discovered entries across runtime refreshes.
+    @Volatile private var discoveredModels: List<LocalModelFile> = emptyList()
     private val _models = MutableStateFlow<List<LocalModelFile>>(scanModels())
     val models: StateFlow<List<LocalModelFile>> = _models.asStateFlow()
 
@@ -235,7 +240,9 @@ class LocalInferenceEngine(context: Context) {
 
 
     fun refresh() {
-        _models.value = scanModels()
+        _models.value = (scanModels() + discoveredModels.filter {
+            NovaDownloadFolder.hasAccess(appContext) && File(it.path).isFile
+        }).distinctBy { it.path }
         val base = buildBaseStatus()
         _status.value = _status.value.copy(
             isArm64Supported = base.isArm64Supported,
@@ -257,6 +264,7 @@ class LocalInferenceEngine(context: Context) {
             }
         }
         val sorted = found.sortedBy { it.name.lowercase() }
+        discoveredModels = sorted.filterNot { it.isManaged }
         _models.value = sorted
         refreshStatusRam()
         sorted
@@ -465,19 +473,49 @@ class LocalInferenceEngine(context: Context) {
         }
     }
 
-    /** Catalog models are restored only with their pinned file size and SHA-256. */
-    suspend fun restoreBeforeDownload(spec: DirectModelSpec): ModelRestoreResult = withContext(Dispatchers.IO) {
-        val tree = _backupFolder.value?.let(Uri::parse) ?: return@withContext ModelRestoreResult.NOT_FOUND
+    fun hasDefaultStorageAccess(): Boolean = NovaDownloadFolder.hasAccess(appContext)
+
+    /** Scan once, prefer the Agents directory, and load only catalog-verified bundles.
+     * Legacy root/private copies remain untouched; invalid or unavailable files never cause
+     * an automatic replacement download. */
+    suspend fun restoreBeforeDownload(spec: DirectModelSpec, allowOtherCatalog: Boolean = false): ModelRestoreResult = withContext(Dispatchers.IO) {
         try {
-            val scan = scanSharedFolder(tree)
-            val matches = scan.files.filter { it.name == spec.fileName }
-            if (matches.isEmpty()) return@withContext if (scan.truncated) ModelRestoreResult.INVALID_OR_UNAVAILABLE else ModelRestoreResult.NOT_FOUND
-            for (file in matches) {
-                if (file.sizeBytes >= 0L && file.sizeBytes != spec.sizeBytes) continue
-                val path = importModel(file.uri, file.name)
-                if (path != null) return@withContext ModelRestoreResult.RESTORED
+            val root = if (hasDefaultStorageAccess()) NovaDownloadFolder.prepare(appContext) else null
+            val shared = if (root != null) NovaDownloadFolder.scan(appContext) else SharedModelScan(emptyList(), false)
+            discoveredModels = shared.files.filter { it.isMediaPipeCandidate }.map {
+                LocalModelFile(it.name, requireNotNull(it.uri.path), it.sizeBytes / (1024L * 1024L), true, false)
             }
-            ModelRestoreResult.INVALID_OR_UNAVAILABLE
+            refresh()
+            val specs = if (allowOtherCatalog) listOf(spec) + DirectModelCatalog.models.filter { it.id != spec.id } else listOf(spec)
+            var found = false
+            for (candidateSpec in specs) {
+                val candidates = _models.value.filter { it.name == candidateSpec.fileName }
+                    .sortedBy { entry ->
+                        if (!entry.isManaged && root != null &&
+                            NovaDownloadFolder.contained(File(root, NovaDownloadFolder.AGENTS), File(entry.path))) 0
+                        else if (entry.isManaged) 1 else 2
+                    }
+                for (entry in candidates) {
+                    currentCoroutineContext().ensureActive()
+                    found = true
+                    val file = File(entry.path)
+                    if (!entry.isManaged && (root == null || !NovaDownloadFolder.contained(root, file))) continue
+                    if (!file.isFile || file.length() != candidateSpec.sizeBytes) continue
+                    val cancellation = currentCoroutineContext()
+                    if (!ModelDownloadValidator.sha256File(file) { cancellation.ensureActive() }.equals(candidateSpec.sha256, true)) continue
+                    // A legacy copy can be safely restored to Agents, without deleting the original.
+                    val destination = root?.let { File(File(it, NovaDownloadFolder.AGENTS), file.name) }
+                    val loadFile = if (destination != null && file.canonicalFile != destination.canonicalFile &&
+                        NovaDownloadFolder.save(appContext, file, NovaDownloadFolder.AGENTS, candidateSpec.sha256) == ModelBackupResult.SAVED)
+                        destination else file
+                    if (!entry.isManaged || loadFile != file) {
+                        discoveredModels = (discoveredModels + LocalModelFile(loadFile.name, loadFile.absolutePath,
+                            loadFile.length() / (1024L * 1024L), true, false)).distinctBy { it.path }
+                    }
+                    if (loadModel(loadFile.absolutePath)) return@withContext ModelRestoreResult.RESTORED
+                }
+            }
+            if (found || shared.truncated || root == null) ModelRestoreResult.INVALID_OR_UNAVAILABLE else ModelRestoreResult.NOT_FOUND
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { ModelRestoreResult.INVALID_OR_UNAVAILABLE }
     }
@@ -899,16 +937,41 @@ internal object GemmaTextPack {
     const val WORK = "nova-translate-int4-v1"
     const val URL = "https://huggingface.co/barakplasma/translategemma-4b-it-android-task-quantized/resolve/1365f2d15509c5585317b4fa97df6864a7b6debe/artifacts/int4-generic/translategemma-4b-it-int4-generic.litertlm"
     const val SHA = "94d2edceddeefe94aeb81fa3446f0b392c91e62f187392e049d4f74b2bb2315b"
-    fun file(context: Context) = File(context.noBackupFilesDir, GemmaTextStoragePolicy.FILE_NAME)
+    fun legacyFile(context: Context) = File(context.noBackupFilesDir, GemmaTextStoragePolicy.FILE_NAME)
+
+    /** The external model file is accepted only at the exact NOVA translator path. */
+    fun persistentFile(context: Context, create: Boolean = false): File? {
+        if (!NovaDownloadFolder.hasAccess(context)) return null
+        return runCatching {
+            val root = if (create) NovaDownloadFolder.prepare(context) else NovaDownloadFolder.root()
+            val translation = File(root, NovaDownloadFolder.TRANSLATION)
+            val target = GemmaTextStoragePolicy.targetAt(root)
+            val directory = requireNotNull(target.parentFile)
+            require(root.canonicalFile == File(android.os.Environment.getExternalStorageDirectory().canonicalFile, NovaDownloadFolder.NAME))
+            require(translation.canonicalFile == File(root.canonicalFile, NovaDownloadFolder.TRANSLATION))
+            require(directory.canonicalFile == File(translation.canonicalFile, GemmaTextStoragePolicy.DIRECTORY))
+            if (create) require((directory.isDirectory || directory.mkdirs()) && directory.canRead() && directory.canWrite())
+            require(target.canonicalFile == File(directory.canonicalFile, target.name))
+            target
+        }.getOrNull()
+    }
+
+    fun file(context: Context): File {
+        val persistent = persistentFile(context)
+        return if (persistent != null && persistent.exists()) persistent else legacyFile(context)
+    }
     fun prefs(context: Context) = context.getSharedPreferences(WORK, Context.MODE_PRIVATE)
     val activity = MutableStateFlow("")
     val available = MutableStateFlow(false)
     val selected = MutableStateFlow("fast")
     private val verifyLock = Mutex()
     fun supported() = Build.VERSION.SDK_INT >= 29 && "arm64-v8a" in Build.SUPPORTED_ABIS
-    private fun fingerprint(file: File) = listOf(SHA, file.length(), file.lastModified()).joinToString(":")
+    @Volatile private var verifiedInProcess: String? = null
+    private fun fingerprint(file: File) = listOf(SHA, file.absolutePath, file.length(), file.lastModified()).joinToString(":")
     fun markVerified(context: Context) {
-        prefs(context).edit().putString("verified", fingerprint(file(context))).apply()
+        val fingerprint = fingerprint(file(context))
+        verifiedInProcess = fingerprint
+        prefs(context).edit().putString("verified", fingerprint).apply()
         available.value = supported()
     }
     suspend fun verifyLocal(context: Context): Boolean = withContext(Dispatchers.IO) {
@@ -916,11 +979,13 @@ internal object GemmaTextPack {
             val target = file(context)
             val ok = try {
                 target.isFile && target.length() in 1L..GemmaTextStoragePolicy.MAX_BYTES &&
-                    (prefs(context).getString("verified", null) == fingerprint(target) ||
+                    (verifiedInProcess == fingerprint(target) ||
+                        (target == legacyFile(context) && prefs(context).getString("verified", null) == fingerprint(target)) ||
                         target.inputStream().use { GemmaTextStorage.digest(it) } == SHA)
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { false }
             if (ok) markVerified(context) else {
+                verifiedInProcess = null
                 prefs(context).edit().remove("verified").apply()
                 available.value = false
             }
@@ -936,7 +1001,12 @@ internal object GemmaTextPack {
         selected.value = mode
     }
     fun syncIfNeeded(context: Context, folder: String?) {
-        if (GemmaTextStoragePolicy.shouldSync(folder, file(context).isFile && prefs(context).getString("verified", null) == fingerprint(file(context)), prefs(context).getString("saved_folder", null)))
+        if (!supported()) return
+        val persistent = persistentFile(context)
+        // Startup/permission checks never initiate a multi-GB network transfer.
+        // Re-check the installed file once per process; local discovery is unique work.
+        if (persistent != null && persistent.isFile && verifiedInProcess == fingerprint(persistent)) return
+        if (persistent != null || folder != null || legacyFile(context).isFile)
             enqueue(context, allowNetwork = false)
     }
     fun enqueue(context: Context, allowNetwork: Boolean = true, activate: Boolean = false) {
@@ -945,36 +1015,65 @@ internal object GemmaTextPack {
             .setConstraints(androidx.work.Constraints.Builder()
                 .setRequiresStorageNotLow(true).build()).build()
         androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
-            WORK, androidx.work.ExistingWorkPolicy.KEEP, request)
+            WORK, if (allowNetwork) androidx.work.ExistingWorkPolicy.APPEND_OR_REPLACE
+            else androidx.work.ExistingWorkPolicy.KEEP, request)
     }
 }
 
 class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) :
     androidx.work.CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val target = GemmaTextPack.file(applicationContext)
         val canDownload = inputData.getBoolean("allow_network", false)
-        if (canDownload && !(applicationContext as com.example.novaaiagent.NovaApp)
-                .localInferenceEngine.configureDefaultBackupFolder(syncTranslation = false))
-            return@withContext Result.failure(androidx.work.workDataOf("storage" to "PERMISSION_REQUIRED"))
-        if (GemmaTextPack.verifyLocal(applicationContext)) return@withContext finishInstalled(target)
-        if (target.exists() && !target.delete()) return@withContext Result.failure(
-            androidx.work.workDataOf("error" to "فایل خصوصی نامعتبر قابل جایگزینی نیست"))
+        val app = applicationContext as com.example.novaaiagent.NovaApp
+        if (NovaDownloadFolder.hasAccess(applicationContext))
+            app.localInferenceEngine.configureDefaultBackupFolder(syncTranslation = false)
+        val persistent = GemmaTextPack.persistentFile(applicationContext, create = true)
+        val target = persistent ?: GemmaTextPack.legacyFile(applicationContext)
+        GemmaTextPack.activity.value = "در حال بررسی فایل مترجم"
+        if (target.isFile && GemmaTextPack.verifyLocal(applicationContext)) return@withContext finishInstalled(target)
+        if (target.exists()) return@withContext Result.failure(androidx.work.workDataOf(
+            "storage" to "INVALID_OR_UNAVAILABLE", "error" to "فایل هم‌نام قابل تأیید نیست؛ فایل حذف نشد"))
         val restored = GemmaTextStorage.restore(applicationContext, target)
         if (restored == ModelRestoreResult.RESTORED) {
             GemmaTextPack.markVerified(applicationContext)
-            if (inputData.getBoolean("activate", false)) GemmaTextPack.setMode(applicationContext, "pro")
-            return@withContext Result.success(androidx.work.workDataOf("storage" to "RESTORED"))
+            return@withContext finishInstalled(target)
         }
         if (!GemmaTextStoragePolicy.shouldDownload(canDownload, localVerified = false, restore = restored)) {
             GemmaTextPack.activity.value = if (restored == ModelRestoreResult.INVALID_OR_UNAVAILABLE)
-                "نسخه محلی معتبر یا قابل خواندن نبود؛ هیچ دانلودی شروع نشد"
-            else "مترجم در پوشه انتخابی پیدا نشد؛ دانلود خودکار انجام نشد"
+                "فایل محلی معتبر یا قابل خواندن نبود؛ دانلود شروع نشد"
+            else "مترجم نصب نیست"
             return@withContext Result.success(androidx.work.workDataOf("storage" to restored.name))
         }
+        if (persistent == null) return@withContext Result.failure(androidx.work.workDataOf(
+            "storage" to "PERMISSION_REQUIRED", "error" to "دسترسی پوشه مترجم لازم است"))
         val part = File(target.path + ".part")
+        if (part.canonicalFile != File(target.parentFile!!.canonicalFile, part.name))
+            return@withContext Result.failure(androidx.work.workDataOf("storage" to "INVALID_OR_UNAVAILABLE"))
+        val legacyPart = File(GemmaTextPack.legacyFile(applicationContext).path + ".part")
+        if (!part.exists() && legacyPart.isFile) {
+            // Preserve the old partial until the new copy is completely staged.
+            if (part.parentFile!!.usableSpace < legacyPart.length()) return@withContext Result.failure(
+                androidx.work.workDataOf("error" to "فضای ذخیره‌سازی کافی نیست"))
+            val staging = File.createTempFile("nova-translate-", ".resuming", part.parentFile)
+            try {
+                legacyPart.inputStream().use { input -> staging.outputStream().use { output -> GemmaTextStorage.digest(input, output) } }
+                if (staging.length() != legacyPart.length() || part.exists()) return@withContext Result.failure()
+                java.nio.file.Files.move(staging.toPath(), part.toPath())
+            } finally { staging.delete() }
+        }
+        // A transfer interrupted just before final verification can be published entirely offline.
+        if (part.isFile && part.length() in 1L..GemmaTextStoragePolicy.MAX_BYTES &&
+            part.inputStream().use { GemmaTextStorage.digest(it) } == GemmaTextPack.SHA) {
+            if (target.exists()) return@withContext Result.failure()
+            java.nio.file.Files.move(part.toPath(), target.toPath())
+            GemmaTextPack.markVerified(applicationContext)
+            return@withContext finishInstalled(target)
+        }
+        if (part.length() > GemmaTextStoragePolicy.MAX_BYTES)
+            return@withContext Result.failure(androidx.work.workDataOf("error" to "حجم فایل موقت نامعتبر است؛ فایل حذف نشد"))
         if (target.parentFile!!.usableSpace + part.length() < 2_250_000_000L)
             return@withContext Result.failure(androidx.work.workDataOf("error" to "فضای ذخیره‌سازی کافی نیست"))
+        GemmaTextPack.activity.value = "در حال دانلود مترجم"
         val client = okhttp3.OkHttpClient.Builder().followSslRedirects(false)
             .readTimeout(90, java.util.concurrent.TimeUnit.SECONDS).build()
         try {
@@ -985,11 +1084,18 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
                 }.build()
             client.newCall(request).execute().use { response ->
                 if (response.code == 416) {
-                    part.delete()
-                    return@withContext Result.retry()
+                    if (part.isFile && part.inputStream().use { GemmaTextStorage.digest(it) } == GemmaTextPack.SHA) {
+                        if (target.exists()) return@withContext Result.failure()
+                        java.nio.file.Files.move(part.toPath(), target.toPath())
+                        GemmaTextPack.markVerified(applicationContext)
+                        return@withContext finishInstalled(target)
+                    }
+                    return@withContext Result.failure(androidx.work.workDataOf("error" to "بازه دانلود پذیرفته نشد؛ بخش قبلی محفوظ است"))
                 }
                 if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
                 val append = response.code == 206
+                if (offset > 0 && !append) return@withContext Result.failure(
+                    androidx.work.workDataOf("error" to "سرور ادامه دانلود را نپذیرفت؛ بخش قبلی محفوظ است"))
                 if (append && response.header("Content-Range")?.startsWith("bytes $offset-") != true)
                     throw java.io.IOException("Range")
                 response.body!!.byteStream().use { input ->
@@ -1003,9 +1109,8 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
                             if (n < 0) break
                             total += n
                             if (total > 2_100_000_000L) {
-                                part.delete()
-                                return@withContext Result.failure()
-                            }
+                                 return@withContext Result.failure(androidx.work.workDataOf("error" to "حجم نامعتبر؛ فایل موقت محفوظ است"))
+                             }
                             output.write(buffer, 0, n)
                             if (total / 8_000_000 > last) {
                                 last = total / 8_000_000
@@ -1026,13 +1131,12 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
                 }
             }
             if (hash.digest().joinToString("") { "%02x".format(it) } != GemmaTextPack.SHA) {
-                part.delete()
-                return@withContext Result.failure(androidx.work.workDataOf("error" to "فایل معتبر نیست"))
+                return@withContext Result.failure(androidx.work.workDataOf("error" to "هش فایل معتبر نیست؛ فایل موقت حذف نشد"))
             }
-            if (part.renameTo(target)) {
-                GemmaTextPack.markVerified(applicationContext)
-                finishInstalled(target)
-            } else Result.failure()
+            if (target.exists()) return@withContext Result.failure(androidx.work.workDataOf("storage" to "INVALID_OR_UNAVAILABLE"))
+            java.nio.file.Files.move(part.toPath(), target.toPath())
+            GemmaTextPack.markVerified(applicationContext)
+            finishInstalled(target)
         } catch (_: java.io.IOException) {
             if (runAttemptCount < 3) Result.retry() else Result.failure()
         }
@@ -1052,8 +1156,10 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
 
 
 internal object GemmaTextStoragePolicy {
+    const val DIRECTORY = "TranslateGemma"
     const val FILE_NAME = "translate-4b-int4-v1.litertlm"
     const val ORIGINAL_NAME = "translategemma-4b-it-int4-generic.litertlm"
+    fun targetAt(root: File) = File(File(File(root, NovaDownloadFolder.TRANSLATION), DIRECTORY), FILE_NAME)
     const val MAX_BYTES = 2_100_000_000L
     fun matches(name: String) = name == FILE_NAME || name == ORIGINAL_NAME
     fun shouldSync(folder: String?, installed: Boolean, savedFolder: String?) =
@@ -1094,29 +1200,43 @@ private object GemmaTextStorage {
         return uri
     }
 
+    private suspend fun copyVerified(source: InputStream, target: File): Boolean {
+        if (target.exists()) return false
+        val staging = File.createTempFile("nova-translate-", ".restoring", target.parentFile)
+        try {
+            val actual = staging.outputStream().use { digest(source, it) }
+            if (actual != GemmaTextPack.SHA || target.exists()) return false
+            java.nio.file.Files.move(staging.toPath(), target.toPath())
+            return true
+        } finally { staging.delete() }
+    }
+
     suspend fun restore(context: Context, target: File): ModelRestoreResult {
+        val legacy = GemmaTextPack.legacyFile(context)
+        var legacyFound = false
+        if (legacy != target && legacy.isFile) {
+            legacyFound = true
+            if (target.parentFile!!.usableSpace < legacy.length()) return ModelRestoreResult.INVALID_OR_UNAVAILABLE
+            try {
+                if (legacy.inputStream().use { copyVerified(it, target) }) return ModelRestoreResult.RESTORED
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { return ModelRestoreResult.INVALID_OR_UNAVAILABLE }
+        }
         val folder = try { tree(context) } catch (_: Exception) { return ModelRestoreResult.INVALID_OR_UNAVAILABLE }
-            ?: return ModelRestoreResult.NOT_FOUND
+            ?: return if (legacyFound) ModelRestoreResult.INVALID_OR_UNAVAILABLE else ModelRestoreResult.NOT_FOUND
         val resolver = context.contentResolver
         return try {
             val scan = engine(context).scanSharedFolder(folder)
             val candidates = scan.files.filter { GemmaTextStoragePolicy.matches(it.name) }
-            if (candidates.isEmpty()) return if (scan.truncated) ModelRestoreResult.INVALID_OR_UNAVAILABLE else ModelRestoreResult.NOT_FOUND
+            if (candidates.isEmpty()) return if (scan.truncated || legacyFound) ModelRestoreResult.INVALID_OR_UNAVAILABLE else ModelRestoreResult.NOT_FOUND
             for (candidate in candidates) {
                 if (candidate.sizeBytes > GemmaTextStoragePolicy.MAX_BYTES || candidate.sizeBytes == 0L) continue
                 if (target.parentFile!!.usableSpace < 2_100_000_000L) return ModelRestoreResult.INVALID_OR_UNAVAILABLE
-                val staging = File.createTempFile("nova-translate-", ".restoring", target.parentFile)
-                try {
-                    GemmaTextPack.activity.value = "در حال بازیابی مترجم از پوشه گوشی"
-                    val actual = resolver.openInputStream(candidate.uri)?.use { input ->
-                        staging.outputStream().use { digest(input, it) }
-                    }
-                    if (actual == GemmaTextPack.SHA && staging.renameTo(target)) {
-                        GemmaTextPack.prefs(context).edit().putString("saved_folder", folder.toString()).apply()
-                        GemmaTextPack.activity.value = "مترجم از پوشه گوشی بازیابی شد؛ دانلود لازم نیست"
-                        return ModelRestoreResult.RESTORED
-                    }
-                } finally { staging.delete() }
+                GemmaTextPack.activity.value = "در حال بازیابی مترجم از پوشه گوشی"
+                if (resolver.openInputStream(candidate.uri)?.use { copyVerified(it, target) } == true) {
+                    GemmaTextPack.activity.value = "مترجم از پوشه گوشی بازیابی شد؛ دانلود لازم نیست"
+                    return ModelRestoreResult.RESTORED
+                }
             }
             ModelRestoreResult.INVALID_OR_UNAVAILABLE
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -1131,9 +1251,12 @@ private object GemmaTextStorage {
         var saved = false
         try {
             if (NovaDownloadFolder.isDefault(folder)) {
-                val result = NovaDownloadFolder.save(context, source, NovaDownloadFolder.TRANSLATION, GemmaTextPack.SHA)
-                saved = result == ModelBackupResult.SAVED
-                return result
+                val target = GemmaTextPack.persistentFile(context, create = true) ?: return ModelBackupResult.FAILED
+                saved = if (target.isFile) {
+                    if (target.canonicalFile == source.canonicalFile) GemmaTextPack.verifyLocal(context)
+                    else target.inputStream().use { digest(it) } == GemmaTextPack.SHA
+                } else source.inputStream().use { copyVerified(it, target) }
+                return if (saved) ModelBackupResult.SAVED else ModelBackupResult.FAILED
             }
             val scan = engine(context).scanSharedFolder(folder)
             val matches = scan.files.filter { GemmaTextStoragePolicy.matches(it.name) }
