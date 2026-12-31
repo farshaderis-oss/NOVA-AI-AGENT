@@ -112,7 +112,9 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                 onOpenSettings = { navController.navigateSingleTop(NovaRoutes.SETTINGS) },
                 onOpenWebView = { openBrowser(null) },
                 onOpenReportWeb = { url -> openBrowser(url, resume = true) },
-                onOpenConnections = { navController.navigateSingleTop(NovaRoutes.CONNECTIONS) }
+                onOpenConnections = { navController.navigateSingleTop(NovaRoutes.CONNECTIONS) },
+                onOpenCustomize = { navController.navigateSingleTop("settings/personal") },
+                onOpenNotebook = { navController.navigateSingleTop("settings/notebook") }
             )
         }
         composable(
@@ -182,7 +184,8 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                 onBack = { navController.safePopBack() }
             )
         }
-        composable(NovaRoutes.SETTINGS) {
+        listOf(NovaRoutes.SETTINGS to null, "settings/personal" to "PERSONAL", "settings/notebook" to "NOTEBOOK").forEach { (route, initialPage) ->
+          composable(route) {
             SettingsScreen(
                 stateHolder = stateHolder,
                 settings = settings,
@@ -195,8 +198,11 @@ fun NovaNavHost(stateHolder: NovaStateHolder) {
                 onOpenBrowser = { openBrowser(null) },
                 onOpenConnections = { navController.navigateSingleTop(NovaRoutes.CONNECTIONS) },
                 onOpenVoice = { if (stateHolder.chatCapabilities().liveVoice) navController.navigateSingleTop(NovaRoutes.LIVE_VOICE) },
-                onClearBrowserSession = { browserSession.clear(); browserStartUrl = null }
+                onClearBrowserSession = { browserSession.clear(); browserStartUrl = null },
+                initialPage = initialPage,
+                createNotebookOnStart = initialPage == "NOTEBOOK"
             )
+          }
         }
     }
 }
