@@ -105,7 +105,9 @@ class PreferencesStore(context: Context) {
             backgroundTasksEnabled = prefs[KEY_BACKGROUND] ?: true,
             automationRequireApproval = prefs[KEY_AUTOMATION_APPROVAL] ?: true,
             privacyRedactionEnabled = prefs[KEY_PRIVACY_REDACTION] ?: true,
-            activeRole = AgentRolePreset.fromId(prefs[KEY_AGENT_ROLE])
+            activeRole = AgentRolePreset.fromId(prefs[KEY_AGENT_ROLE]),
+            followSystemTheme = prefs[KEY_SYSTEM_THEME] ?: false,
+            openAgentOnStart = prefs[KEY_OPEN_AGENT_START] ?: false
         )
     }
 
@@ -116,6 +118,8 @@ class PreferencesStore(context: Context) {
     suspend fun saveSettings(state: NovaSettingsState) {
         dataStore.edit { prefs ->
             prefs[KEY_DARK_THEME] = state.isDarkTheme
+            prefs[KEY_SYSTEM_THEME] = state.followSystemTheme
+            prefs[KEY_OPEN_AGENT_START] = state.openAgentOnStart
             prefs[KEY_LANGUAGE] = state.language.code
             prefs[KEY_PROVIDER] = state.aiProvider
             prefs[KEY_MODEL] = state.selectedModel
@@ -145,6 +149,8 @@ class PreferencesStore(context: Context) {
         private val KEY_LANGUAGE_BRIDGE = stringPreferencesKey("language_bridge_modes_json")
         private val KEY_PROCESSING_POWER = stringPreferencesKey("processing_power_json")
         private val KEY_DARK_THEME = booleanPreferencesKey("is_dark_theme")
+        private val KEY_SYSTEM_THEME = booleanPreferencesKey("follow_system_theme")
+        private val KEY_OPEN_AGENT_START = booleanPreferencesKey("open_agent_on_start")
         private val KEY_LANGUAGE = stringPreferencesKey("language_code")
         private val KEY_PROVIDER = stringPreferencesKey("ai_provider")
         private val KEY_MODEL = stringPreferencesKey("selected_model")
