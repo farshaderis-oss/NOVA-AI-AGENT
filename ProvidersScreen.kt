@@ -21,17 +21,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material3.Button
+import com.example.novaaiagent.ui.components.NovaGlassButton as Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.novaaiagent.ui.components.NovaGlassIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
+import com.example.novaaiagent.ui.components.NovaGlassOutlinedButton as OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import com.example.novaaiagent.ui.components.NovaGlassScaffold as Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import com.example.novaaiagent.ui.components.novaLiquidGlass
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.core.ai.ProviderAuthKind
 import com.example.novaaiagent.core.ai.ProviderCatalog
@@ -87,8 +88,8 @@ fun ProvidersScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent
                 ),
                 title = {
                     Text(
@@ -236,6 +237,9 @@ fun ProvidersScreen(
         var modelSearch by remember(entry.id) { mutableStateOf("") }
 
         ModalBottomSheet(
+            modifier = Modifier.novaLiquidGlass(32.dp, panel = true),
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.12f),
             onDismissRequest = { selectedEntry = null },
             sheetState = sheetState
         ) {
@@ -409,6 +413,9 @@ fun ProvidersScreen(
         var customModelSearch by remember { mutableStateOf("") }
 
         ModalBottomSheet(
+            modifier = Modifier.novaLiquidGlass(32.dp, panel = true),
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.12f),
             onDismissRequest = { showAddCustom = false },
             sheetState = sheetState
         ) {

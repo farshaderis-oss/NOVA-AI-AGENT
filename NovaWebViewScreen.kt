@@ -19,18 +19,28 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.example.novaaiagent.ui.components.NovaGlassIconButton as IconButton
+import com.example.novaaiagent.ui.components.NovaGlassButton as Button
+import com.example.novaaiagent.ui.components.NovaGlassMenuItem as DropdownMenuItem
+import com.example.novaaiagent.ui.components.novaLiquidGlass
+import com.example.novaaiagent.ui.components.NovaGlassScaffold as Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.LayoutDirection
@@ -221,7 +231,8 @@ fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: Str
     BackHandler { browserBack() }
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text("NOVA Browser", style = MaterialTheme.typography.titleMedium) },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
+            title = { Text(if (isFa) "مرورگر داخلی نوا" else "NOVA Browser", style = MaterialTheme.typography.titleMedium) },
             navigationIcon = {
                 IconButton(onClick = { leaveBrowser(true) }) {
                     Icon(Icons.Rounded.KeyboardArrowDown, if (isFa) "کوچک کردن و بازگشت" else "Minimize and return")
@@ -230,10 +241,18 @@ fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: Str
             actions = {
                 Box {
                     IconButton(onClick = { menuOpen = true }) { Icon(Icons.Rounded.MoreVert, if (isFa) "گزینه‌ها" else "Options") }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
+                        modifier = Modifier.novaLiquidGlass(24.dp, panel = true),
+                        shape = RoundedCornerShape(24.dp),
+                        // This independent popup cannot sample native WebView pixels; use a readable translucent body.
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.80f),
+                        tonalElevation = 0.dp, shadowElevation = 3.dp
+                    ) {
                         DropdownMenuItem(text = { Text(if (isFa) "باز کردن با Chrome یا مرورگر گوشی" else "Open with Chrome or device browser") },
+                            leadingIcon = { Icon(Icons.Rounded.OpenInBrowser, contentDescription = null) },
                             onClick = { menuOpen = false; external() })
                         DropdownMenuItem(text = { Text(if (isFa) "اشتراک‌گذاری لینک" else "Share link") },
+                            leadingIcon = { Icon(Icons.Rounded.Share, contentDescription = null) },
                             onClick = { menuOpen = false; sharePage() })
                     }
                 }
@@ -241,43 +260,64 @@ fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: Str
             }
         )
     }, bottomBar = {
-        Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+        Surface(
+            color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 5.dp)
+                .novaLiquidGlass(28.dp, panel = true), shape = RoundedCornerShape(28.dp)
+        ) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { web.goBack() }, enabled = canGoBack && !rendererGone) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, if (isFa) "صفحهٔ قبلی" else "Previous page")
-                    }
-                    IconButton(onClick = { web.goForward() }, enabled = canGoForward && !rendererGone) {
-                        Icon(Icons.Rounded.ArrowForward, if (isFa) "صفحهٔ بعدی" else "Next page")
-                    }
-                    IconButton(onClick = { reload() }) { Icon(Icons.Rounded.Refresh, if (isFa) "بارگذاری مجدد" else "Reload") }
-                    IconButton(onClick = { navigateTo(safeStart) }) { Icon(Icons.Rounded.Home, if (isFa) "صفحهٔ آغازین" else "Start page") }
-                    IconButton(onClick = { sharePage() }) { Icon(Icons.Rounded.Share, if (isFa) "اشتراک‌گذاری" else "Share") }
-                    IconButton(onClick = { external() }) { Icon(Icons.Rounded.OpenInBrowser, if (isFa) "مرورگر گوشی" else "Device browser") }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { navigateTo(safeStart) }, integrated = true) { Icon(Icons.Rounded.Home, if (isFa) "صفحهٔ آغازین" else "Start page") }
+                    IconButton(onClick = { sharePage() }, integrated = true) { Icon(Icons.Rounded.Share, if (isFa) "اشتراک‌گذاری" else "Share") }
+                    IconButton(onClick = { external() }, integrated = true) { Icon(Icons.Rounded.OpenInBrowser, if (isFa) "مرورگر گوشی" else "Device browser") }
                 }
             }
         }
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                OutlinedTextField(
-                    value = address, onValueChange = { address = it },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
-                    singleLine = true, placeholder = { Text("https://") },
-                    shape = RoundedCornerShape(28.dp),
-                    leadingIcon = { Icon(if (error == null && !loading && safeNovaWebUrl(visited) != null) Icons.Rounded.Lock else Icons.Rounded.Language, null) },
-                    trailingIcon = { IconButton(onClick = { openAddress() }) { Icon(Icons.Rounded.ArrowForward, if (isFa) "باز کردن آدرس" else "Go to address") } },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                    keyboardActions = KeyboardActions(onGo = { openAddress() })
-                )
+                BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp)) {
+                    // A single glass navigation capsule, with a second row on very narrow screens.
+                    val inline = maxWidth >= 320.dp
+                    val secure = error == null && !loading && safeNovaWebUrl(visited) != null
+                    Column(Modifier.fillMaxWidth().novaLiquidGlass(26.dp, panel = true).padding(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        if (!inline) {
+                            NovaBrowserAddressField(address, { address = it }, secure, isFa,
+                                onGo = { openAddress() }, modifier = Modifier.fillMaxWidth())
+                        }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = if (inline) Arrangement.spacedBy(2.dp) else Arrangement.SpaceEvenly) {
+                            IconButton(onClick = { web.goBack() }, enabled = canGoBack && !rendererGone,
+                                modifier = Modifier.size(44.dp), integrated = true) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, if (isFa) "صفحهٔ قبلی" else "Previous page")
+                            }
+                            IconButton(onClick = { web.goForward() }, enabled = canGoForward && !rendererGone,
+                                modifier = Modifier.size(44.dp), integrated = true) {
+                                Icon(Icons.Rounded.ArrowForward, if (isFa) "صفحهٔ بعدی" else "Next page")
+                            }
+                            if (inline) {
+                                NovaBrowserAddressField(address, { address = it }, secure, isFa,
+                                    onGo = { openAddress() }, modifier = Modifier.weight(1f))
+                            }
+                            IconButton(onClick = { reload() }, modifier = Modifier.size(44.dp), integrated = true) {
+                                Icon(Icons.Rounded.Refresh, if (isFa) "بارگذاری مجدد" else "Reload")
+                            }
+                        }
+                    }
+                }
             }
             AnimatedVisibility(visible = loading, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
-                if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
-                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                val track = Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(6.dp))
+                if (progress in 1..99) LinearProgressIndicator(progress = { progress / 100f }, modifier = track)
+                else LinearProgressIndicator(modifier = track)
             }
             error?.let { message ->
-                Surface(color = MaterialTheme.colorScheme.errorContainer) {
+                Surface(color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.86f),
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).novaLiquidGlass(20.dp)) {
                     Column(Modifier.fillMaxWidth().padding(12.dp)) {
                         Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
                         TextButton(onClick = { navigateTo(safeNovaWebUrl(visited) ?: START_URL) }) { Text(if (isFa) "تلاش مجدد" else "Retry") }
@@ -286,6 +326,9 @@ fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: Str
                 }
             }
             if (!rendererGone) {
+                // Only the surrounding native frame is glass; the actual website stays opaque and interactive.
+                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)
+                    .novaLiquidGlass(22.dp, panel = true).padding(4.dp)) {
                 key(web) {
                     AndroidView(factory = {
                         web.apply {
@@ -298,13 +341,50 @@ fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: Str
                                 url?.let { current -> safeNovaWebUrl(current)?.let { visited = it; address = it } }
                             }
                         }
-                    }, modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).clip(RoundedCornerShape(16.dp)),
+                    }, modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(18.dp)),
                         onRelease = { released ->
                             if (!rendererDead.value) released.stopLoading()
                             released.destroy()
                         })
                 }
+                }
             } else Spacer(Modifier.weight(1f))
+        }
+    }
+}
+
+/** Editable address field; the original HTTPS validation and Go callback remain outside this visual component. */
+@Composable
+private fun NovaBrowserAddressField(
+    address: String,
+    onAddressChange: (String) -> Unit,
+    secure: Boolean,
+    isFa: Boolean,
+    onGo: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(modifier.novaLiquidGlass(20.dp).padding(start = 7.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Icon(if (secure) Icons.Rounded.Lock else Icons.Rounded.Language,
+            contentDescription = null, modifier = Modifier.size(15.dp), tint = colors.onSurfaceVariant)
+        BasicTextField(
+            value = address, onValueChange = onAddressChange, singleLine = true,
+            modifier = Modifier.weight(1f).semantics { contentDescription = if (isFa) "آدرس وب" else "Web address" },
+            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+            cursorBrush = SolidColor(colors.primary),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
+            keyboardActions = KeyboardActions(onGo = { onGo() }),
+            decorationBox = { inner ->
+                Box(Modifier.fillMaxWidth().heightIn(min = 44.dp), contentAlignment = Alignment.CenterStart) {
+                    if (address.isEmpty()) Text("https://", style = MaterialTheme.typography.bodyMedium,
+                        color = colors.onSurfaceVariant, maxLines = 1)
+                    inner()
+                }
+            }
+        )
+        IconButton(onClick = onGo, modifier = Modifier.size(36.dp), integrated = true) {
+            Icon(Icons.Rounded.ArrowForward, if (isFa) "باز کردن آدرس" else "Go to address", modifier = Modifier.size(19.dp))
         }
     }
 }
@@ -314,7 +394,8 @@ fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: Str
 fun NovaConnectionsScreen(language: AppLanguage, onBack: () -> Unit, onOpenWeb: () -> Unit, onOpenProviders: () -> Unit) {
     val isFa = language == AppLanguage.FA
     Scaffold(topBar = {
-        TopAppBar(title = { Text(if (isFa) "اتصالات" else "Connections") },
+        TopAppBar(colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+            title = { Text(if (isFa) "اتصالات" else "Connections") },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),

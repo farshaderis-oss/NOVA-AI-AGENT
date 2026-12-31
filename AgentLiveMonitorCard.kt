@@ -25,9 +25,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -61,8 +62,8 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
+import com.example.novaaiagent.ui.components.NovaGlassIconButton as IconButton
+import com.example.novaaiagent.ui.components.NovaGlassOutlinedButton as OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -80,10 +81,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -125,12 +128,11 @@ fun AgentLiveMonitorCard(
     // Compact floating PiP preview card centered near the top of ChatScreen (matching 21623.jpg)
     Surface(
         modifier = modifier
-            .shadow(10.dp, RoundedCornerShape(22.dp))
-            .clip(RoundedCornerShape(22.dp))
-            .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+            .novaLiquidGlass(25.dp, panel = true)
             .clickable(onClick = onToggleExpand),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        shape = RoundedCornerShape(22.dp)
+        color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(25.dp)
     ) {
         Column(
             modifier = Modifier
@@ -224,13 +226,14 @@ fun ExpandedLiveViewOverlay(
 
     AnimatedVisibility(
         visible = monitor.isExpanded,
-        enter = fadeIn(tween(220)),
-        exit = fadeOut(tween(180)),
+        enter = fadeIn(tween(220)) + scaleIn(initialScale = 0.96f, animationSpec = tween(280)),
+        exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.97f, animationSpec = tween(220)),
         modifier = modifier
     ) {
         Surface(
-            modifier = Modifier.fillMaxSize(),
-            color = MaterialTheme.colorScheme.background
+            modifier = Modifier.fillMaxSize().novaGlassBackground(),
+            color = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurface
         ) {
             Column(
                 modifier = Modifier
@@ -245,22 +248,12 @@ fun ExpandedLiveViewOverlay(
                         .fillMaxWidth()
                         .padding(top = 8.dp, bottom = 6.dp)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 3.dp,
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .size(42.dp)
-                            .clickable(onClick = onClose)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close Live View",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                    IconButton(onClick = onClose, modifier = Modifier.align(Alignment.CenterEnd).size(48.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = if (isFa) "بستن نمای فعالیت" else "Close Live View",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
                     }
 
                     // Centered glowing NOVA emblem
@@ -273,6 +266,7 @@ fun ExpandedLiveViewOverlay(
                                 Brush.linearGradient(listOf(NovaBlue, NovaPurple, NovaGreen)),
                                 shape = RoundedCornerShape(18.dp)
                             )
+                            .novaLiquidGlass(18.dp, panel = true)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
@@ -367,11 +361,10 @@ private fun LiveActivityCard21838(
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
-        shadowElevation = 2.dp
+        modifier = Modifier.fillMaxWidth().novaLiquidGlass(25.dp, panel = true),
+        shape = RoundedCornerShape(25.dp),
+        color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -479,9 +472,9 @@ private fun NovaActivityImage(
         }
     }
     Box(
-        modifier = modifier.clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
+        modifier = modifier.novaLiquidGlass(16.dp, panel = true).padding(3.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f)),
         contentAlignment = Alignment.Center
     ) {
         val frame = bitmap
@@ -522,8 +515,8 @@ fun NovaReportPreview(html: String?, imageBytes: ByteArray?, isFa: Boolean, modi
     }
     key(html) {
         AndroidView(
-            modifier = modifier.clip(RoundedCornerShape(14.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(14.dp)),
+            modifier = modifier.novaLiquidGlass(16.dp, panel = true).padding(3.dp)
+                .clip(RoundedCornerShape(13.dp)),
             factory = { context ->
                 object : WebView(context) {
                     // The surrounding chat list, not this read-only preview, handles scrolling.
@@ -592,10 +585,22 @@ fun NovaFloatingActivityPanel(
     modifier: Modifier = Modifier,
     previewHeight: Dp = 118.dp,
     processingMessage: Boolean = false,
-    onOpenPage: (String) -> Unit = {}
+    onOpenPage: (String) -> Unit = {},
+    backdrop: NovaGlassBackdrop? = null
 ) {
     val page = verifiedPreviewUrl(monitor)
     val latestOnDetails by rememberUpdatedState(onDetails)
+    // The mini monitor samples only the chat lane beneath it, never itself.
+    val base = MaterialTheme.colorScheme.background
+    val sky = if (base.luminance() < 0.35f) Color(0xFF263B59) else Color(0xFFC9DFF3)
+    val lensBase = lerp(base, sky, 0.32f)
+    val statusColor = when (monitor.activeKind) {
+        AgentActionKind.COMPLETED -> NovaGreen
+        AgentActionKind.ERROR -> NovaRed
+        AgentActionKind.WAITING_APPROVAL -> NovaYellow
+        AgentActionKind.BROWSING -> NovaBlue
+        else -> NovaPurple
+    }
     // Only the actual preview and its small arrow have a surface/input target.
     // The rest of the overlay is transparent to the scrollable chat underneath.
     Column(
@@ -604,11 +609,15 @@ fun NovaFloatingActivityPanel(
     ) {
         AnimatedVisibility(
             visible = previewExpanded,
-            enter = fadeIn(tween(240)) + expandVertically(animationSpec = tween(280), expandFrom = Alignment.Top),
-            exit = fadeOut(tween(200)) + shrinkVertically(animationSpec = tween(240), shrinkTowards = Alignment.Top)
+            enter = fadeIn(tween(180)) + expandVertically(animationSpec = tween(280), expandFrom = Alignment.Top) +
+                scaleIn(initialScale = 0.88f, transformOrigin = TransformOrigin(0.5f, 0f), animationSpec = tween(280)),
+            exit = fadeOut(tween(180)) + shrinkVertically(animationSpec = tween(240), shrinkTowards = Alignment.Top) +
+                scaleOut(targetScale = 0.92f, transformOrigin = TransformOrigin(0.5f, 0f), animationSpec = tween(240))
         ) {
+            val lens = if (backdrop != null) Modifier.novaGlassLens(backdrop, 26.dp, previewExpanded, backdropBase = lensBase)
+                else Modifier.background(lensBase.copy(alpha = 0.72f), RoundedCornerShape(26.dp))
             Surface(
-                modifier = Modifier.fillMaxWidth().clickable(enabled = page != null,
+                modifier = Modifier.fillMaxWidth().then(lens).novaLiquidGlass(26.dp, panel = true).clickable(enabled = page != null,
                     onClickLabel = if (isFa) "باز کردن صفحه دریافت‌شده" else "Open retrieved page"
                 ) { page?.let(onOpenPage) }.pointerInput(page) {
                     var distance = 0f
@@ -625,55 +634,98 @@ fun NovaFloatingActivityPanel(
                         }
                     )
                 },
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-                shadowElevation = 6.dp,
-                tonalElevation = 1.dp
+                shape = RoundedCornerShape(26.dp),
+                color = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onSurface
             ) {
                 Column(
                     Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = if (processingMessage && monitor.events.isEmpty()) {
-                            if (isFa) "در حال پردازش پیام…" else "Processing message…"
-                        } else {
-                            if (isFa) monitor.statusFa else monitor.statusEn
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(statusColor))
+                        Text(
+                            text = if (processingMessage && monitor.events.isEmpty()) {
+                                if (isFa) "در حال پردازش پیام…" else "Processing message…"
+                            } else {
+                                if (isFa) monitor.statusFa else monitor.statusEn
+                            },
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        IconButton(
+                            onClick = { if (page != null) onOpenPage(page) else latestOnDetails() },
+                            modifier = Modifier.size(36.dp), integrated = true
+                        ) {
+                            Icon(Icons.Rounded.OpenInFull,
+                                if (isFa) "گسترش مانیتور" else "Expand monitor",
+                                modifier = Modifier.size(18.dp))
+                        }
+                    }
                     if (monitor.previewImage != null || !monitor.previewHtml.isNullOrBlank()) {
                         NovaReportPreview(monitor.previewHtml, monitor.previewImage, isFa,
                             Modifier.fillMaxWidth().height(previewHeight))
+                        if (page != null) {
+                            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Icon(Icons.Rounded.Lock, contentDescription = null,
+                                    modifier = Modifier.size(13.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(page, modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
                     } else {
                         val latest = monitor.events.lastOrNull()
                         val busy = processingMessage || (latest != null && monitor.activeKind in
                             setOf(AgentActionKind.THINKING, AgentActionKind.BROWSING, AgentActionKind.TOOL_CALL))
-                        if (busy) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
-                        val summary = monitor.events.takeLast(2).joinToString("\n") { event ->
-                            event.timestampLabel + "  " + (if (isFa) event.titleFa else event.titleEn)
+                        if (busy) androidx.compose.material3.LinearProgressIndicator(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)))
+                        monitor.events.takeLast(2).forEach { event ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val eventColor = when (event.kind) {
+                                    AgentActionKind.COMPLETED -> NovaGreen
+                                    AgentActionKind.ERROR -> NovaRed
+                                    AgentActionKind.BROWSING -> NovaBlue
+                                    AgentActionKind.WAITING_APPROVAL -> NovaYellow
+                                    else -> NovaPurple
+                                }
+                                Box(Modifier.size(6.dp).clip(CircleShape).background(eventColor))
+                                Text(if (isFa) event.titleFa else event.titleEn,
+                                    modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(event.timestampLabel, style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                            }
                         }
                         val detail = latest?.detail.orEmpty()
-                        Text(
-                            listOf(summary, detail).filter { it.isNotBlank() }.joinToString("\n").ifBlank {
-                                if (isFa) "آماده‌ام. با شروع گفتگو یا کار، مراحل را اینجا می‌بینی."
-                                else "Ready. Chat and task progress will appear here."
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = if (previewHeight < 110.dp) 3 else 6,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (detail.isNotBlank() || monitor.events.isEmpty()) {
+                            Text(
+                                detail.ifBlank {
+                                    if (isFa) "آماده‌ام. با شروع گفتگو یا کار، مراحل را اینجا می‌بینی."
+                                    else "Ready. Chat and task progress will appear here."
+                                },
+                                modifier = Modifier.fillMaxWidth().novaLiquidGlass(14.dp)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = if (previewHeight < 110.dp) 2 else 4,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
         }
         // The small arrow is directly below the preview (or logo when collapsed).
-        // No separate enlarge button; swiping the preview down opens full screen.
-        IconButton(onClick = onToggle, modifier = Modifier.size(40.dp)) {
+        // Keep the existing swipe and reopen handle, with the shared glass touch feedback.
+        IconButton(onClick = onToggle, modifier = Modifier.size(40.dp), integrated = true) {
             Icon(
                 imageVector = if (previewExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
                 contentDescription = if (previewExpanded) {
@@ -697,29 +749,21 @@ fun NovaFinalReportCard(
     onOpenBrowser: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(26.dp)
     Surface(
-        modifier = modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+        modifier = modifier.fillMaxWidth().novaLiquidGlass(26.dp, panel = true),
         shape = shape,
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp
+        color = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
-                Text("NOVA Web Monitor", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                Text(if (isFa) "پیش‌نمایش وب در گزارش" else "NOVA Web Monitor",
+                    style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                 IconButton(onClick = onOpenBrowser) {
                     Icon(Icons.Rounded.OpenInFull, if (isFa) "باز کردن مرورگر" else "Expand browser")
-                }
-            }
-            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Lock, if (isFa) "آدرس HTTPS" else "HTTPS address", modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(url, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             if (!html.isNullOrBlank() || imageBytes != null) {
@@ -732,7 +776,18 @@ fun NovaFinalReportCard(
                     else (if (isFa) "پیش‌نمایش ایستای گزارش" else "Static report preview"),
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+            Surface(modifier = Modifier.fillMaxWidth().novaLiquidGlass(20.dp),
+                shape = RoundedCornerShape(20.dp), color = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onSurface) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Lock, if (isFa) "آدرس HTTPS" else "HTTPS address", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(url, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp)) {
                 Icon(Icons.Rounded.OpenInFull, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(if (isFa) "باز کردن مرورگر زنده" else "Open live browser")
