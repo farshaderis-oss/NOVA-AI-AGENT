@@ -56,6 +56,8 @@ import androidx.compose.material.icons.rounded.HighlightOff
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.Icon
@@ -695,23 +697,45 @@ fun NovaFinalReportCard(
     onOpenBrowser: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val shape = RoundedCornerShape(24.dp)
     Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
+        modifier = modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+        shape = shape,
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 2.dp
     ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            Text(if (isFa) "پیش‌نمایش وب در گزارش" else "Web preview in report", style = MaterialTheme.typography.titleSmall)
-            if (html != null || imageBytes != null) {
-                NovaReportPreview(html, imageBytes, isFa, Modifier.fillMaxWidth().height(220.dp))
-                Text(if (html != null) (if (isFa) "نسخهٔ ایستای محتوای دریافت‌شده" else "Static rendering of retrieved content") else (if (isFa) "تصویر دریافت‌شده از صفحه" else "Image retrieved from the page"), style = MaterialTheme.typography.labelSmall)
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(8.dp))
+                Text("NOVA Web Monitor", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                IconButton(onClick = onOpenBrowser) {
+                    Icon(Icons.Rounded.OpenInFull, if (isFa) "باز کردن مرورگر" else "Expand browser")
+                }
             }
-            Text(url, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp))
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Lock, if (isFa) "آدرس HTTPS" else "HTTPS address", modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(url, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            if (!html.isNullOrBlank() || imageBytes != null) {
+                // A fetched image is not a screenshot. Prefer it when available; keep HTML offline otherwise.
+                Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onOpenBrowser)) {
+                    NovaReportPreview(if (imageBytes == null) html else null, imageBytes, isFa,
+                        Modifier.fillMaxWidth().height(220.dp))
+                }
+                Text(if (imageBytes != null) (if (isFa) "تصویر دریافت‌شده از سایت • پیش‌نمایش گزارش" else "Retrieved website image • report preview")
+                    else (if (isFa) "پیش‌نمایش ایستای گزارش" else "Static report preview"),
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            OutlinedButton(onClick = onOpenBrowser, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+                Icon(Icons.Rounded.OpenInFull, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text(if (isFa) "مشاهده مرورگر" else "View browser")
+                Text(if (isFa) "باز کردن مرورگر زنده" else "Open live browser")
             }
         }
     }
