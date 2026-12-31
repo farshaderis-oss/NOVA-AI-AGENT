@@ -162,6 +162,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.example.novaaiagent.ui.components.NovaFloatingActivityPanel
 import com.example.novaaiagent.ui.components.miniMonitorPresentation
+import com.example.novaaiagent.ui.components.verifiedPreviewUrl
 import com.example.novaaiagent.ui.components.NovaFinalReportCard
 import android.Manifest
 import android.content.pm.PackageManager
@@ -667,12 +668,14 @@ fun ChatScreen(
         val headerHeight = 64.dp
         // This is scrollable content padding, not a smaller chat viewport. At the top
         // the first message stays readable, and scrolling can still pass under the overlay.
+        val monitorChromeDp = if (verifiedPreviewUrl(liveMonitor) != null) 66 else 48
         val monitorTopPadding by animateDpAsState(
-            targetValue = headerHeight + 48.dp + (if (miniMonitor.showPreview) miniMonitor.previewHeightDp + 32 else 0).dp,
+            targetValue = headerHeight + 48.dp + (if (miniMonitor.showPreview) miniMonitor.previewHeightDp + monitorChromeDp else 0).dp,
             label = "floating monitor content inset"
         )
         val headerLayoutDirection = LocalLayoutDirection.current
         val chatListState = rememberLazyListState()
+        val monitorGlassBackdrop = rememberNovaGlassBackdrop()
         // Follow the bottom anchor when the IME/composer changes the measured viewport,
         // and when a new message arrives. A stable viewport still allows free scrolling.
         LaunchedEffect(messages.lastOrNull()?.id, keyboardVisible) {
@@ -735,7 +738,8 @@ fun ChatScreen(
                 Box(modifier = Modifier.weight(1f)) {
                 LazyColumn(
                     state = chatListState,
-                    modifier = Modifier.fillMaxSize(),
+                    // Record only the chat content behind the mini monitor; never record the monitor into itself.
+                    modifier = Modifier.fillMaxSize().novaGlassBackdropSource(monitorGlassBackdrop, miniMonitor.showPreview),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = monitorTopPadding, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -1029,6 +1033,7 @@ fun ChatScreen(
                         previewHeight = miniMonitor.previewHeightDp.dp,
                         processingMessage = isSending && !showAgent,
                         onOpenPage = onOpenReportWeb,
+                        backdrop = monitorGlassBackdrop,
                         onToggle = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             showLivePreview = !showLivePreview

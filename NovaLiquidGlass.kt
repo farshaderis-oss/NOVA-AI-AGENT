@@ -325,8 +325,12 @@ fun Modifier.novaGlassBackdropSource(source: NovaGlassBackdrop, active: Boolean)
 
 /** Blur and refract the copied Compose content BELOW the panel, never its labels. */
 @Composable
-fun Modifier.novaGlassLens(source: NovaGlassBackdrop, radius: Dp, active: Boolean, settled: Boolean = true): Modifier {
-    val fallback = MaterialTheme.colorScheme.surface
+fun Modifier.novaGlassLens(
+    source: NovaGlassBackdrop, radius: Dp, active: Boolean, settled: Boolean = true,
+    backdropBase: Color? = null
+): Modifier {
+    // The mini monitor records the transparent chat lane; use its matching scene tint.
+    val fallback = backdropBase ?: MaterialTheme.colorScheme.surface
     if (!active || Build.VERSION.SDK_INT < 31) {
         // Prefer a readable glass-like surface to ghosted text on unsupported GPUs.
         return clip(RoundedCornerShape(radius)).background(fallback.copy(alpha = 0.82f))
