@@ -3,6 +3,7 @@ package com.example.novaaiagent.data
 import android.Manifest
 import android.os.Build
 import androidx.lifecycle.ViewModel
+import androidx.room.withTransaction
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.novaaiagent.agent.AgentOrchestrator
@@ -131,6 +132,8 @@ class NovaStateHolder(
 
     private val _settings = MutableStateFlow(NovaSettingsState(aiProvider = "local_mediapipe", selectedModel = "gemma3-1b-it-mediapipe"))
     val settings: StateFlow<NovaSettingsState> = _settings.asStateFlow()
+    private val _settingsReady = MutableStateFlow(preferencesStore == null)
+    val settingsReady: StateFlow<Boolean> = _settingsReady.asStateFlow()
 
     private val _emptyFallback = MutableStateFlow<List<FallbackModelEntry>>(emptyList())
     private val _localModelCatalog = MutableStateFlow<List<LocalModelEntity>>(seedOfflineModelsList())
@@ -507,6 +510,7 @@ class NovaStateHolder(
                     onLocalServerBaseUrlChanged?.invoke(saved.localServerBaseUrl)
                     val configured = isProviderConfigured(saved.aiProvider)
                     _settings.value = saved.copy(apiConfigured = configured)
+                    _settingsReady.value = true
                     _voiceState.update { it.copy(selectedLanguage = saved.language) }
                     if (initialSettings) {
                         initialSettings = false
@@ -653,7 +657,18 @@ class NovaStateHolder(
     }
 
     fun toggleTheme() {
-        _settings.update { it.copy(isDarkTheme = !it.isDarkTheme) }
+        _settings.update { it.copy(isDarkTheme = !it.isDarkTheme, followSystemTheme = false) }
+        persistSettings()
+    }
+
+    fun setThemeMode(mode: String) {
+        require(mode in setOf("system", "light", "dark"))
+        _settings.update { it.copy(followSystemTheme = mode == "system", isDarkTheme = if (mode == "system") it.isDarkTheme else mode == "dark") }
+        persistSettings()
+    }
+
+    fun setOpenAgentOnStart(enabled: Boolean) {
+        _settings.update { it.copy(openAgentOnStart = enabled) }
         persistSettings()
     }
 
@@ -2025,6 +2040,26 @@ class NovaStateHolder(
         }
         viewModelScope.launch {
             database.memoryDao().upsert(DbMemoryEntity(id, scope.name, t, c, now))
+        }
+    }
+
+    /** Import validated backup entries in one transaction; never overwrite existing memory. */
+    suspend fun importMemoryBackup(entries: List<Triple<MemoryScope, String, String>>): Int {
+        require(entries.size <= 500 && entries.all { (_, title, body) ->
+            title.isNotBlank() && title.length <= 160 && body.isNotBlank() && body.length <= 10000
+        })
+        val db = requireNotNull(database) { "Memory database unavailable" }
+        return db.withTransaction {
+            val dao = db.memoryDao()
+            val existing = dao.observeAll().first().map { Triple(it.scope, it.title, it.content) }.toMutableSet()
+            var imported = 0
+            for ((scope, title, body) in entries) {
+                if (existing.add(Triple(scope.name, title, body))) {
+                    dao.upsert(DbMemoryEntity("mem-${UUID.randomUUID()}", scope.name, title, body, System.currentTimeMillis()))
+                    imported++
+                }
+            }
+            imported
         }
     }
 
