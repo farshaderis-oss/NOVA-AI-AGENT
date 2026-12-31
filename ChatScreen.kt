@@ -53,7 +53,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material3.DropdownMenu
+import com.example.novaaiagent.ui.components.NovaGlassDropdown as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Language
@@ -94,8 +94,8 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Button
+import com.example.novaaiagent.ui.components.NovaGlassOutlinedButton as OutlinedButton
+import com.example.novaaiagent.ui.components.NovaGlassButton as Button
 import androidx.compose.material3.ButtonDefaults
 import com.example.novaaiagent.domain.model.AgentLifecycleState
 import com.example.novaaiagent.ui.theme.NovaRed
@@ -103,13 +103,13 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.novaaiagent.ui.components.NovaGlassIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import com.example.novaaiagent.ui.components.NovaGlassScaffold as Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
@@ -159,6 +159,11 @@ import com.example.novaaiagent.ui.components.ExpandedLiveViewOverlay
 import com.example.novaaiagent.ui.components.MarkdownMessageText
 import androidx.compose.material.icons.rounded.Tune
 
+import com.example.novaaiagent.ui.components.novaLiquidGlass
+import com.example.novaaiagent.ui.components.novaGlassBackdropSource
+import com.example.novaaiagent.ui.components.novaGlassLens
+import com.example.novaaiagent.ui.components.rememberNovaGlassBackdrop
+import androidx.compose.ui.graphics.Color
 import com.example.novaaiagent.ui.components.NovaLogoMark
 import com.example.novaaiagent.ui.components.StatusPill
 import com.example.novaaiagent.ui.theme.NovaAmber
@@ -455,13 +460,27 @@ fun ChatScreen(
         )
     }
 
+    val drawerMoving = drawerState.currentValue != DrawerValue.Closed || drawerState.targetValue != DrawerValue.Closed
+    val glassBackdrop = rememberNovaGlassBackdrop()
+    val drawerRadius by animateDpAsState(
+        targetValue = if (drawerState.targetValue == DrawerValue.Open) 34.dp else 58.dp,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.62f, stiffness = 330f),
+        label = "liquid drawer contour"
+    )
     ModalNavigationDrawer(
+        scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.10f),
         drawerState = drawerState,
         gesturesEnabled = drawerState.isOpen,
         drawerContent = {
             ModalDrawerSheet(
-                modifier = Modifier.widthIn(max = 320.dp),
-                drawerContainerColor = MaterialTheme.colorScheme.surface
+                modifier = Modifier.widthIn(max = 320.dp)
+                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                    .novaGlassLens(glassBackdrop, drawerRadius, drawerMoving)
+                    .novaLiquidGlass(drawerRadius, panel = true),
+                drawerShape = RoundedCornerShape(drawerRadius),
+                drawerContainerColor = Color.Transparent,
+                drawerContentColor = MaterialTheme.colorScheme.onSurface,
+                drawerTonalElevation = 0.dp
             ) {
                 Column(
                     modifier = Modifier
@@ -469,9 +488,9 @@ fun ChatScreen(
                         .verticalScroll(rememberScrollState())
                 ) {
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = Color.Transparent,
                         shape = RoundedCornerShape(24.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().novaLiquidGlass(24.dp)
                     ) {
                         Column(modifier = Modifier.padding(18.dp)) {
                             NovaLogoMark()
@@ -485,6 +504,7 @@ fun ChatScreen(
                     }
                     Spacer(modifier = Modifier.height(16.dp))
                     NavigationDrawerItem(
+                        modifier = Modifier.padding(vertical = 2.dp).novaLiquidGlass(24.dp),
                         label = { Text(if (isFa) "مکالمه جدید" else "New Chat") },
                         icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
                         selected = false,
@@ -494,6 +514,7 @@ fun ChatScreen(
                         }
                     )
                     NavigationDrawerItem(
+                        modifier = Modifier.padding(vertical = 2.dp).novaLiquidGlass(24.dp),
                         label = { Text(if (isFa) "فضای کاری Agent" else "Agent Workspace") },
                         icon = { Icon(Icons.Rounded.Psychology, contentDescription = null) },
                         selected = false,
@@ -503,6 +524,7 @@ fun ChatScreen(
                         }
                     )
                     NavigationDrawerItem(
+                        modifier = Modifier.padding(vertical = 2.dp).novaLiquidGlass(24.dp),
                         label = { Text(if (isFa) "مکالمه صوتی زنده" else "Live Voice") },
                         icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
                         selected = false,
@@ -516,6 +538,7 @@ fun ChatScreen(
                         }
                     )
                     NavigationDrawerItem(
+                        modifier = Modifier.padding(vertical = 2.dp).novaLiquidGlass(24.dp),
                         label = { Text(if (isFa) "ابزارها" else "Tools") },
                         icon = { Icon(Icons.Rounded.Build, contentDescription = null) },
                         selected = false,
@@ -525,6 +548,7 @@ fun ChatScreen(
                         }
                     )
                     NavigationDrawerItem(
+                        modifier = Modifier.padding(vertical = 2.dp).novaLiquidGlass(24.dp),
                         label = { Text(if (isFa) "حافظه" else "Memory") },
                         icon = { Icon(Icons.Rounded.Memory, contentDescription = null) },
                         selected = false,
@@ -534,6 +558,7 @@ fun ChatScreen(
                         }
                     )
                     NavigationDrawerItem(
+                        modifier = Modifier.padding(vertical = 2.dp).novaLiquidGlass(24.dp),
                         label = { Text(if (isFa) "تاریخچه فعالیت‌ها" else "Activity History") },
                         icon = { Icon(Icons.Rounded.History, contentDescription = null) },
                         selected = false,
@@ -543,6 +568,7 @@ fun ChatScreen(
                         }
                     )
                     NavigationDrawerItem(
+                        modifier = Modifier.padding(vertical = 2.dp).novaLiquidGlass(24.dp),
                         label = { Text(if (isFa) "مدل‌های آفلاین" else "Offline Models") },
                         icon = { Icon(Icons.Rounded.CloudOff, contentDescription = null) },
                         selected = false,
@@ -552,6 +578,7 @@ fun ChatScreen(
                         }
                     )
                     NavigationDrawerItem(
+                        modifier = Modifier.padding(vertical = 2.dp).novaLiquidGlass(24.dp),
                         icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
                         label = { Text(if (isFa) "ارائه‌دهندگان (۳۲ سرویس)" else "Providers (32+)") },
                         selected = false,
@@ -561,18 +588,21 @@ fun ChatScreen(
                         }
                     )
                     NavigationDrawerItem(
+                        modifier = Modifier.padding(vertical = 2.dp).novaLiquidGlass(24.dp),
                         label = { Text(if (isFa) "مرورگر داخلی" else "WebView") },
                         icon = { Icon(Icons.Rounded.Language, contentDescription = null) },
                         selected = false,
                         onClick = { scope.launch { drawerState.close() }; onOpenWebView() }
                     )
                     NavigationDrawerItem(
+                        modifier = Modifier.padding(vertical = 2.dp).novaLiquidGlass(24.dp),
                         label = { Text(if (isFa) "اتصالات" else "Connections") },
                         icon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
                         selected = false,
                         onClick = { scope.launch { drawerState.close() }; onOpenConnections() }
                     )
                     NavigationDrawerItem(
+                        modifier = Modifier.padding(vertical = 2.dp).novaLiquidGlass(24.dp),
                         label = { Text(if (isFa) "تنظیمات" else "Settings") },
                         icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
                         selected = false,
@@ -590,6 +620,7 @@ fun ChatScreen(
                     )
                     conversations.forEach { conv ->
                         NavigationDrawerItem(
+                            modifier = Modifier.padding(vertical = 2.dp).novaLiquidGlass(24.dp),
                             label = { Text(conv.title, maxLines = 1) },
                             selected = false,
                             onClick = {
@@ -624,6 +655,7 @@ fun ChatScreen(
         val hasScrolled by remember { derivedStateOf { chatListState.firstVisibleItemIndex > 0 || chatListState.firstVisibleItemScrollOffset > 0 } }
         val logoTopPadding by animateDpAsState(if (hasScrolled) 0.dp else 3.dp, label = "floating logo position")
         Scaffold(
+            modifier = Modifier.novaGlassBackdropSource(glassBackdrop, drawerMoving),
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 // No Surface or gesture handler on this header: the gaps stay transparent
@@ -669,7 +701,6 @@ fun ChatScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
                     // Reserve only safe system insets in the viewport. The header space
                     // belongs to the scrolling list, not to an opaque fixed band.
                     .padding(PaddingValues(
@@ -1154,9 +1185,10 @@ private fun ChatBubble(message: ChatMessage) {
             Spacer(modifier = Modifier.width(10.dp))
         }
         Surface(
-            color = if (message.isUser) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background,
-            shape = if (message.isUser) RoundedCornerShape(22.dp) else RoundedCornerShape(8.dp),
-            modifier = Modifier.widthIn(max = 720.dp)
+            color = Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            shape = RoundedCornerShape(22.dp),
+            modifier = Modifier.widthIn(max = 720.dp).novaLiquidGlass(22.dp, accent = message.isUser)
         ) {
             Column(modifier = Modifier.padding(if (message.isUser) 14.dp else 2.dp)) {
                 message.attachmentLabel?.let {
@@ -1275,15 +1307,17 @@ private fun NovaChatComposer(
     val canSend = textEnabled && attachmentsReady && inputText.isNotBlank() && attachmentUris.isEmpty()
     val textLayoutDirection = if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr
     Surface(
-        color = colors.background,
+        color = Color.Transparent,
+        contentColor = colors.onSurface,
         modifier = Modifier.fillMaxWidth()
     ) {
         Surface(
-            color = colors.surface,
+            color = Color.Transparent,
+            contentColor = colors.onSurface,
             shape = RoundedCornerShape(radius),
-            tonalElevation = 2.dp,
-            shadowElevation = 2.dp,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = sideMargin, vertical = 7.dp)
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = sideMargin, vertical = 7.dp).novaLiquidGlass(radius, panel = true)
         ) {
             Column(modifier = Modifier.padding(horizontal = 5.dp, vertical = verticalPadding)) {
                 if (attachmentUris.isNotEmpty()) {
@@ -1350,7 +1384,8 @@ private fun NovaChatComposer(
                         IconButton(onClick = onDictation, enabled = dictationEnabled) {
                             Icon(Icons.Rounded.Mic, contentDescription = if (isFa) "تبدیل گفتار به متن" else "Dictate message")
                         }
-                        androidx.compose.material3.FilledIconButton(
+                        IconButton(
+                            accent = true,
                             onClick = if (hasDraft) onSend else onLiveVoice,
                             enabled = if (hasDraft) canSend else liveVoiceEnabled
                         ) {

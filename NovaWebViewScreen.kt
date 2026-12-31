@@ -25,6 +25,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
+import com.example.novaaiagent.ui.components.NovaGlassIconButton as IconButton
+import com.example.novaaiagent.ui.components.NovaGlassButton as Button
+import com.example.novaaiagent.ui.components.NovaGlassDropdown as DropdownMenu
+import com.example.novaaiagent.ui.components.NovaGlassScaffold as Scaffold
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -221,6 +225,7 @@ fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: Str
     BackHandler { browserBack() }
     Scaffold(topBar = {
         TopAppBar(
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
             title = { Text("NOVA Browser", style = MaterialTheme.typography.titleMedium) },
             navigationIcon = {
                 IconButton(onClick = { leaveBrowser(true) }) {
@@ -314,7 +319,8 @@ fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: Str
 fun NovaConnectionsScreen(language: AppLanguage, onBack: () -> Unit, onOpenWeb: () -> Unit, onOpenProviders: () -> Unit) {
     val isFa = language == AppLanguage.FA
     Scaffold(topBar = {
-        TopAppBar(title = { Text(if (isFa) "اتصالات" else "Connections") },
+        TopAppBar(colors = TopAppBarDefaults.topAppBarColors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+            title = { Text(if (isFa) "اتصالات" else "Connections") },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") } })
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),

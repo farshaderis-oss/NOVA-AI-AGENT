@@ -32,24 +32,24 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.UploadFile
-import androidx.compose.material3.Button
+import com.example.novaaiagent.ui.components.NovaGlassButton as Button
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
+import com.example.novaaiagent.ui.components.NovaGlassDropdown as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.novaaiagent.ui.components.NovaGlassIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
+import com.example.novaaiagent.ui.components.NovaGlassOutlinedButton as OutlinedButton
 import androidx.compose.material3.RadioButton
 import com.example.novaaiagent.core.ai.LanguageBridgeMode
 import com.example.novaaiagent.core.ai.BridgePackStatus
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
+import com.example.novaaiagent.ui.components.NovaGlassScaffold as Scaffold
 import androidx.compose.material3.Surface
 import com.example.novaaiagent.core.ai.BridgeProbePolicy
 import com.example.novaaiagent.core.ai.BridgeProbeStatus
@@ -71,6 +71,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.novaaiagent.ui.components.novaLiquidGlass
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.platform.localai.DirectModelCatalog
@@ -254,8 +255,8 @@ fun LocalModelsScreen(
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background,
-                    scrolledContainerColor = MaterialTheme.colorScheme.background
+                    containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                    scrolledContainerColor = androidx.compose.ui.graphics.Color.Transparent
                 ),
                 title = { Text(if (isFa) "ایجنت‌های آفلاین" else "Offline agents", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
@@ -345,8 +346,9 @@ fun LocalModelsScreen(
                 val active = file != null && status.loadedModelPath == file.path
                 val enabled = !status.isBusy && !storageBusy && !modelRunning
                 var details by rememberSaveable { mutableStateOf(false) }
-                Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -679,8 +681,9 @@ internal fun offlineCatalogMatch(model: LocalModelEntity, files: List<LocalModel
 @Composable
 private fun OfflineSection(title: String, subtitle: String, expanded: Boolean, onToggle: () -> Unit,
                            content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)) {
         Column(Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth().clickable(onClick = onToggle), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
@@ -732,8 +735,9 @@ private fun OfflineModelMenu(isFa: Boolean, onDetails: () -> Unit, onUnload: (()
 private fun CompactLocalFileCard(file: LocalModelFile, active: Boolean, isFa: Boolean, enabled: Boolean,
     backupConfigured: Boolean, onLoad: () -> Unit, onUnload: () -> Unit, onBackup: () -> Unit, onDelete: () -> Unit) {
     var details by rememberSaveable { mutableStateOf(false) }
-    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+    Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
