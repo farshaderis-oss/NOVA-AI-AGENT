@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-debug:
-    name: Build Debug APK & Run Unit Tests
+  build-arm64:
+    name: Build optimized ARM64 APK & Run Unit Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -179,80 +179,49 @@ jobs:
           echo "NOVA AI Agent v0.8.0-Pro structure assembled successfully."
 
       - name: Run unit tests
-        run: gradle testDebugUnitTest --no-daemon --stacktrace
+        run: gradle testCompactUnitTest --no-daemon --stacktrace
 
       - name: Upload unit test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-AI-Agent-unit-tests
-          path: app/build/test-results/testDebugUnitTest/*.xml
+          path: app/build/test-results/testCompactUnitTest/*.xml
           if-no-files-found: error
 
       - name: Run Android Lint
-        run: gradle lintDebug --no-daemon
+        run: gradle lintCompact --no-daemon
 
       - name: Upload Lint report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-AI-Agent-lint-report
-          path: app/build/reports/lint-results-debug.html
+          path: app/build/reports/lint-results-compact.html
           if-no-files-found: ignore
 
-      - name: Assemble Debug APK
-        run: gradle assembleDebug --no-daemon --stacktrace
-
-      - name: Compute APK SHA-256 checksum
-        run: sha256sum app/build/outputs/apk/debug/app-debug.apk | tee app/build/outputs/apk/debug/app-debug.apk.sha256
-
-      - name: Upload Debug APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: NOVA-AI-Agent-debug-apk
-          path: |
-            app/build/outputs/apk/debug/app-debug.apk
-            app/build/outputs/apk/debug/app-debug.apk.sha256
-          if-no-files-found: error
-
-      - name: Build and verify compact ARM64 test APK
+      - name: Build and verify standard ARM64 APK
         run: |
           set -euo pipefail
-          gradle testCompactUnitTest lintCompact assembleCompact --no-daemon --stacktrace
+          gradle assembleCompact --no-daemon --stacktrace
           apk=app/build/outputs/apk/compact/app-compact.apk
           "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify "$apk"
           sha256sum "$apk" > "$apk.sha256"
-          debug=$(stat -c %s app/build/outputs/apk/debug/app-debug.apk)
-          compact=$(stat -c %s "$apk")
-          echo "Debug $debug bytes, compact $compact bytes, saved $((debug-compact)) bytes" | tee -a "$GITHUB_STEP_SUMMARY"
-          unzip -Z1 "$apk" > /tmp/nova-compact-apk-entries.txt
-          abis=$(grep '^lib/' /tmp/nova-compact-apk-entries.txt | cut -d/ -f2 | sort -u)
+          size=$(stat -c %s "$apk")
+          echo "ARM64 APK: $size bytes (validated baseline: 52314419; limit: 55000000)" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$size" -le 55000000
+          unzip -Z1 "$apk" > /tmp/nova-arm64-apk-entries.txt
+          abis=$(grep '^lib/' /tmp/nova-arm64-apk-entries.txt | cut -d/ -f2 | sort -u)
           test "$abis" = "arm64-v8a"
           for lib in liblitertlm_jni.so libllm_inference_engine_jni.so libtranslate_jni.so; do
-            grep -Fx "lib/arm64-v8a/$lib" /tmp/nova-compact-apk-entries.txt
+            grep -Fx "lib/arm64-v8a/$lib" /tmp/nova-arm64-apk-entries.txt
           done
-          test "$compact" -lt "$debug"
-          # Exact APK file sizes and ZIP entry breakdown, not the outer artifact ZIP size.
-          python3 - app/build/outputs/apk/debug/app-debug.apk "$apk" <<'PY' | tee "$apk.sizes.txt"
-          import collections
-          import os
-          import sys
-          import zipfile
-          for path in sys.argv[1:]:
-              print(f"{os.path.basename(path)}: {os.path.getsize(path)} bytes")
-              sizes = collections.Counter()
-              with zipfile.ZipFile(path) as archive:
-                  for item in archive.infolist():
-                      parts = item.filename.split("/")
-                      group = "/".join(parts[:2]) if parts[0] == "lib" else ("DEX" if item.filename.endswith(".dex") else parts[0])
-                      sizes[group] += item.compress_size
-              for name, size in sizes.most_common(12):
-                  print(f"  {name}: {size} compressed bytes")
-          PY
 
-      - name: Upload compact test APK
+      - name: Upload standard ARM64 APK
         uses: actions/upload-artifact@v4
         with:
-          name: NOVA-compact-arm64-test
-          path: app/build/outputs/apk/compact/app-compact.apk*
+          name: NOVA-ARM64-APK
+          path: |
+            app/build/outputs/apk/compact/app-compact.apk
+            app/build/outputs/apk/compact/app-compact.apk.sha256
           if-no-files-found: error
