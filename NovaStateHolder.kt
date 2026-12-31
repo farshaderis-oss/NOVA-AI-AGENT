@@ -198,9 +198,7 @@ class NovaStateHolder(
             try {
                 ready = engine.configureDefaultBackupFolder(syncTranslation)
                 if (ready) {
-                    val result = engine.scanSharedFolder(com.example.novaaiagent.platform.localai.NovaDownloadFolder.uri())
-                    _sharedModelCandidates.value = result.files
-                    storageNotice("پوشه NOVA AGENT DOWNLOAD آماده است؛ ${result.files.size} فایل یافت شد.", "NOVA AGENT DOWNLOAD ready; ${result.files.size} files found.")
+                    storageNotice("پوشه NOVA AGENT DOWNLOAD آماده است.", "NOVA AGENT DOWNLOAD ready.")
                 } else reportDefaultStorageDenied()
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { ready = false; storageNotice("خواندن پوشه نوا ممکن نبود؛ دانلود شروع نشد.", "NOVA folder unavailable; download not started.") }
@@ -315,31 +313,58 @@ class NovaStateHolder(
     private val emptyModelRunning = MutableStateFlow(false)
     val modelDownloadRunning: StateFlow<Boolean> get() = downloadCoordinator?.modelRunning ?: emptyModelRunning
 
-    fun downloadDirectModel(modelId: String) {
+    private var lastAutomaticModelAttempt = -60_000L
+    private var automaticModelPaused = false
+
+    /** Triggered by the initial offline session or a new message, not a polling loop. */
+    fun ensureOfflineModel() {
+        val engine = localInferenceEngine ?: return
+        if (_settings.value.aiProvider != "local_mediapipe" || engine.status.value.loadedModelPath != null ||
+            engine.status.value.isBusy || modelDownloadRunning.value || modelStorageBusy.value ||
+            !engine.status.value.isArm64Supported || automaticModelPaused ||
+            modelDownloadState.value.status == ModelDownloadStatus.CANCELLED) return
+        if (!engine.hasDefaultStorageAccess() && engine.models.value.none { it.isManaged }) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastAutomaticModelAttempt < 60_000L) return
+        lastAutomaticModelAttempt = now
+        val selected = _settings.value.selectedModel
+        val spec = DirectModelCatalog.models.firstOrNull { it.fileName == selected || it.id == selected }
+        val imported = engine.models.value.firstOrNull { it.name == selected && it.isManaged && it.isMediaPipeCompatible }
+        if (spec == null && imported != null) {
+            storageOperation { if (it.loadModel(imported.path) && _settings.value.aiProvider == "local_mediapipe") updateProvider("local_mediapipe") }
+        } else startModelPreparation(spec?.id ?: DirectModelCatalog.RECOMMENDED_ID, automatic = true)
+    }
+
+    private fun startModelPreparation(modelId: String, automatic: Boolean) {
         val spec = DirectModelCatalog.find(modelId) ?: return
         val engine = localInferenceEngine ?: return
-        if (modelDownloadRunning.value || modelStorageBusy.value || !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
-            engine.models.value.any { it.name == spec.fileName }) return
+        if (modelDownloadRunning.value || modelStorageBusy.value || !engine.status.value.isArm64Supported ||
+            engine.status.value.isBusy) return
         val coordinator = downloadCoordinator ?: return
-        coordinator.startModel(modelId)
+        val initialProvider = _settings.value.aiProvider
+        coordinator.startModel(spec.id, automatic)
         viewModelScope.launch {
             coordinator.modelRunning.first { !it }
-            if (engine.status.value.loadedModelName == spec.fileName) updateProvider("local_mediapipe")
+            val loaded = engine.status.value.loadedModelName
+            if (loaded != null && (automatic || loaded == spec.fileName) &&
+                _settings.value.aiProvider == initialProvider && (!automatic || initialProvider == "local_mediapipe"))
+                updateProvider("local_mediapipe")
         }
     }
 
+    fun downloadDirectModel(modelId: String) {
+        automaticModelPaused = false
+        startModelPreparation(modelId, automatic = false)
+    }
+
     fun cancelDirectModelDownload() {
+        automaticModelPaused = true
         downloadCoordinator?.cancelModel()
     }
 
     fun activateDirectModel(modelId: String) {
-        val spec = DirectModelCatalog.find(modelId) ?: return
-        val engine = localInferenceEngine ?: return
-        val file = engine.models.value.firstOrNull { it.name == spec.fileName && it.isMediaPipeCompatible } ?: return
-        if (engine.status.value.isBusy || modelDownloadRunning.value) return
-        viewModelScope.launch {
-            if (engine.loadModel(file.path)) updateProvider("local_mediapipe")
-        }
+        automaticModelPaused = false
+        startModelPreparation(modelId, automatic = false)
     }
 
     private val messageModelMeta = mutableMapOf<String, Pair<String, Int>>()
@@ -477,11 +502,16 @@ class NovaStateHolder(
                 }
             }
             viewModelScope.launch {
+                var initialSettings = true
                 prefs.settingsFlow.collect { saved ->
                     onLocalServerBaseUrlChanged?.invoke(saved.localServerBaseUrl)
                     val configured = isProviderConfigured(saved.aiProvider)
                     _settings.value = saved.copy(apiConfigured = configured)
                     _voiceState.update { it.copy(selectedLanguage = saved.language) }
+                    if (initialSettings) {
+                        initialSettings = false
+                        ensureOfflineModel()
+                    }
                 }
             }
             viewModelScope.launch {
@@ -992,6 +1022,7 @@ class NovaStateHolder(
 
     fun refreshLocalModels() {
         localInferenceEngine?.refresh()
+        ensureOfflineModel()
     }
 
     fun importLocalModel(uri: Uri, displayName: String) = storageOperation { engine ->
@@ -1132,6 +1163,7 @@ class NovaStateHolder(
         val requestSettings = _settings.value
         val trimmed = text.trim()
         if (trimmed.isEmpty() && attachmentLabel == null) return
+        ensureOfflineModel()
         val content = if (trimmed.isEmpty()) "پیوست ارسال شد" else trimmed
         val now = System.currentTimeMillis()
         val timeLabel = currentTimeLabel()
