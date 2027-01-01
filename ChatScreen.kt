@@ -1,6 +1,10 @@
 package com.example.novaaiagent.feature.chat
 
 import android.app.Activity
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.foundation.Canvas
 import com.example.novaaiagent.ui.components.novaLivingWater
 import com.example.novaaiagent.ui.components.rememberNovaWaterMotion
 import com.example.novaaiagent.ui.components.NovaWaterFrame
@@ -119,7 +123,6 @@ import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
@@ -173,7 +176,6 @@ import com.example.novaaiagent.feature.localmodels.DirectModelControls
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1523,8 +1525,15 @@ fun ChatScreen(
         )
     }
     selectTextMessage?.let { selected ->
-        SelectMessageTextDialog(selected, isFa,
-            { copyTextToClipboard(context, selected.text, isFa) }, { selectTextMessage = null })
+        SelectMessageTextDialog(
+            message = selected,
+            isFa = isFa,
+            onCopySelected = { excerpt ->
+                copyTextToClipboard(context, excerpt, isFa)
+                selectTextMessage = null
+            },
+            onDismiss = { selectTextMessage = null }
+        )
     }
     reportMessage?.let { selected ->
         ReportMessageDialog(selected, isFa, { reportMessage = null }) { reason, note ->
@@ -2036,7 +2045,7 @@ private fun ReplyQuoteComposerChip(reply: ReplyQuote, isFa: Boolean, waterMotion
 
 @Composable
 private fun MessageActionRow(
-    label: String, icon: ImageVector, tint: Color, contentColor: Color,
+    label: String, icon: ImageVector?, tint: Color, contentColor: Color,
     waterMotion: State<NovaWaterFrame>, onClick: () -> Unit
 ) {
     // Real Material3 clickable Surface, independent of the decorative draw-only water.
@@ -2051,7 +2060,25 @@ private fun MessageActionRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+            if (icon == null) {
+                // Text-range icon: two open square brackets, not a select-all dotted box.
+                Canvas(Modifier.size(19.dp)) {
+                    val stroke = 1.8.dp.toPx()
+                    val left = size.width * 0.16f
+                    val right = size.width * 0.84f
+                    val top = size.height * 0.15f
+                    val bottom = size.height * 0.85f
+                    val arm = size.width * 0.20f
+                    drawLine(tint, Offset(left + arm, top), Offset(left, top), stroke, StrokeCap.Round)
+                    drawLine(tint, Offset(left, top), Offset(left, bottom), stroke, StrokeCap.Round)
+                    drawLine(tint, Offset(left, bottom), Offset(left + arm, bottom), stroke, StrokeCap.Round)
+                    drawLine(tint, Offset(right - arm, top), Offset(right, top), stroke, StrokeCap.Round)
+                    drawLine(tint, Offset(right, top), Offset(right, bottom), stroke, StrokeCap.Round)
+                    drawLine(tint, Offset(right, bottom), Offset(right - arm, bottom), stroke, StrokeCap.Round)
+                }
+            } else {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+            }
             Text(label, style = MaterialTheme.typography.bodyMedium, color = contentColor,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
@@ -2123,7 +2150,7 @@ private fun MessageActionMenuDialog(
                             colors.onSurface, colors.onSurface, waterMotion, onCopy)
                         MessageActionRow(if (isFa) "اشتراک‌گذاری" else "Share", Icons.Rounded.Share,
                             colors.onSurface, colors.onSurface, waterMotion, onShare)
-                        MessageActionRow(if (isFa) "انتخاب متن" else "Select text", Icons.Rounded.SelectAll,
+                        MessageActionRow(if (isFa) "انتخاب متن" else "Select text", null,
                             colors.onSurface, colors.onSurface, waterMotion, onSelectText)
                         MessageActionRow(
                             if (isSpeaking) { if (isFa) "توقف پخش" else "Stop" } else { if (isFa) "شنیدن" else "Listen" },
@@ -2139,18 +2166,67 @@ private fun MessageActionMenuDialog(
 }
 
 @Composable
-private fun SelectMessageTextDialog(message: ChatMessage, isFa: Boolean, onCopyAll: () -> Unit, onDismiss: () -> Unit) {
+private fun SelectMessageTextDialog(
+    message: ChatMessage,
+    isFa: Boolean,
+    onCopySelected: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    // Read-only text field exposes actual selection offsets (including reversed RTL ranges),
+    // unlike the previous SelectionContainer, whose only explicit copy action copied everything.
+    var field by remember(message.id, message.text) {
+        mutableStateOf(TextFieldValue(message.text, selection = TextRange.Zero))
+    }
+    val excerpt = MessageActionLogic.selectedText(message.text, field.selection.start, field.selection.end)
+    val colors = MaterialTheme.colorScheme
     CompositionLocalProvider(LocalLayoutDirection provides if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr) {
-        AlertDialog(onDismissRequest = onDismiss, title = { Text(if (isFa) "انتخاب متن پیام" else "Select message text") },
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(if (isFa) "انتخاب بخش متن" else "Select part of message") },
             text = {
-                SelectionContainer {
-                    Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
-                        Text(message.text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        if (isFa) "روی واژه نگه دارید و دسته‌های انتخاب را جابه‌جا کنید."
+                        else "Touch and hold a word, then drag the selection handles.",
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
+                    )
+                    BasicTextField(
+                        value = field,
+                        onValueChange = { next ->
+                            // Only selection may change. The original message is never modified.
+                            field = field.copy(selection = next.selection, composition = null)
+                        },
+                        readOnly = true,
+                        enabled = true,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)
+                            .background(colors.surfaceVariant.copy(alpha = 0.56f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = colors.onSurface,
+                            textDirection = if (isFa) TextDirection.ContentOrRtl else TextDirection.ContentOrLtr
+                        ),
+                        cursorBrush = SolidColor(colors.primary)
+                    )
+                    if (excerpt != null) {
+                        Text(
+                            if (isFa) "${excerpt.length} نویسه انتخاب شده" else "${excerpt.length} characters selected",
+                            style = MaterialTheme.typography.labelSmall, color = colors.primary
+                        )
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = onDismiss) { Text(if (isFa) "بستن" else "Close") } },
-            dismissButton = { TextButton(onClick = onCopyAll) { Text(if (isFa) "کپی کامل" else "Copy all") } })
+            confirmButton = {
+                TextButton(
+                    enabled = excerpt != null,
+                    onClick = { excerpt?.let(onCopySelected) }
+                ) {
+                    Text(if (isFa) "کپی بخش انتخاب‌شده" else "Copy selection")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) { Text(if (isFa) "بستن" else "Close") }
+            }
+        )
     }
 }
 
