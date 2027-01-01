@@ -3,6 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
+    id("androidx.room")
+}
+
+room {
+    schemaDirectory("$projectDir/schemas")
 }
 
 android {
@@ -110,6 +115,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
     testImplementation("junit:junit:4.13.2")
+    // JVM-only real SQLite engine for executing and verifying production migration SQL.
+    testImplementation("org.xerial:sqlite-jdbc:3.50.3.0")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     // Use a real JSON implementation in local JVM tests instead of Android's mocked org.json stubs.
     testImplementation("org.json:json:20240303")

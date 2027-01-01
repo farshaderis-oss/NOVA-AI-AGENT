@@ -5,7 +5,9 @@ import com.example.novaaiagent.data.replyForRequest
 import com.example.novaaiagent.data.local.MessageDao
 import com.example.novaaiagent.data.local.MessageEntity
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import com.example.novaaiagent.agent.PolicyDecision
 import com.example.novaaiagent.agent.RiskPolicyEngine
@@ -79,21 +81,9 @@ class ChatConversationIsolationTest {
     @Test fun historyLookupUsesTheOriginatingConversation() = runTest {
         val history = MessageEntity("history", "original", true, "Original history", "09:59", createdAtMillis = 0L)
         val unrelated = MessageEntity("other", "different", true, "Unrelated private chat", "09:59", createdAtMillis = 0L)
-        var queried = ""
-        val dao = object : MessageDao {
-            override fun observeByConversation(conversationId: String): Flow<List<MessageEntity>> {
-                queried = conversationId
-                return flowOf(listOf(history, unrelated).filter { it.conversationId == conversationId })
-            }
-            override suspend fun upsert(message: MessageEntity) = Unit
-            override fun observeTotalTokens(): Flow<Int?> = flowOf(0)
-            override suspend fun updateFeedback(messageId: String, feedback: String?) = Unit
-            override suspend fun belongsToConversation(messageId: String, conversationId: String): Boolean =
-                listOf(history, unrelated).any { it.id == messageId && it.conversationId == conversationId }
-            override suspend fun clearAll() = Unit
-        }
+        val dao = FakeMessageDao(listOf(history, unrelated))
         val result = dao.historyForRequest(request)
-        assertEquals("original", queried)
+        assertEquals("original", dao.lastObservedConversation)
         assertEquals(listOf("Original history"), result.map { it.text })
     }
 
@@ -105,5 +95,58 @@ class ChatConversationIsolationTest {
         assertEquals("Answer", reply.text)
         assertEquals(42, reply.tokenCount)
         assertNull(reply.attachmentLabel)
+    }
+}
+
+/** Shared in-memory DAO double; changes to the Room contract compile against one implementation. */
+internal class FakeMessageDao(initial: List<MessageEntity> = emptyList()) : MessageDao {
+    private val messages = MutableStateFlow(initial.associateBy { it.id })
+    var lastObservedConversation: String? = null
+        private set
+
+    override fun observeByConversation(conversationId: String): Flow<List<MessageEntity>> {
+        lastObservedConversation = conversationId
+        return messages.map { rows ->
+            rows.values.filter { it.conversationId == conversationId }.sortedBy { it.createdAtMillis }
+        }
+    }
+
+    override suspend fun upsert(message: MessageEntity) {
+        messages.value = messages.value + (message.id to message)
+    }
+
+    override fun observeTotalTokens(): Flow<Int?> =
+        messages.map { rows -> if (rows.isEmpty()) null else rows.values.sumOf { it.tokenCount } }
+
+    override suspend fun updateFeedback(messageId: String, feedback: String?) {
+        val row = messages.value[messageId] ?: return
+        upsert(row.copy(feedback = feedback))
+    }
+
+    override suspend fun belongsToConversation(messageId: String, conversationId: String): Boolean =
+        messages.value[messageId]?.conversationId == conversationId
+
+    override suspend fun clearAll() {
+        messages.value = emptyMap()
+    }
+}
+
+class FakeMessageDaoTest {
+    @Test fun respectsOrderingIsolationReplacementAndFeedback() = runTest {
+        val later = MessageEntity("later", "a", true, "Later", "10:01", tokenCount = 3, createdAtMillis = 2L)
+        val earlier = later.copy(id = "earlier", createdAtMillis = 1L, tokenCount = 2)
+        val unrelated = later.copy(id = "other", conversationId = "b", tokenCount = 5)
+        val dao = FakeMessageDao(listOf(later, earlier, unrelated))
+        assertEquals(listOf("earlier", "later"), dao.observeByConversation("a").first().map { it.id })
+        assertEquals(10, dao.observeTotalTokens().first())
+        assertTrue(dao.belongsToConversation("later", "a"))
+        assertFalse(dao.belongsToConversation("later", "b"))
+        dao.updateFeedback("earlier", "positive")
+        assertEquals("positive", dao.observeByConversation("a").first().first().feedback)
+        dao.upsert(later.copy(tokenCount = 7))
+        assertEquals(14, dao.observeTotalTokens().first())
+        dao.clearAll()
+        assertNull(dao.observeTotalTokens().first())
+        assertTrue(dao.observeByConversation("a").first().isEmpty())
     }
 }

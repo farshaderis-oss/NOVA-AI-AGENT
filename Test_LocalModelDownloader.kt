@@ -11,6 +11,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import java.util.concurrent.TimeUnit
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.SocketPolicy
@@ -333,4 +335,70 @@ class Test_LocalModelDownloader {
         assertFalse(policy.shouldDownload(true, false, com.example.novaaiagent.platform.localai.ModelRestoreResult.INVALID_OR_UNAVAILABLE))
     }
 
+
+    @Test
+    fun translatorDownloadRejectsMissingAndEmptyBody() {
+        val policy = com.example.novaaiagent.platform.localai.GemmaTextStoragePolicy
+        val type = "application/octet-stream".toMediaType()
+        for (body in listOf(null, ByteArray(0).toResponseBody(type))) {
+            try {
+                policy.requireDownloadBody(body)
+                org.junit.Assert.fail("Empty or missing body should fail")
+            } catch (_: java.io.IOException) {
+                // No stream is returned to a writer; the partial file is untouched.
+            } finally {
+                body?.close()
+            }
+        }
+        byteArrayOf(1, 2, 3).toResponseBody(type).use { body ->
+            org.junit.Assert.assertSame(body, policy.requireDownloadBody(body))
+        }
+    }
+
+    @Test
+    fun translatorMemoryAndFallbackStatusAreExplicit() {
+        val policy = com.example.novaaiagent.platform.localai.GemmaTextPolicy
+        val reason = com.example.novaaiagent.platform.localai.GemmaTextUnavailable.LOW_MEMORY
+        assertEquals(reason, policy.rejection("pro", "translate this", 4_000_000_000L))
+        assertEquals(reason, policy.rejection("pro", "translate this", 7_000_000_000L, lowMemory = true))
+        assertEquals(null, policy.rejection("pro", "translate this", 6_000_000_000L))
+        assertTrue(reason.status(true).contains("ML Kit"))
+        assertFalse(reason.status(false).contains("استفاده از ML Kit"))
+        assertEquals(com.example.novaaiagent.platform.localai.GemmaTextUnavailable.TEXT_POLICY,
+            policy.rejection("pro", "<text>", 7_000_000_000L))
+    }
+
+    @Test
+    fun storageScopeRejectsOutsideFilesAndSymlinkAliases() {
+        val policy = com.example.novaaiagent.platform.localai.ModelFileAccessPolicy
+        val root = Files.createTempDirectory("nova-scope-test").toFile()
+        try {
+            val owned = File(root, "owned").apply { mkdir() }
+            val shared = File(root, "shared").apply { mkdir() }
+            val candidate = File(owned, "model.task").apply { writeText("fixture") }
+            val outside = File(root, "outside.task").apply { writeText("outside fixture") }
+            val nested = File(File(shared, "Agents").apply { mkdir() }, "local.task").apply { writeText("fixture") }
+            assertEquals(candidate.canonicalFile, policy.allowedFile(owned, candidate, false))
+            assertEquals(null, policy.allowedFile(owned, outside, true))
+            assertEquals(null, policy.allowedFile(shared, nested, false))
+            assertEquals(nested.canonicalFile, policy.allowedFile(shared, nested, true))
+            val alias = File(owned, "alias.task")
+            Files.createSymbolicLink(alias.toPath(), outside.toPath())
+            assertEquals(null, policy.allowedFile(owned, alias, true))
+            assertEquals(null, policy.allowedFile(owned, File(owned, "../outside.task"), true))
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun modelFormatClassificationAndDiagnosticCategoriesNeverClaimUnsupportedRuntime() {
+        val p = com.example.novaaiagent.platform.localai.SharedModelPolicy
+        assertTrue(p.isMediaPipeCandidate("MODEL.TASK"))
+        assertFalse(p.isMediaPipeCandidate("unverified.litertlm"))
+        assertEquals(com.example.novaaiagent.platform.localai.LocalModelFormat.DEDICATED_TRANSLATOR,
+            p.format(com.example.novaaiagent.platform.localai.GemmaTextStoragePolicy.FILE_NAME))
+        assertEquals(com.example.novaaiagent.platform.localai.LocalModelFormat.EXTERNAL_RUNTIME, p.format("unverified.litertlm"))
+        val kind = com.example.novaaiagent.platform.localai.LocalFailurePolicy.kind(java.io.IOException("private test data"))
+        assertEquals("IO", kind.name)
+        assertFalse(kind.name.contains("private test data"))
+    }
 }

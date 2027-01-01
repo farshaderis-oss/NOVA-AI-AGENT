@@ -401,7 +401,7 @@ private fun SettingsSectionContent(
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         TextButton(onClick = onOpenProviders) {
-                            Text(if (isFa) "فهرست ۳۲ سرویس‌دهنده" else "Browse 32+ Providers")
+                            Text(if (isFa) "فهرست ${com.example.novaaiagent.core.ai.ProviderCatalog.entries.size} سرویس‌دهنده" else "Browse ${com.example.novaaiagent.core.ai.ProviderCatalog.entries.size} Providers")
                         }
                         TextButton(onClick = onOpenLocalModels) {
                             Text(if (isFa) "مدیریت مدل‌های آفلاین (.task / .bin)" else "Manage Offline Models (.task / .bin)")
@@ -716,7 +716,14 @@ private fun SettingsSectionContent(
                     SettingsSection.DIAGNOSTICS -> {
                         val ctx = LocalContext.current
                         val resources = remember { com.example.novaaiagent.platform.localai.ResourceGovernor(ctx).snapshot() }
-                        NovaPermissions.getDeviceDiagnostics().forEach { (k, v) ->
+                        val vaultProtection by androidx.compose.runtime.produceState(
+                            initialValue = com.example.novaaiagent.core.security.VaultProtectionLevel.UNKNOWN, key1 = ctx
+                        ) {
+                            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                com.example.novaaiagent.core.security.SecureStorageManager(ctx).protectionLevel()
+                            }
+                        }
+                        (NovaPermissions.getDeviceDiagnostics() + ("Android Keystore" to vaultProtection.label(isFa))).forEach { (k, v) ->
                             Text("$k: $v", style = MaterialTheme.typography.bodyMedium)
                         }
                         HorizontalDivider()

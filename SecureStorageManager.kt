@@ -1,6 +1,9 @@
 package com.example.novaaiagent.core.security
 
 import android.content.Context
+import android.os.Build
+import android.security.keystore.KeyInfo
+import javax.crypto.SecretKeyFactory
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
@@ -13,6 +16,28 @@ import javax.crypto.spec.GCMParameterSpec
 
 enum class SecretWriteResult { SAVED, SAVED_AFTER_KEY_RESET, REMOVED, FAILED }
 
+/** Reports the actual existing vault key protection; never generates or exposes key material. */
+enum class VaultProtectionLevel(val fa: String, val en: String) {
+    STRONGBOX("سخت‌افزار StrongBox", "StrongBox hardware"),
+    TRUSTED_ENVIRONMENT("سخت‌افزار TEE", "Trusted execution environment"),
+    HARDWARE_UNSPECIFIED("سخت‌افزار امن؛ نوع نامشخص", "Secure hardware; type unspecified"),
+    SOFTWARE("نرم‌افزاری", "Software-backed"),
+    NO_KEY("هنوز کلیدی ساخته نشده", "No existing vault key"),
+    UNKNOWN("قابل تأیید نیست", "Not verified");
+
+    fun label(isFa: Boolean) = if (isFa) fa else en
+
+    companion object {
+        fun fromSecurityLevel(level: Int): VaultProtectionLevel = when (level) {
+            KeyProperties.SECURITY_LEVEL_STRONGBOX -> STRONGBOX
+            KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> TRUSTED_ENVIRONMENT
+            KeyProperties.SECURITY_LEVEL_UNKNOWN_SECURE -> HARDWARE_UNSPECIFIED
+            KeyProperties.SECURITY_LEVEL_SOFTWARE -> SOFTWARE
+            else -> UNKNOWN
+        }
+    }
+}
+
 class SecureStorageManager(context: Context) {
 
     private val prefs = context.applicationContext.getSharedPreferences(
@@ -23,7 +48,7 @@ class SecureStorageManager(context: Context) {
     private fun getOrCreateKey(forceRecreate: Boolean = false): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         if (forceRecreate && keyStore.containsAlias(KEY_ALIAS)) {
-            runCatching { keyStore.deleteEntry(KEY_ALIAS) }
+            keyStore.deleteEntry(KEY_ALIAS)
         }
         val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
         if (existing != null) return existing
@@ -45,6 +70,25 @@ class SecureStorageManager(context: Context) {
         return generator.generateKey()
     }
 
+    private fun existingKey(): SecretKey? =
+        KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }.getKey(KEY_ALIAS, null) as? SecretKey
+
+    @Suppress("DEPRECATION")
+    fun protectionLevel(): VaultProtectionLevel = try {
+        val key = existingKey()
+        if (key == null) VaultProtectionLevel.NO_KEY
+        else {
+            val factory = SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
+            val info = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
+                VaultProtectionLevel.fromSecurityLevel(info.securityLevel)
+            else if (info.isInsideSecureHardware) VaultProtectionLevel.HARDWARE_UNSPECIFIED
+            else VaultProtectionLevel.SOFTWARE
+        }
+    } catch (_: Exception) {
+        VaultProtectionLevel.UNKNOWN
+    }
+
     @Volatile
     var lastWriteResult: SecretWriteResult = SecretWriteResult.SAVED
         private set
@@ -61,9 +105,9 @@ class SecureStorageManager(context: Context) {
             lastWriteResult = SecretWriteResult.SAVED
             true
         } catch (_: KeyPermanentlyInvalidatedException) {
-            // Keystore invalidation makes old ciphertext unreadable. Clear only this vault,
-            // recreate the key and persist the currently submitted secret; report the reset.
-            prefs.edit().clear().commit()
+            // User explicitly submitted a new secret. A permanently invalidated key cannot decrypt old ciphertext.
+            // Recreate only that invalid key; preserve all other stored ciphertext and report the reset.
+            // No vault-wide data deletion, even if re-encryption subsequently fails.
             try {
                 encryptAndStore(key, plainValue, forceRecreate = true)
                 lastWriteResult = SecretWriteResult.SAVED_AFTER_KEY_RESET
@@ -94,7 +138,8 @@ class SecureStorageManager(context: Context) {
 
     fun getSecret(key: String): String? {
         val stored = prefs.getString(key, null) ?: return null
-        val payload = if (stored.startsWith(FORMAT_V2_PREFIX)) {
+        val version2 = stored.startsWith(FORMAT_V2_PREFIX)
+        val payload = if (version2) {
             stored.removePrefix(FORMAT_V2_PREFIX)
         } else {
             stored // Backward compatible with legacy v1 format
@@ -104,11 +149,13 @@ class SecureStorageManager(context: Context) {
         return try {
             val iv = Base64.decode(parts[0], Base64.NO_WRAP)
             val data = Base64.decode(parts[1], Base64.NO_WRAP)
+            if ((version2 && iv.size != GCM_IV_BYTES) || data.size < GCM_TAG_BITS / 8) return null
+            val keyMaterial = existingKey() ?: return null
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.init(Cipher.DECRYPT_MODE, keyMaterial, GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(data), Charsets.UTF_8)
         } catch (_: KeyPermanentlyInvalidatedException) {
-            removeSecret(key)
+            // Reading an invalidated/missing key is non-destructive.
             null
         } catch (_: Exception) {
             null
