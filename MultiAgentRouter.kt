@@ -312,7 +312,7 @@ object IntelligentAgentEngine {
 
     internal fun usable(reply: AiResponse): Boolean {
         val text = reply.text.trim()
-        if (text.isEmpty() || reply.model.isBlank() || abstained(text) || LocalInferenceProvider.hasSetupNotice(text) ||
+        if (reply.incomplete || text.isEmpty() || reply.model.isBlank() || abstained(text) || LocalInferenceProvider.hasSetupNotice(text) ||
             text.startsWith("نتوانستم پاسخ روشنی") || text.startsWith("I couldn't produce a clear answer")) return false
         val sentences = text.split(Regex("[.!?؟\\n]+")).map { it.trim() }.filter { it.length >= 12 }
         return sentences.groupingBy { it }.eachCount().values.none { it >= 3 }
@@ -336,7 +336,7 @@ object IntelligentAgentEngine {
                 com.example.novaaiagent.core.ai.AiUsage())), "nova-core", emptyList())
         }
         val alternate = fallback?.takeIf { it.id != primary.id &&
-            (it.onDevice || (primary.onDevice && allowOnlineHandoff && safeForHandoff(request.userPrompt) && request.imageBase64 == null)) }
+            ((it.onDevice && request.imageBase64 == null) || (primary.onDevice && allowOnlineHandoff && safeForHandoff(request.userPrompt) && request.imageBase64 == null)) }
         val task = AgentPerformance.taskClass(request.userPrompt)
         // A new online endpoint may only lead when consent, sanitization and context-free input
         // all permit it. Existing selected endpoint stays the tie-breaker.
@@ -354,15 +354,22 @@ object IntelligentAgentEngine {
             attempted += target.id
             onAttempt(target.id, target.model)
             // Never transfer conversation history or attachments to a new external endpoint.
+            val priorPartial = (retained?.result as? AiResult.Success<AiResponse>)?.data?.takeIf { it.incomplete }
+            val continuationText = priorPartial?.text?.substringBeforeLast("\n\n[پاسخ ناتمام / Response incomplete]")
+            val continueLocal = target.onDevice && continuationText != null && request.imageBase64 == null && target.reviewGenerate != null &&
+                continuationText.length + request.userPrompt.length <= 3800
+            if (priorPartial != null && !continueLocal) continue
             val scoped = request.copy(model = target.model).let {
                 if (target.id != primary.id && !target.onDevice) it.copy(
                     history = emptyList(), imageBase64 = null, bridgeSystemInstructionEn = null,
                     systemInstruction = "Respond in the language of the current request. Answer only the supplied text. State uncertainty; do not claim external actions were completed."
-                ) else it
+                ) else if (continueLocal) it.copy(history = emptyList(),
+                    systemInstruction = "Continue the partial answer only. Keep its language. Do not repeat text or run actions.",
+                    userPrompt = "Original request: " + request.userPrompt + "\nPartial answer:\n" + continuationText) else it
             }
             val started = System.nanoTime()
             val raw = try {
-                withTimeoutOrNull(timeoutMillis.coerceAtLeast(1L)) { target.generate(scoped) }
+                withTimeoutOrNull(timeoutMillis.coerceAtLeast(1L)) { if (continueLocal) requireNotNull(target.reviewGenerate)(scoped) else target.generate(scoped) }
                     ?: AiResult.Failure(504, "مهلت پاسخ ایجنت پایان یافت.", "Agent response timed out.")
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -374,20 +381,25 @@ object IntelligentAgentEngine {
             onObservation(AgentPerformance.key(target, task), if (valid) elapsed else -1L)
             val result = if (raw is AiResult.Success) {
                 if (valid) {
+                    val completed = if (continueLocal && priorPartial != null && continuationText != null) raw.data.copy(
+                        text = com.example.novaaiagent.core.ai.AdaptiveFailoverPolicy.mergeContinuation(continuationText, raw.data.text),
+                        usage = com.example.novaaiagent.core.ai.AiUsage(priorPartial.usage.promptTokens + raw.data.usage.promptTokens,
+                            priorPartial.usage.candidateTokens + raw.data.usage.candidateTokens, priorPartial.usage.totalTokens + raw.data.usage.totalTokens),
+                        failoverAttempts = priorPartial.failoverAttempts + raw.data.failoverAttempts) else raw.data
                     val reviewer = targets.firstOrNull { it.onDevice && it.id != target.id && it.id !in attempted }
                     val review = if (reviewComplexAnswers && !target.onDevice && reviewer != null &&
                         IndependentAnswerReview.shouldReview(request.userPrompt)) {
                         onReview(reviewer.model)
-                        IndependentAnswerReview.reviewDetailed(reviewer, request, raw.data, reviewTimeoutMillis)
+                        IndependentAnswerReview.reviewDetailed(reviewer, request, completed, reviewTimeoutMillis)
                     } else AgentReviewReport(AgentReview.NOT_REQUESTED)
                     return AgentTextExecution(
-                        AiResult.Success(raw.data.copy(failoverAttempts = raw.data.failoverAttempts + attempted.size - 1 + if (promote && attempted.size == 1) 1 else 0)),
+                        AiResult.Success(completed.copy(failoverAttempts = completed.failoverAttempts + attempted.size - 1 + if (promote && attempted.size == 1) 1 else 0)),
                         target.id, attempted.toList(), review.verdict, review.note)
                 }
-                if (LocalInferenceProvider.hasSetupNotice(raw.data.text) || abstained(raw.data.text)) raw
+                if (raw.data.incomplete || LocalInferenceProvider.hasSetupNotice(raw.data.text) || abstained(raw.data.text)) raw
                 else AiResult.Failure(502, "پاسخ قابل استفاده‌ای دریافت نشد.", "No usable response received.")
             } else raw
-            if (retained == null || result is AiResult.Success) retained = AgentTextExecution(result, target.id, attempted.toList())
+            if (retained == null || (result is AiResult.Success && priorPartial == null)) retained = AgentTextExecution(result, target.id, attempted.toList())
         }
         return requireNotNull(retained).copy(attemptedProviders = attempted.toList())
     }

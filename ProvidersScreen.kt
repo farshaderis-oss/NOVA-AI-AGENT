@@ -81,6 +81,8 @@ fun ProvidersScreen(
     val modelFetchInProgress by stateHolder.modelFetchInProgress.collectAsStateWithLifecycle()
     val disabledAgentProviders by stateHolder.disabledAgentProviders.collectAsStateWithLifecycle()
     val disabledOpenRouterModels by stateHolder.disabledOpenRouterModels.collectAsStateWithLifecycle()
+    val openRouterProfiles by stateHolder.openRouterModelProfiles.collectAsStateWithLifecycle()
+    val backupSlots by stateHolder.openRouterBackupSlots.collectAsStateWithLifecycle()
 
     var selectedEntry by remember { mutableStateOf<ProviderCatalogEntry?>(null) }
     var showAddCustom by remember { mutableStateOf(false) }
@@ -246,6 +248,9 @@ fun ProvidersScreen(
         var showFeedback by remember(entry.id) { mutableStateOf(false) }
         var modelSearch by remember(entry.id) { mutableStateOf("") }
         var modelFilter by remember(entry.id) { mutableStateOf(OpenRouterModelFilter.FREE) }
+        var showBackups by remember(entry.id) { mutableStateOf(false) }
+        var backupSlot by remember(entry.id) { mutableStateOf(1) }
+        var backupInput by remember(entry.id) { mutableStateOf("") }
         val openRouterRouteAllowed = modelInput.trim() !in disabledOpenRouterModels &&
             (modelInput.trim() != "openrouter/free" || disabledOpenRouterModels.none { it != "openrouter/free" })
 
@@ -340,6 +345,15 @@ fun ProvidersScreen(
                                             OpenRouterModelCatalog.isFree(model) -> if (isFa) "رایگان • مجاز" else "Free • Allowed"
                                             else -> if (isFa) "احتمال هزینه • مجاز" else "May cost • Allowed"
                                         }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        openRouterProfiles[model]?.let { profile ->
+                                            val tier = when (profile.tier) {
+                                                com.example.novaaiagent.core.ai.AdaptiveTier.LIGHT -> if (isFa) "سبک" else "Light"
+                                                com.example.novaaiagent.core.ai.AdaptiveTier.BALANCED -> if (isFa) "متوسط" else "Balanced"
+                                                com.example.novaaiagent.core.ai.AdaptiveTier.ADVANCED -> if (isFa) "پیشرفته" else "Advanced"
+                                                else -> if (isFa) "رده نامشخص" else "Unclassified"
+                                            }
+                                            Text("$tier · ${profile.contextLength} " + (if (isFa) "توکن زمینه" else "context tokens") + if ("image" in profile.inputModalities) (if (isFa) " · تصویر" else " · Image") else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
                                     }
                                     Switch(checked = enabled, onCheckedChange = { stateHolder.setOpenRouterModelEnabled(model, it) })
                                 }
@@ -396,6 +410,27 @@ fun ProvidersScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
 
+                if (isOpenRouter) {
+                    TextButton(onClick = { showBackups = !showBackups; backupInput = "" }) {
+                        Text(if (isFa) "کلیدهای جایگزین مجاز (${backupSlots.size}/3)" else "Authorized backup keys (${backupSlots.size}/3)")
+                    }
+                    if (showBackups) {
+                        Text(if (isFa) "فقط کلیدهای مجاز خود را ثبت کنید. استفاده خودکار فقط برای مسیر رایگان و خطای اختصاصی کلید است؛ سهمیه حساب دور زده نمی‌شود." else "Add only keys you are authorized to use. Automatic standby is limited to free routes and key-specific failures; account limits are respected.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        (1..3).forEach { slot ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text((if (isFa) "کلید $slot" else "Key $slot") + if (slot in backupSlots) (if (isFa) " · ذخیره شده" else " · Saved") else "", modifier = Modifier.weight(1f))
+                                TextButton(onClick = { backupSlot = slot; backupInput = "" }) { Text(if (isFa) "ویرایش" else "Edit") }
+                                if (slot in backupSlots) TextButton(onClick = { showFeedback = true; stateHolder.removeOpenRouterBackupKey(slot) }) { Text(if (isFa) "حذف" else "Remove") }
+                            }
+                        }
+                        OutlinedTextField(value = backupInput, onValueChange = { backupInput = it }, singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                            label = { Text(if (isFa) "کلید جایگزین $backupSlot" else "Backup key $backupSlot") })
+                        OutlinedButton(onClick = { showFeedback = true; if (stateHolder.saveOpenRouterBackupKey(backupSlot, backupInput)) backupInput = "" }, enabled = backupInput.isNotBlank()) {
+                            Text(if (isFa) "ذخیره امن کلید جایگزین" else "Securely save backup key")
+                        }
+                    }
+                }
                 val liveStatus = providerConnectionStatuses[entry.id] ?: ProviderConnectionStatus.NOT_TESTED
                 val liveStatusLabel = when (liveStatus) {
                     ProviderConnectionStatus.NOT_TESTED -> if (isFa) "اتصال بررسی نشده" else "Not tested"

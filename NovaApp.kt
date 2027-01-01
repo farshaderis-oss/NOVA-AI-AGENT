@@ -94,7 +94,10 @@ class NovaApp : Application() {
                 initialDisabledModelIds = agentPrefs.getStringSet("disabled_openrouter_models", emptySet()).orEmpty(),
                 persistDisabledModelIds = { agentPrefs.edit().putStringSet("disabled_openrouter_models", it).commit() }
             ),
-            isEnabled = { agentAvailability.isEnabled("openrouter") }
+            isEnabled = { agentAvailability.isEnabled("openrouter") },
+            backupKeys = secureStorage::authorizedOpenRouterBackupKeys,
+            initialPlatformBlockedUntil = agentPrefs.getLong("openrouter_platform_blocked_until", 0L),
+            persistPlatformBlockedUntil = { until -> agentPrefs.edit().putLong("openrouter_platform_blocked_until", until).commit() }
         )
 
         val localOpenAiProvider = OpenAiCompatibleProvider(

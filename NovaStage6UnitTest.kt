@@ -214,3 +214,72 @@ class OpenRouterModelManagementTest {
         assertEquals(paid, restored.getAvailableCandidates(paid).first())
     }
 }
+
+
+class AdaptiveFailoverRegressionTest {
+    private val free = "vendor/advanced-70b:free"
+    private val similar = "other/model-72b:free"
+    private val light = "other/model-3b:free"
+    private val vision = "other/vision-72b:free"
+    private val paid = "other/paid-70b"
+    private fun profile(id: String, modalities: Set<String> = setOf("text"), context: Int = 32000) =
+        com.example.novaaiagent.core.ai.AdaptiveModelProfile(id, context, modalities, emptySet(),
+            com.example.novaaiagent.core.ai.AdaptiveFailoverPolicy.tier(id, emptySet()))
+
+    @Test fun ranksCompatibleFreeModelsAndNeverAutomaticallySelectsPaid() {
+        val profiles = listOf(profile(free), profile(similar), profile(light), profile(paid), profile(vision, setOf("text", "image"))).associateBy { it.id }
+        val request = com.example.novaaiagent.core.ai.AiRequest(free, "", emptyList(), "Analyze Kotlin")
+        val models = com.example.novaaiagent.core.ai.AdaptiveFailoverPolicy.candidates(request, listOf(free, light, paid, similar), profiles, { it != vision })
+        assertEquals(listOf(free, similar, light), models)
+        assertFalse(paid in models)
+        val image = com.example.novaaiagent.core.ai.AdaptiveFailoverPolicy.candidates(request.copy(imageBase64 = "test"), listOf(free, light, paid, vision), profiles, { true })
+        assertEquals(listOf(vision), image)
+    }
+
+    @Test fun respectsContextAndCooldownAndNeverUsesDisabledPrimary() {
+        val tiny = profile(light, context = 512)
+        val request = com.example.novaaiagent.core.ai.AiRequest(free, "", emptyList(), "Analyze")
+        val models = com.example.novaaiagent.core.ai.AdaptiveFailoverPolicy.candidates(request, listOf(free, light, similar), listOf(tiny, profile(free), profile(similar)).associateBy { it.id }, { it != free })
+        assertEquals(listOf(similar), models)
+        val fallback = com.example.novaaiagent.core.ai.FallbackChainManager(emptyList())
+        fallback.markFailed(similar, 429, "upstream", 1000L, 120000L)
+        assertTrue(fallback.isCoolingDown(similar, 120999L))
+        assertFalse(fallback.isCoolingDown(similar, 121000L))
+    }
+
+    @Test fun distinguishesPlatformRateLimitAndAuthorizedKeySpecificFailure() {
+        val policy = com.example.novaaiagent.core.ai.AdaptiveFailoverPolicy
+        val scope = com.example.novaaiagent.core.ai.OpenRouterFailureScope.PLATFORM
+        assertEquals(scope, policy.failureScope(429, null, null, null))
+        assertEquals(scope, policy.failureScope(429, "openrouter_guardrail_rate_limit", "429", null))
+        assertEquals(scope, policy.failureScope(402, "openrouter_credits", null, null))
+        assertEquals(com.example.novaaiagent.core.ai.OpenRouterFailureScope.MODEL, policy.failureScope(429, null, "429", true))
+        assertEquals(com.example.novaaiagent.core.ai.OpenRouterFailureScope.KEY, policy.failureScope(401, null, null, null))
+        assertEquals(com.example.novaaiagent.core.ai.OpenRouterFailureScope.KEY, policy.failureScope(402, "openrouter_key_limit", null, null))
+        assertEquals(com.example.novaaiagent.core.ai.OpenRouterFailureScope.REQUEST, policy.failureScope(429, null, "429", false))
+    }
+
+    @Test fun partialCompletionContinuationDoesNotRepeatOverlap() {
+        val prefix = "First step: verified result."
+        assertEquals(prefix + " Next step.", com.example.novaaiagent.core.ai.AdaptiveFailoverPolicy.mergeContinuation(prefix, "verified result. Next step."))
+        assertEquals(prefix + " Next step.", com.example.novaaiagent.core.ai.AdaptiveFailoverPolicy.mergeContinuation(prefix, prefix + " Next step."))
+    }
+
+    @Test fun localContinuationPreservesPartialAndUsesDedicatedTextPath() = runTest {
+        val cloud = com.example.novaaiagent.agent.AgentTextTarget("cloud", free, false) {
+            com.example.novaaiagent.core.ai.AiResult.Success(com.example.novaaiagent.core.ai.AiResponse("First verified result.", free, com.example.novaaiagent.core.ai.AiUsage(totalTokens = 4), incomplete = true))
+        }
+        var localAttempts = 0
+        val local = com.example.novaaiagent.agent.AgentTextTarget("local", "local-model", true, reviewGenerate = { req ->
+            localAttempts++
+            assertTrue(req.userPrompt.contains("First verified result."))
+            com.example.novaaiagent.core.ai.AiResult.Success(com.example.novaaiagent.core.ai.AiResponse("Second result.", "local-model", com.example.novaaiagent.core.ai.AiUsage(totalTokens = 3)))
+        }) { throw AssertionError("No tool or normal inference replay permitted") }
+        val report = com.example.novaaiagent.agent.IntelligentAgentEngine.execute(cloud, local, com.example.novaaiagent.core.ai.AiRequest(free, "", emptyList(), "Explain a concept"))
+        val result = report.result as com.example.novaaiagent.core.ai.AiResult.Success<com.example.novaaiagent.core.ai.AiResponse>
+        assertEquals(1, localAttempts)
+        assertEquals("First verified result.\nSecond result.", result.data.text)
+        assertEquals(7, result.data.usage.totalTokens)
+        assertFalse(result.data.incomplete)
+    }
+}

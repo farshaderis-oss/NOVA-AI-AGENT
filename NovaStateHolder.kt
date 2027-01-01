@@ -343,6 +343,26 @@ class NovaStateHolder(
     private fun agentEnabled(id: String): Boolean = providerRegistry?.availability?.isEnabled(id) != false
 
     val disabledOpenRouterModels: StateFlow<Set<String>> = openRouterProvider?.fallbackManager?.disabledModelIds ?: MutableStateFlow(emptySet<String>())
+    val openRouterModelProfiles = openRouterProvider?.modelProfiles ?: MutableStateFlow(emptyMap<String, com.example.novaaiagent.core.ai.AdaptiveModelProfile>())
+    private val _openRouterBackupSlots = MutableStateFlow(secureStorage?.openRouterBackupSlots().orEmpty())
+    val openRouterBackupSlots = _openRouterBackupSlots.asStateFlow()
+    fun saveOpenRouterBackupKey(slot: Int, key: String): Boolean {
+        val vault = secureStorage ?: return false
+        val saved = vault.saveOpenRouterBackupKey(slot, key.trim())
+        _openRouterBackupSlots.value = vault.openRouterBackupSlots()
+        _connectionMessage.value = if (saved) {
+            if (_settings.value.language == AppLanguage.FA) "کلید جایگزین رمزنگاری و ذخیره شد." else "Backup key securely saved."
+        } else if (_settings.value.language == AppLanguage.FA) "کلید تکراری، نامعتبر یا ذخیره ناموفق است." else "Duplicate or invalid key, or secure save failed."
+        return saved
+    }
+    fun removeOpenRouterBackupKey(slot: Int) {
+        val vault = secureStorage ?: return
+        val removed = vault.removeOpenRouterBackupKey(slot)
+        _openRouterBackupSlots.value = vault.openRouterBackupSlots()
+        _connectionMessage.value = if (removed) {
+            if (_settings.value.language == AppLanguage.FA) "کلید جایگزین حذف شد." else "Backup key removed."
+        } else if (_settings.value.language == AppLanguage.FA) "حذف کلید ناموفق بود." else "Key removal failed."
+    }
 
     fun setOpenRouterModelEnabled(id: String, enabled: Boolean) {
         val manager = openRouterProvider?.fallbackManager ?: return
