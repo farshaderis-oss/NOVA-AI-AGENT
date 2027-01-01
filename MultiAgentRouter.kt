@@ -117,6 +117,14 @@ object AgentPerformance {
         return result
     }
     fun preferAlternative(primary: List<Long>, alternative: List<Long>, primaryProbe: List<Long> = emptyList(), alternativeProbe: List<Long> = emptyList()): Boolean {
+        // Do not promote an endpoint with a material observed reliability deficit,
+        // even if it did well on the small fixed probe.
+        if (primary.size >= 3 && alternative.size >= 3) {
+            val primaryRate = primary.count { it >= 0 }.toDouble() / primary.size
+            val alternateRate = alternative.count { it >= 0 }.toDouble() / alternative.size
+            if (primaryRate >= 0.75 && alternateRate < 0.5) return false
+            if (alternateRate >= 0.75 && primaryRate < 0.5) return true
+        }
         // Standardized exact-match checks are a narrow quality signal, not a general benchmark.
         if (primaryProbe.size >= 3 && alternativeProbe.size >= 3) {
             val delta = alternativeProbe.count { it >= 0 }.toDouble() / alternativeProbe.size -
@@ -155,7 +163,7 @@ object VerifiedArithmetic {
         val explicit = prefix.containsMatchIn(normalized)
         val expression = normalized.replaceFirst(prefix, "").trim().trimEnd('=', '?', '؟').trim()
         // Dates, identifiers and arbitrary natural language must retain normal routing.
-        if (!explicit && expression.none { it == '+' || it == '*' }) return null
+        if (!explicit && !Regex("[0-9.)]\\s*[+*]").containsMatchIn(expression)) return null
         if (expression.length !in 3..80 || expression.any { it !in "0123456789.+-*/() " } ||
             Regex("[0-9.] +[0-9.]").containsMatchIn(expression)) return null
         return try {
@@ -397,11 +405,9 @@ object BackgroundAnalysisPolicy {
     }
     fun retryAllowed(attempt: Int): Boolean = attempt in 0..2
     fun partResponseId(requestId: String, index: Int): String = "a-bg-part-$requestId-$index"
-    fun usable(text: String): Boolean {
-        if (text.isBlank() || text.length > 12_000 || LocalInferenceProvider.hasSetupNotice(text)) return false
-        val sentences = text.split(Regex("[.!?؟\\n]+")).map { it.trim() }.filter { it.length >= 12 }
-        return sentences.groupingBy { it }.eachCount().values.none { it >= 3 }
-    }
+    fun usable(text: String): Boolean =
+        text.length <= 12_000 && IntelligentAgentEngine.usable(
+            AiResponse(text, "local", com.example.novaaiagent.core.ai.AiUsage()))
 }
 
 data class AgentAccuracyReport(val completed: Boolean, val samples: List<Long>, val totalTokens: Int = 0) {

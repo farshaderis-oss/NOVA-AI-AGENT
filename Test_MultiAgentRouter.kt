@@ -176,6 +176,7 @@ class Test_MultiAgentRouter {
         assertTrue(AgentPerformance.preferAlternative(listOf(-1, -1, 100), listOf(100, 100, 100)))
         assertTrue(!AgentPerformance.preferAlternative(listOf(-1), listOf(1, 1, 1)))
         assertTrue(!AgentPerformance.preferAlternative(listOf(1, 1, 1), listOf(-1, 1, 1)))
+        assertTrue(!AgentPerformance.preferAlternative(listOf(1,1,1), listOf(-1,-1,1), listOf(-1,-1,0), listOf(0,0,0)))
     }
 
     @Test fun provenAvailableLocalAlternativeLeadsWithoutNewCloudCall() = runTest {
@@ -223,6 +224,8 @@ class Test_MultiAgentRouter {
         assertEquals("(2+3)*4 = 20", VerifiedArithmetic.answer("calculate: (2+3)*4"))
         assertEquals("3/2 = 1.5", VerifiedArithmetic.answer("محاسبه: ۳÷۲"))
         assertEquals(null, VerifiedArithmetic.answer("2027-01-01"))
+        assertEquals(null, VerifiedArithmetic.answer("+12025550123"))
+        assertEquals(null, VerifiedArithmetic.answer("+۹۸۹۱۲۳۴۵۶۷۸۹"))
         assertEquals(null, VerifiedArithmetic.answer("2 3+4"))
         assertEquals(null, VerifiedArithmetic.answer("calculate: 1/3"))
         assertEquals(null, VerifiedArithmetic.answer("calculate: 1/0"))
@@ -270,6 +273,8 @@ class Test_MultiAgentRouter {
         assertTrue(!BackgroundAnalysisPolicy.retryAllowed(3))
         assertTrue(!BackgroundAnalysisPolicy.usable("Repeated long sentence. Repeated long sentence. Repeated long sentence."))
         assertTrue(BackgroundAnalysisPolicy.usable("A distinct response."))
+        assertTrue(!BackgroundAnalysisPolicy.usable("I don't know."))
+        assertTrue(!BackgroundAnalysisPolicy.usable("نمی‌دانم"))
     }
 
     @Test fun exactMatchProbeUsesFixedSyntheticQuestionsOnlyAndRequiresOnlineConsent() = runTest {
