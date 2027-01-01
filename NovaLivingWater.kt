@@ -12,7 +12,11 @@ import android.graphics.Paint
 import android.graphics.RuntimeShader
 import androidx.annotation.RequiresApi
 import android.view.Surface
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import com.example.novaaiagent.domain.model.NovaAppearanceStyle
+import com.example.novaaiagent.ui.theme.LocalNovaAppearanceStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -151,7 +155,8 @@ internal fun rememberNovaWaterMotion(): State<NovaWaterFrame> {
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer) }
     }
-    val animate = active.value && ValueAnimator.areAnimatorsEnabled()
+    val animate = LocalNovaAppearanceStyle.current == NovaAppearanceStyle.LIVING_WATER &&
+        active.value && ValueAnimator.areAnimatorsEnabled()
     DisposableEffect(app, view, engine, animate) {
         val manager = app.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
         val accelerometer = if (animate) manager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) else null
@@ -204,6 +209,12 @@ internal fun Modifier.novaLivingWater(
     contrast: Boolean = false
 ): Modifier {
     val colors = MaterialTheme.colorScheme
+    if (LocalNovaAppearanceStyle.current == NovaAppearanceStyle.CLASSIC_GLASS) {
+        // Reuse the original cached glass renderer; do not create a water shader or read motion.
+        val radius = 24.dp
+        val base = if (contrast) this.background(colors.surface.copy(alpha = 0.90f), RoundedCornerShape(radius)) else this
+        return base.novaLiquidGlass(radius = radius, panel = contrast, accent = accent)
+    }
     val dark = colors.background.luminance() < 0.35f
     val material = if (dark) Color(0xFF26364D) else Color(0xFFE6F1FF)
     val deep = if (dark) Color(0xFF182A4A) else Color(0xFF4178B8)

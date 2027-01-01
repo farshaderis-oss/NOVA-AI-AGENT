@@ -96,6 +96,7 @@ import com.example.novaaiagent.BuildConfig
 import com.example.novaaiagent.core.ai.LocalServerPreset
 import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.domain.model.AppLanguage
+import com.example.novaaiagent.domain.model.NovaAppearanceStyle
 import com.example.novaaiagent.domain.model.NovaSettingsState
 import com.example.novaaiagent.domain.model.SettingsSection
 import com.example.novaaiagent.platform.NovaPermissions
@@ -229,7 +230,7 @@ fun SettingsScreen(
                                 SettingsToggle(tr(item.fa, item.en), settings.openAgentOnStart, stateHolder::setOpenAgentOnStart)
                             } else {
                                 val value = if (item == SettingsPage.THEME) {
-                                    if (settings.followSystemTheme) tr("سیستم", "System") else if (settings.isDarkTheme) tr("تیره", "Dark") else tr("روشن", "Light")
+                                    if (settings.appearanceStyle == NovaAppearanceStyle.CLASSIC_GLASS) tr("گلس سبک", "Classic Glass") else tr("آب زنده", "Living Water")
                                 } else null
                                 SettingsRow(tr(item.fa, item.en), pageIcon(item), value) { pageName = item.name }
                             }
@@ -657,6 +658,15 @@ private fun SettingsSectionContent(
                         }
                     }
                     SettingsSection.THEME -> {
+                        Text(if (isFa) "نوع پوسته" else "Surface style", style = MaterialTheme.typography.titleMedium)
+                        NovaAppearanceStyle.entries.forEach { style ->
+                            Row(Modifier.fillMaxWidth().clickable { stateHolder.setAppearanceStyle(style) }, verticalAlignment = Alignment.CenterVertically) {
+                                RadioButton(selected = settings.appearanceStyle == style, onClick = { stateHolder.setAppearanceStyle(style) })
+                                Text(if (isFa) style.labelFa else style.labelEn)
+                            }
+                        }
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                        Text(if (isFa) "حالت رنگ" else "Color mode", style = MaterialTheme.typography.titleMedium)
                         listOf("system", "light", "dark").forEach { mode ->
                             val current = if (settings.followSystemTheme) "system" else if (settings.isDarkTheme) "dark" else "light"
                             val title = when (mode) {

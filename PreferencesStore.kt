@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
+import com.example.novaaiagent.domain.model.NovaAppearanceStyle
 import com.example.novaaiagent.domain.model.NovaSettingsState
 import com.example.novaaiagent.core.ai.LanguageBridgeMode
 import com.example.novaaiagent.core.ai.ProcessingPowerMode
@@ -107,7 +108,8 @@ class PreferencesStore(context: Context) {
             privacyRedactionEnabled = prefs[KEY_PRIVACY_REDACTION] ?: true,
             activeRole = AgentRolePreset.fromId(prefs[KEY_AGENT_ROLE]),
             followSystemTheme = prefs[KEY_SYSTEM_THEME] ?: false,
-            openAgentOnStart = prefs[KEY_OPEN_AGENT_START] ?: false
+            openAgentOnStart = prefs[KEY_OPEN_AGENT_START] ?: false,
+            appearanceStyle = NovaAppearanceStyle.fromId(prefs[KEY_APPEARANCE_STYLE])
         )
     }
 
@@ -119,6 +121,7 @@ class PreferencesStore(context: Context) {
         dataStore.edit { prefs ->
             prefs[KEY_DARK_THEME] = state.isDarkTheme
             prefs[KEY_SYSTEM_THEME] = state.followSystemTheme
+            prefs[KEY_APPEARANCE_STYLE] = state.appearanceStyle.id
             prefs[KEY_OPEN_AGENT_START] = state.openAgentOnStart
             prefs[KEY_LANGUAGE] = state.language.code
             prefs[KEY_PROVIDER] = state.aiProvider
@@ -150,6 +153,7 @@ class PreferencesStore(context: Context) {
         private val KEY_PROCESSING_POWER = stringPreferencesKey("processing_power_json")
         private val KEY_DARK_THEME = booleanPreferencesKey("is_dark_theme")
         private val KEY_SYSTEM_THEME = booleanPreferencesKey("follow_system_theme")
+        private val KEY_APPEARANCE_STYLE = stringPreferencesKey("appearance_style")
         private val KEY_OPEN_AGENT_START = booleanPreferencesKey("open_agent_on_start")
         private val KEY_LANGUAGE = stringPreferencesKey("language_code")
         private val KEY_PROVIDER = stringPreferencesKey("ai_provider")

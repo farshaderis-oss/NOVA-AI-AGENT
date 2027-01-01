@@ -77,6 +77,7 @@ import com.example.novaaiagent.domain.model.AgentActionKind
 import kotlinx.coroutines.ensureActive
 import com.example.novaaiagent.domain.model.MemoryEntry
 import com.example.novaaiagent.domain.model.MemoryScope
+import com.example.novaaiagent.domain.model.NovaAppearanceStyle
 import com.example.novaaiagent.domain.model.NovaSettingsState
 import com.example.novaaiagent.domain.model.NovaToolItem
 import com.example.novaaiagent.domain.model.RiskLevel
@@ -446,6 +447,11 @@ class NovaStateHolder(
     private val _conversations = MutableStateFlow<List<ConversationSummary>>(emptyList())
     val conversations: StateFlow<List<ConversationSummary>> = _conversations.asStateFlow()
 
+    fun observeConversationMessageMatches(term: String): kotlinx.coroutines.flow.Flow<List<String>> =
+        if (term.isBlank()) kotlinx.coroutines.flow.flowOf(emptyList())
+        else database?.conversationDao()?.observeMessageSearchIds(term.trim())
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
     private val _agentState = MutableStateFlow(AgentTaskState())
     val agentState: StateFlow<AgentTaskState> = _agentState.asStateFlow()
 
@@ -678,6 +684,12 @@ class NovaStateHolder(
     fun setThemeMode(mode: String) {
         require(mode in setOf("system", "light", "dark"))
         _settings.update { it.copy(followSystemTheme = mode == "system", isDarkTheme = if (mode == "system") it.isDarkTheme else mode == "dark") }
+        persistSettings()
+    }
+
+    fun setAppearanceStyle(style: NovaAppearanceStyle) {
+        if (_settings.value.appearanceStyle == style) return
+        _settings.update { it.copy(appearanceStyle = style) }
         persistSettings()
     }
 
