@@ -342,6 +342,17 @@ class NovaStateHolder(
     fun registeredAgentProviders(): List<Pair<String, String>> = providerRegistry?.listAll().orEmpty().map { it.id to it.displayName }
     private fun agentEnabled(id: String): Boolean = providerRegistry?.availability?.isEnabled(id) != false
 
+    val disabledOpenRouterModels: StateFlow<Set<String>> = openRouterProvider?.fallbackManager?.disabledModelIds ?: MutableStateFlow(emptySet<String>())
+
+    fun setOpenRouterModelEnabled(id: String, enabled: Boolean) {
+        val manager = openRouterProvider?.fallbackManager ?: return
+        if (id !in providerModels.value["openrouter"].orEmpty() && manager.entries.value.none { it.id == id }) return
+        if (!manager.setModelEnabled(id, enabled))
+            storageNotice("ذخیره وضعیت مدل ناموفق بود.", "Could not save model state.")
+        if (!enabled && _settings.value.aiProvider == "openrouter" &&
+            (_settings.value.selectedModel == id || !manager.canRouteModel(_settings.value.selectedModel))) stopReply()
+    }
+
     fun setAgentProviderEnabled(id: String, enabled: Boolean) {
         val policy = providerRegistry?.availability ?: return
         if (providerRegistry.get(id) == null) return
@@ -1030,7 +1041,9 @@ class NovaStateHolder(
             _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "ایجنت غیرفعال است." else "Agent is disabled."
             return
         }
+        if (_modelFetchInProgress.value != null) return
         val discovery = if (isNative) provider else OpenAiCompatibleProvider.discoveryPreview(baseUrl.trim())
+        val savedOpenRouterKey = providerId == "openrouter" && apiKey.trim().isNotBlank() && apiKey.trim() == activeKeyForProvider(providerId)
         _modelFetchInProgress.value = providerId
         _connectionStatus.value = ConnectionStatus.TESTING
         _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "در حال دریافت مدل‌های موجود…" else "Fetching available models…"
@@ -1043,7 +1056,9 @@ class NovaStateHolder(
                             _connectionStatus.value = ConnectionStatus.ERROR
                             _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "این سرویس مدل قابل انتخابی برنگرداند." else "The provider returned no selectable models."
                         } else {
+                            if (providerId == "openrouter" && !agentEnabled(providerId)) return@launch
                             _providerModels.update { it + (providerId to models) }
+                            if (savedOpenRouterKey && apiKey.trim() == activeKeyForProvider(providerId)) setProviderConnectionStatus(providerId, ProviderConnectionStatus.CONNECTED)
                             _connectionStatus.value = ConnectionStatus.CONNECTED
                             _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "${models.size} مدل پیدا شد؛ برای انتخاب روی مدل بزنید." else "Found ${models.size} models. Tap one to select it."
                         }
@@ -1051,6 +1066,8 @@ class NovaStateHolder(
                     is AiResult.Failure -> {
                         _connectionStatus.value = ConnectionStatus.ERROR
                         _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) result.messageFa else result.messageEn
+                        if (savedOpenRouterKey && apiKey.trim() == activeKeyForProvider(providerId) && agentEnabled(providerId))
+                            setProviderConnectionStatus(providerId, ProviderErrorClassifier.classify(result.code).status)
                     }
                 }
             } finally {
@@ -1065,6 +1082,11 @@ class NovaStateHolder(
         modelId: String,
         apiKey: String
     ): Boolean {
+        if (providerId == "openrouter" && (!agentEnabled(providerId) || openRouterProvider?.fallbackManager?.canRouteModel(modelId.ifBlank { "openrouter/free" }) != true)) {
+            _connectionStatus.value = ConnectionStatus.ERROR
+            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "ارائه‌دهنده یا مدل انتخابی غیرفعال یا محدود است؛ ابتدا مسیر مجاز را فعال کنید." else "The provider or selected route is disabled or restricted. Enable an eligible route first."
+            return false
+        }
         val isEndpointProvider = providerId != "openrouter" && providerId != "gemini" && providerId != "anthropic" && providerId != "local_mediapipe"
         if (isEndpointProvider && !OpenAiCompatibleProvider.isValidBaseUrl(baseUrl)) {
             _connectionStatus.value = ConnectionStatus.ERROR
@@ -1113,6 +1135,7 @@ class NovaStateHolder(
             it.copy(
                 aiProvider = providerId,
                 selectedModel = normalizedModel,
+                openRouterModel = if (providerId == "openrouter") normalizedModel else it.openRouterModel,
                 localServerBaseUrl = if (isLocalServer) baseUrl.trim() else it.localServerBaseUrl,
                 localServerModel = if (isLocalServer) normalizedModel else it.localServerModel,
                 apiConfigured = effectiveConfigured

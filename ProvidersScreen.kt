@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import com.example.novaaiagent.ui.components.NovaGlassButton as Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Switch
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import com.example.novaaiagent.ui.components.NovaGlassIconButton as IconButton
@@ -51,6 +54,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.core.ai.ProviderAuthKind
+import com.example.novaaiagent.core.ai.OpenRouterModelCatalog
+import com.example.novaaiagent.core.ai.OpenRouterModelFilter
 import com.example.novaaiagent.core.ai.ProviderCatalog
 import com.example.novaaiagent.core.ai.ProviderCatalogEntry
 import com.example.novaaiagent.core.ai.ProviderConnectionStatus
@@ -74,6 +79,8 @@ fun ProvidersScreen(
     val providerConfigs by stateHolder.providerConfigs.collectAsStateWithLifecycle()
     val providerModels by stateHolder.providerModels.collectAsStateWithLifecycle()
     val modelFetchInProgress by stateHolder.modelFetchInProgress.collectAsStateWithLifecycle()
+    val disabledAgentProviders by stateHolder.disabledAgentProviders.collectAsStateWithLifecycle()
+    val disabledOpenRouterModels by stateHolder.disabledOpenRouterModels.collectAsStateWithLifecycle()
 
     var selectedEntry by remember { mutableStateOf<ProviderCatalogEntry?>(null) }
     var showAddCustom by remember { mutableStateOf(false) }
@@ -190,12 +197,13 @@ fun ProvidersScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
                                         text = when {
+                                            entry.id == "openrouter" && entry.id in disabledAgentProviders -> if (isFa) "غیرفعال" else "Disabled"
                                             isCurrent -> if (isFa) "فعلی" else "Current"
                                             hasKey -> if (isFa) "کلید ذخیره شده" else "Key saved"
                                             else -> if (isFa) "تنظیم" else "Set up"
                                         },
                                         style = MaterialTheme.typography.bodyMedium,
-                                        color = if (isCurrent) NovaGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (isCurrent && !(entry.id == "openrouter" && entry.id in disabledAgentProviders)) NovaGreen else MaterialTheme.colorScheme.onSurfaceVariant,
                                         fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal
                                     )
                                     Spacer(Modifier.width(4.dp))
@@ -223,6 +231,8 @@ fun ProvidersScreen(
 
     selectedEntry?.let { entry ->
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val isOpenRouter = entry.id == "openrouter"
+        val providerEnabled = entry.id !in disabledAgentProviders
         var apiKeyInput by remember(entry.id) { mutableStateOf(stateHolder.getProviderKey(entry.id).orEmpty()) }
         var baseUrlInput by remember(entry.id) {
             val saved = providerConfigs[entry.id]?.baseUrl ?: entry.defaultBaseUrl
@@ -230,22 +240,27 @@ fun ProvidersScreen(
         }
         var modelInput by remember(entry.id) {
             val saved = providerConfigs[entry.id]?.modelId
-                ?: if (settings.aiProvider == entry.id) settings.selectedModel else entry.defaultModel
+                ?: if (settings.aiProvider == entry.id) settings.selectedModel else if (isOpenRouter) settings.openRouterModel else entry.defaultModel
             mutableStateOf(saved)
         }
         var showFeedback by remember(entry.id) { mutableStateOf(false) }
         var modelSearch by remember(entry.id) { mutableStateOf("") }
+        var modelFilter by remember(entry.id) { mutableStateOf(OpenRouterModelFilter.FREE) }
+        val openRouterRouteAllowed = modelInput.trim() !in disabledOpenRouterModels &&
+            (modelInput.trim() != "openrouter/free" || disabledOpenRouterModels.none { it != "openrouter/free" })
 
         ModalBottomSheet(
             modifier = Modifier.novaWaterPanel(seed = 32, contrast = true),
-            containerColor = androidx.compose.ui.graphics.Color.Transparent,
-            scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.12f),
+            containerColor = if (isOpenRouter) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = if (isOpenRouter) 0.38f else 0.12f),
             onDismissRequest = { selectedEntry = null },
             sheetState = sheetState
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (isOpenRouter) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -261,6 +276,12 @@ fun ProvidersScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
+                if (isOpenRouter) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (providerEnabled) { if (isFa) "OpenRouter فعال" else "OpenRouter enabled" } else { if (isFa) "OpenRouter غیرفعال" else "OpenRouter disabled" }, modifier = Modifier.weight(1f))
+                        Switch(checked = providerEnabled, onCheckedChange = { stateHolder.setAgentProviderEnabled(entry.id, it) })
+                    }
+                }
                 OutlinedTextField(
                     value = baseUrlInput,
                     onValueChange = { baseUrlInput = it },
@@ -280,7 +301,7 @@ fun ProvidersScreen(
                         showFeedback = true
                         stateHolder.fetchProviderModels(entry.id, baseUrlInput.trim(), apiKeyInput.trim())
                     },
-                    enabled = modelFetchInProgress != entry.id,
+                    enabled = modelFetchInProgress == null && (!isOpenRouter || providerEnabled),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     if (modelFetchInProgress == entry.id) {
@@ -297,6 +318,35 @@ fun ProvidersScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (isOpenRouter) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FilterChip(selected = modelFilter == OpenRouterModelFilter.FREE, onClick = { modelFilter = OpenRouterModelFilter.FREE }, label = { Text(if (isFa) "رایگان" else "Free") })
+                            FilterChip(selected = modelFilter == OpenRouterModelFilter.POTENTIALLY_PAID, onClick = { modelFilter = OpenRouterModelFilter.POTENTIALLY_PAID }, label = { Text(if (isFa) "احتمال هزینه" else "May cost") })
+                            FilterChip(selected = modelFilter == OpenRouterModelFilter.ALL, onClick = { modelFilter = OpenRouterModelFilter.ALL }, label = { Text(if (isFa) "همه" else "All") })
+                        }
+                        val matching = remember(models, modelSearch, modelFilter) { OpenRouterModelCatalog.filter(models, modelSearch, modelFilter) }
+                        Text(if (isFa) "${matching.size} مدل" else "${matching.size} models", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            items(matching, key = { it }) { model ->
+                                val enabled = model !in disabledOpenRouterModels
+                                val routeAllowed = enabled && (model != "openrouter/free" || disabledOpenRouterModels.none { it != "openrouter/free" })
+                                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f).clickable(enabled = providerEnabled && routeAllowed) { modelInput = model }.padding(vertical = 6.dp)) {
+                                        Text(if (model == modelInput) "✓  $model" else model, style = MaterialTheme.typography.bodyMedium, color = if (model == modelInput) NovaGreen else MaterialTheme.colorScheme.onSurface)
+                                        Text(when {
+                                            !enabled -> if (isFa) "غیرفعال" else "Disabled"
+                                            !routeAllowed -> if (isFa) "محدود با توجه به مدل‌های مستثنا" else "Restricted by exclusions"
+                                            !providerEnabled -> if (isFa) "سرویس غیرفعال" else "Provider disabled"
+                                            OpenRouterModelCatalog.isFree(model) -> if (isFa) "رایگان • مجاز" else "Free • Allowed"
+                                            else -> if (isFa) "احتمال هزینه • مجاز" else "May cost • Allowed"
+                                        }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Switch(checked = enabled, onCheckedChange = { stateHolder.setOpenRouterModelEnabled(model, it) })
+                                }
+                            }
+                            if (matching.isEmpty()) item { Text(if (isFa) "مدلی با این فیلتر پیدا نشد." else "No matching models.", style = MaterialTheme.typography.bodySmall) }
+                        }
+                    } else {
                     val matchingModels = models.filter { it.contains(modelSearch.trim(), ignoreCase = true) }.take(50)
                     Column(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
@@ -321,6 +371,13 @@ fun ProvidersScreen(
                             )
                         }
                     }
+                    }
+                }
+                if (isOpenRouter && !OpenRouterModelCatalog.isFree(modelInput.trim())) {
+                    Text(if (isFa) "مدل انتخابی ممکن است هزینه داشته باشد." else "The selected model may incur usage charges.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if (isOpenRouter && !openRouterRouteAllowed) {
+                    Text(if (isFa) "مسیر انتخابی غیرفعال یا محدود است؛ مدل مجاز دیگری انتخاب کنید." else "Selected route is disabled or restricted. Choose an allowed model.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
                 OutlinedTextField(
                     value = apiKeyInput,
@@ -353,7 +410,7 @@ fun ProvidersScreen(
                     ProviderConnectionStatus.UNKNOWN_ERROR -> if (isFa) "خطای نامشخص" else "Unknown error"
                 }
                 Text(
-                    text = liveStatusLabel,
+                    text = if (isOpenRouter && !providerEnabled) { if (isFa) "سرویس غیرفعال است" else "Provider disabled" } else liveStatusLabel,
                     style = MaterialTheme.typography.labelLarge,
                     color = if (liveStatus == ProviderConnectionStatus.CONNECTED) NovaGreen else MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -372,7 +429,9 @@ fun ProvidersScreen(
                     OutlinedButton(
                         onClick = {
                             showFeedback = true
-                            if (stateHolder.configureAndSelectProvider(
+                            if (isOpenRouter) {
+                                stateHolder.fetchProviderModels(entry.id, baseUrlInput.trim(), apiKeyInput.trim())
+                            } else if (stateHolder.configureAndSelectProvider(
                                 providerId = entry.id,
                                 baseUrl = baseUrlInput.trim(),
                                 modelId = modelInput.trim().ifEmpty { entry.defaultModel },
@@ -381,9 +440,10 @@ fun ProvidersScreen(
                                 stateHolder.testApiConnection()
                             }
                         },
+                        enabled = !isOpenRouter || (providerEnabled && modelFetchInProgress == null),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(if (isFa) "تست اتصال" else "Test")
+                        Text(if (isFa) "تست اتصال" else "Test", color = if (isOpenRouter) MaterialTheme.colorScheme.onSurface else androidx.compose.material3.LocalContentColor.current)
                     }
                     Button(
                         onClick = {
@@ -395,9 +455,10 @@ fun ProvidersScreen(
                                 apiKey = apiKeyInput.trim()
                             )) selectedEntry = null
                         },
+                        enabled = !isOpenRouter || (providerEnabled && openRouterRouteAllowed && modelInput.isNotBlank() && modelFetchInProgress == null),
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(if (isFa) "ذخیره و فعال‌سازی" else "Save & Use")
+                        Text(if (isFa) "ذخیره و فعال‌سازی" else "Save & Use", color = if (isOpenRouter) MaterialTheme.colorScheme.onSurface else androidx.compose.material3.LocalContentColor.current)
                     }
                 }
             }

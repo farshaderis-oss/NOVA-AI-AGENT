@@ -180,3 +180,37 @@ class AgentAvailabilityRegressionTest {
         assertEquals(listOf(model), restored.getAvailableCandidates(model))
     }
 }
+
+
+class OpenRouterModelManagementTest {
+    @Test fun catalogFiltersAllDiscoveredModelsWithoutTopFiftyCap() {
+        val paid = (1..455).map { "vendor/model-$it" }
+        val free = listOf("openrouter/free", "vendor/example:free")
+        val models = paid + free + free
+        assertEquals(free, com.example.novaaiagent.core.ai.OpenRouterModelCatalog.filter(models, "", com.example.novaaiagent.core.ai.OpenRouterModelFilter.FREE))
+        assertEquals(455, com.example.novaaiagent.core.ai.OpenRouterModelCatalog.filter(models, "", com.example.novaaiagent.core.ai.OpenRouterModelFilter.POTENTIALLY_PAID).size)
+        assertEquals(457, com.example.novaaiagent.core.ai.OpenRouterModelCatalog.filter(models, "", com.example.novaaiagent.core.ai.OpenRouterModelFilter.ALL).size)
+        assertEquals(listOf("vendor/model-455"), com.example.novaaiagent.core.ai.OpenRouterModelCatalog.filter(models, " MODEL-455 ", com.example.novaaiagent.core.ai.OpenRouterModelFilter.ALL))
+    }
+
+    @Test fun catalogOptOutDoesNotEnrollPaidModelInAutomaticFailover() {
+        val paid = "vendor/paid"
+        val free = "vendor/free:free"
+        var saved = emptySet<String>()
+        val manager = com.example.novaaiagent.core.ai.FallbackChainManager(
+            listOf(com.example.novaaiagent.core.ai.FallbackModelEntry(free, "Free")),
+            persistDisabledModelIds = { saved = it; true }
+        )
+        assertTrue(manager.setModelEnabled(paid, false))
+        assertTrue(paid in manager.disabledModelIds.value)
+        assertFalse(paid in manager.getAvailableCandidates(paid))
+        val restored = com.example.novaaiagent.core.ai.FallbackChainManager(
+            listOf(com.example.novaaiagent.core.ai.FallbackModelEntry(free, "Free")),
+            initialDisabledModelIds = saved
+        )
+        assertFalse(restored.canRouteModel(paid))
+        assertTrue(restored.setModelEnabled(paid, true))
+        assertFalse(paid in restored.getAvailableCandidates())
+        assertEquals(paid, restored.getAvailableCandidates(paid).first())
+    }
+}

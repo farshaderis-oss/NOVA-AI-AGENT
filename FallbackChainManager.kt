@@ -19,6 +19,7 @@ class FallbackChainManager(
     persistDisabledModelIds: (Set<String>) -> Boolean = { true }
 ) {
     private val availability = AgentAvailabilityPolicy(initialDisabledModelIds + initialModels.filterNot { it.enabled }.map { it.id }, persistDisabledModelIds)
+    val disabledModelIds: StateFlow<Set<String>> = availability.disabled
     fun isModelEnabled(id: String): Boolean = availability.isEnabled(id)
     // The upstream auto-router cannot guarantee exclusions for individual models.
     fun canRouteModel(id: String): Boolean = isModelEnabled(id) &&
@@ -89,7 +90,14 @@ class FallbackChainManager(
     @Synchronized
     fun toggleEnabled(modelId: String): Boolean {
         if (_entries.value.none { it.id == modelId }) return false
-        val saved = availability.setEnabled(modelId, !isModelEnabled(modelId))
+        return setModelEnabled(modelId, !isModelEnabled(modelId))
+    }
+
+    /** Applies to any discovered ID, without adding it to the automatic free failover chain. */
+    @Synchronized
+    fun setModelEnabled(modelId: String, enabled: Boolean): Boolean {
+        if (modelId.isBlank()) return false
+        val saved = availability.setEnabled(modelId, enabled)
         _entries.update { list -> list.map { if (it.id == modelId) it.copy(enabled = isModelEnabled(modelId)) else it } }
         return saved
     }
@@ -162,4 +170,20 @@ class FallbackChainManager(
             FallbackModelEntry("openrouter/free", "OpenRouter Free Auto-Router (Fallback)")
         )
     }
+}
+
+
+/** Only published free routes are guaranteed free; other IDs may incur usage fees. */
+enum class OpenRouterModelFilter { FREE, POTENTIALLY_PAID, ALL }
+
+object OpenRouterModelCatalog {
+    fun isFree(id: String): Boolean = OpenRouterProvider.isFreeTextRoute(id)
+    fun filter(ids: List<String>, query: String, filter: OpenRouterModelFilter): List<String> =
+        ids.asSequence().filter { it.isNotBlank() }.distinct()
+            .filter { it.contains(query.trim(), ignoreCase = true) }
+            .filter { id -> when (filter) {
+                OpenRouterModelFilter.FREE -> isFree(id)
+                OpenRouterModelFilter.POTENTIALLY_PAID -> !isFree(id)
+                OpenRouterModelFilter.ALL -> true
+            } }.sortedWith(compareBy<String> { it != "openrouter/free" }.thenBy { it }).toList()
 }
