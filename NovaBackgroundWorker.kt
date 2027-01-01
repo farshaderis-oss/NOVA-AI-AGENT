@@ -16,6 +16,7 @@ import androidx.room.withTransaction
 import com.example.novaaiagent.NovaApp
 import com.example.novaaiagent.agent.BackgroundAgentPolicy
 import com.example.novaaiagent.agent.BackgroundAnalysisPolicy
+import com.example.novaaiagent.agent.AgentMissionPlanner
 import com.example.novaaiagent.agent.VerifiedArithmetic
 import com.example.novaaiagent.agent.ResultValidator
 import com.example.novaaiagent.agent.VerifiedToolRecovery
@@ -106,26 +107,71 @@ class NovaBackgroundWorker(
             val initiator = db.messageDao().findInitiatingMessage(requestId, conversationId) ?: return Result.failure()
             val prompt = BackgroundAnalysisPolicy.prompt(initiator.text)
             if (prompt == null || initiator.attachmentLabel != null || initiator.replyToMessageId != null) return Result.failure()
-            val verified = VerifiedArithmetic.answer(prompt)
-            if (verified != null) return finish(verified, true)
             val engine = app.localInferenceEngine
-            if (!engine.resumeBackgroundModel(modelName, modelPath)) {
-                return if (BackgroundAnalysisPolicy.retryAllowed(runAttemptCount)) Result.retry() else finish(unavailable, false)
+            suspend fun generateAnswer(task: String): String? {
+                if (!authorized()) return null
+                VerifiedArithmetic.answer(task)?.let { return it }
+                if (!engine.resumeBackgroundModel(modelName, modelPath) || !authorized()) return null
+                val instruction = if (fa) "به فارسی تحلیل کن؛ تنها متن پاسخ تولید کن. ادعای بازدید از وب، خواندن فایل یا اجرای عملیات نکن. اگر داده کافی نیست آن را صریح بیان کن."
+                    else "Analyze using only the supplied text. Do not claim to have accessed the web, files or tools. Explicitly state any missing evidence."
+                val answer = withTimeoutOrNull(120_000L) {
+                    engine.generateSupplemental(modelName, instruction + "\nREQUEST DATA:\n" + task, expectedPath = modelPath).getOrNull()
+                }
+                coroutineContext.ensureActive()
+                if (!authorized() || answer == null || !BackgroundAnalysisPolicy.usable(answer)) return null
+                val qualifier = if (fa) "\n\nتحلیل آفلاین متنی؛ اطلاعات بیرونی مستقلاً تأیید نشده و هیچ ابزار یا عملیات خارجی اجرا نشده است."
+                    else "\n\nOffline text analysis; external facts were not independently verified, and no external tools or actions were executed."
+                return answer + qualifier
             }
+
+            if (AgentMissionPlanner.isExplicit(prompt)) {
+                val parts = AgentMissionPlanner.plan(prompt) ?: return finish(
+                    if (fa) "تحلیل چندمرحله‌ای نیازمند ۲ تا ۳ زیرکار مستقل شماره‌دار است."
+                    else "Multi-step analysis requires two or three independent numbered subtasks.", false)
+                var completed = 0
+                for ((index, task) in parts.withIndex()) {
+                    coroutineContext.ensureActive()
+                    if (!authorized()) return Result.failure()
+                    val partId = BackgroundAnalysisPolicy.partResponseId(requestId, index)
+                    if (db.messageDao().belongsToConversation(partId, conversationId)) {
+                        completed++
+                        continue
+                    }
+                    val answer = generateAnswer(task)
+                    if (!authorized()) return Result.failure()
+                    if (answer == null) {
+                        if (BackgroundAnalysisPolicy.retryAllowed(runAttemptCount)) return Result.retry()
+                        val partial = if (fa) "فقط $completed از ${parts.size} زیرکار پایان یافت. " else
+                            "Only $completed of ${parts.size} subtasks finished. "
+                        return finish(partial + unavailable, false)
+                    }
+                    val timestamp = System.currentTimeMillis()
+                    // Each completed subtask is a checkpoint in the original chat; the next
+                    // WorkManager attempt reads it and never repeats that completed subtask.
+                    val saved = db.withTransaction {
+                        if (app.securityGuard.isEmergencyStopped() ||
+                            !db.messageDao().belongsToConversation(requestId, conversationId)) false
+                        else {
+                            if (!db.messageDao().belongsToConversation(partId, conversationId)) {
+                                val label = if (fa) "زیرکار ${index + 1} از ${parts.size}" else "Subtask ${index + 1} of ${parts.size}"
+                                db.messageDao().upsert(MessageEntity(partId, conversationId, false, label + "\n" + answer,
+                                    SimpleDateFormat("HH:mm", Locale.US).format(Date(timestamp)), createdAtMillis = timestamp))
+                            }
+                            true
+                        }
+                    }
+                    if (!saved) return Result.failure()
+                    completed++
+                }
+                return finish(if (fa) "پاسخ متنی هر $completed زیرکار در همین گفتگو ذخیره شد."
+                    else "Text responses for all $completed subtasks were saved in this conversation.", true)
+            }
+
+            val answer = generateAnswer(prompt)
             if (!authorized()) return Result.failure()
-            val instruction = if (fa) "به فارسی تحلیل کن؛ تنها متن پاسخ تولید کن. ادعای بازدید از وب، خواندن فایل یا اجرای عملیات نکن. اگر داده کافی نیست آن را صریح بیان کن."
-                else "Analyze using only the supplied text. Do not claim to have accessed the web, files or tools. Explicitly state any missing evidence."
-            val answer = withTimeoutOrNull(120_000L) {
-                engine.generateSupplemental(modelName, instruction + "\nREQUEST DATA:\n" + prompt, expectedPath = modelPath).getOrNull()
-            }
-            coroutineContext.ensureActive()
-            if (!authorized()) return Result.failure()
-            if (answer == null || !BackgroundAnalysisPolicy.usable(answer)) {
-                return if (BackgroundAnalysisPolicy.retryAllowed(runAttemptCount)) Result.retry() else finish(unavailable, false)
-            }
-            val qualifier = if (fa) "\n\nتحلیل آفلاین متنی؛ اطلاعات بیرونی مستقلاً تأیید نشده و هیچ ابزار یا عملیات خارجی اجرا نشده است."
-                else "\n\nOffline text analysis; external facts were not independently verified, and no external tools or actions were executed."
-            finish(answer + qualifier, true)
+            if (answer == null) return if (BackgroundAnalysisPolicy.retryAllowed(runAttemptCount)) Result.retry()
+                else finish(unavailable, false)
+            finish(answer, true)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {

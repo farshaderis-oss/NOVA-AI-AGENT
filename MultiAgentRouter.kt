@@ -302,7 +302,7 @@ object IntelligentAgentEngine {
             .any { normalized.startsWith(it) }
     }
 
-    private fun usable(reply: AiResponse): Boolean {
+    internal fun usable(reply: AiResponse): Boolean {
         val text = reply.text.trim()
         if (text.isEmpty() || reply.model.isBlank() || abstained(text) || LocalInferenceProvider.hasSetupNotice(text) ||
             text.startsWith("نتوانستم پاسخ روشنی") || text.startsWith("I couldn't produce a clear answer")) return false
@@ -396,6 +396,7 @@ object BackgroundAnalysisPolicy {
         return text.takeIf { it.length in 3..1200 && !RiskPolicyEngine.containsPolicyOverrideAttempt(it) }
     }
     fun retryAllowed(attempt: Int): Boolean = attempt in 0..2
+    fun partResponseId(requestId: String, index: Int): String = "a-bg-part-$requestId-$index"
     fun usable(text: String): Boolean {
         if (text.isBlank() || text.length > 12_000 || LocalInferenceProvider.hasSetupNotice(text)) return false
         val sentences = text.split(Regex("[.!?؟\\n]+")).map { it.trim() }.filter { it.length >= 12 }
@@ -434,5 +435,102 @@ object AgentAccuracyProbe {
             samples += if (normalized == expected) 0L else -1L
         }
         return AgentAccuracyReport(true, samples.toList(), tokens)
+    }
+}
+
+/** Independent subtasks only. Dependency chains and action plans require a different contract. */
+object AgentMissionPlanner {
+    private val prefix = Regex("^(?:تحلیل چند[‌ ]?مرحله[‌ ]?ای|multi-step analysis)\\s*:\\s*", RegexOption.IGNORE_CASE)
+    private val item = Regex("^(?:[1-3۱-۳١-٣][.)]|[-•])\\s+")
+    private val dependency = Regex("مرحله قبلی?|نتیجه قبلی|پاسخ قبلی|previous step|prior result|above answer",
+        RegexOption.IGNORE_CASE)
+
+    private fun cleaned(raw: String) = IntelligentAgentEngine.handoffPrompt(raw.trim()).trim()
+    fun isExplicit(raw: String): Boolean = prefix.containsMatchIn(cleaned(raw))
+    fun plan(raw: String): List<String>? {
+        val input = cleaned(raw)
+        if (input.length > 1450 || !isExplicit(raw)) return null
+        val lines = input.replaceFirst(prefix, "").lines().map { it.trim() }.filter { it.isNotBlank() }
+        if (lines.size !in 2..3 || lines.any { !item.containsMatchIn(it) }) return null
+        val tasks = lines.map { it.replaceFirst(item, "").trim() }
+        if (tasks.distinct().size != tasks.size || tasks.any {
+            it.length !in 3..450 || dependency.containsMatchIn(it) || RiskPolicyEngine.containsPolicyOverrideAttempt(it)
+        }) return null
+        return tasks
+    }
+}
+data class MissionTextStep(val index: Int, val execution: AgentTextExecution)
+data class MissionTextReport(val requested: Int, val steps: List<MissionTextStep>) {
+    val answered: Int get() = steps.count { step ->
+        val result = step.execution.result
+        result is AiResult.Success && IntelligentAgentEngine.usable(result.data)
+    }
+    val tokens: Int get() = steps.sumOf {
+        when (val result = it.execution.result) {
+            is AiResult.Success -> result.data.usage.totalTokens.coerceAtLeast(0).toLong()
+            is AiResult.Failure -> 0L
+        }
+    }.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    fun format(isFa: Boolean): String {
+        val header = if (isFa) "پاسخ متنی برای $answered از $requested زیرکار آماده شد."
+            else "Text answers prepared for $answered of $requested subtasks."
+        val body = steps.joinToString("\n\n") { step ->
+            val execution = step.execution
+            val result = execution.result
+            val answer = when (result) {
+                is AiResult.Success -> IndependentAnswerReview.qualify(result.data.text, execution.review, isFa, execution.reviewNote)
+                is AiResult.Failure -> if (isFa) result.messageFa else result.messageEn
+            }
+            val label = if (isFa) "زیرکار ${step.index + 1}" else "Subtask ${step.index + 1}"
+            "$label • ${execution.providerId}\n$answer"
+        }
+        val caveat = if (isFa) "این گزارش فقط متنی است؛ هیچ عملیات سیستمی یا وب اجرا نشده و ادعاهای بیرونی قطعی تأیید نشده‌اند."
+            else "This is a text-only report. No device or web actions were executed; external claims have not been conclusively verified."
+        return listOf(header, body, caveat).filter { it.isNotBlank() }.joinToString("\n\n")
+    }
+}
+
+/** Sequential orchestration: each independent subtask is allowed one eligible fallback.
+ * Earlier generated outputs are never forwarded or executed. */
+object AgentMissionEngine {
+    suspend fun execute(
+        parts: List<String>,
+        local: AgentTextTarget,
+        online: AgentTextTarget?,
+        allowOnline: Boolean,
+        performance: Map<String, List<Long>> = emptyMap(),
+        onStep: (Int, String) -> Unit = { _, _ -> },
+        stillAuthorized: () -> Boolean = { true },
+        onObservation: (String, Long) -> Unit = { _, _ -> },
+        totalTimeoutMillis: Long = 100_000L,
+        attemptTimeoutMillis: Long = 25_000L
+    ): MissionTextReport {
+        val direct = local.reviewGenerate
+        if (!local.onDevice || direct == null || parts.size !in 2..3) return MissionTextReport(parts.size, emptyList())
+        val primary = local.copy(generate = direct)
+        val alternate = online?.takeIf { !it.onDevice && allowOnline }
+        val completed = mutableListOf<MissionTextStep>()
+        var scores = performance
+        withTimeoutOrNull(totalTimeoutMillis.coerceAtLeast(1L)) {
+            for ((index, task) in parts.withIndex()) {
+                if (!stillAuthorized() || task.length !in 3..450 || RiskPolicyEngine.containsPolicyOverrideAttempt(task)) break
+                val request = AiRequest(primary.model,
+                    "Answer this independent text subtask in its language. Do not claim to have operated external tools. Flag missing facts.",
+                    emptyList(), task)
+                val report = IntelligentAgentEngine.execute(primary, alternate, request,
+                    allowOnlineHandoff = allowOnline, timeoutMillis = attemptTimeoutMillis,
+                    reviewComplexAnswers = true, reviewTimeoutMillis = 10_000L,
+                    performance = scores, onAttempt = { _, model ->
+                        if (!stillAuthorized()) throw CancellationException("Mission cancelled")
+                        onStep(index, model)
+                    },
+                    onObservation = { key, sample ->
+                        scores = AgentPerformance.record(scores, key, sample)
+                        onObservation(key, sample)
+                    })
+                completed += MissionTextStep(index, report)
+            }
+        }
+        return MissionTextReport(parts.size, completed.toList())
     }
 }

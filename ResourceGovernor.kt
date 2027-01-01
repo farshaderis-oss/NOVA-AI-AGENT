@@ -64,7 +64,12 @@ class ResourceGovernor(context: Context) {
 object SupplementalInferencePolicy {
     fun allowed(availableRamMb: Long, batteryPercent: Int, charging: Boolean,
                 thermalLabel: String, lowMemory: Boolean, powerSave: Boolean): Boolean =
-        availableRamMb >= 768L && !lowMemory && !powerSave &&
+        availableRamMb >= 900L && !lowMemory && !powerSave &&
             (charging || batteryPercent >= 20) &&
             thermalLabel in setOf("Normal", "Light", "Moderate", "Unavailable")
+
+    fun allowed(snapshot: ResourceSnapshot, lowMemory: Boolean, powerSave: Boolean): Boolean =
+        allowed(snapshot.availableRamMb, snapshot.batteryPercent, snapshot.isCharging,
+            snapshot.thermalStatusLabel, lowMemory, powerSave) &&
+            AdaptiveResourcePolicy.evaluate(snapshot).pressure != ResourcePressure.CRITICAL
 }

@@ -690,9 +690,7 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
                 (appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
                 val power = appContext.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
                 if (resourceSnapshot.availableRamMb < modelSizeMb + 1024L ||
-                    !SupplementalInferencePolicy.allowed(resourceSnapshot.availableRamMb,
-                        resourceSnapshot.batteryPercent, resourceSnapshot.isCharging, resourceSnapshot.thermalStatusLabel,
-                        memory.lowMemory, power.isPowerSaveMode)) return@withLock false
+                    !SupplementalInferencePolicy.allowed(resourceSnapshot, memory.lowMemory, power.isPowerSaveMode)) return@withLock false
             }
             if (modelSizeMb >= 1024L && !resourceBudget.allowHeavyOfflineModel) {
                 _status.value = _status.value.copy(
@@ -840,8 +838,7 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
             val power = appContext.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
             if (engine == null || _status.value.loadedModelName != expectedModel || _status.value.isBusy ||
                 (expectedPath != null && _status.value.loadedModelPath != expectedPath) ||
-                !SupplementalInferencePolicy.allowed(resource.availableRamMb, resource.batteryPercent,
-                    resource.isCharging, resource.thermalStatusLabel, memory.lowMemory, power.isPowerSaveMode)) {
+                !SupplementalInferencePolicy.allowed(resource, memory.lowMemory, power.isPowerSaveMode)) {
                 return@withContext Result.failure(IllegalStateException("Supplemental inference deferred."))
             }
             currentCoroutineContext().ensureActive()

@@ -9,7 +9,10 @@ import com.example.novaaiagent.agent.AgentPerformance
 import com.example.novaaiagent.agent.VerifiedArithmetic
 import com.example.novaaiagent.agent.BackgroundAnalysisPolicy
 import com.example.novaaiagent.agent.AgentAccuracyProbe
+import com.example.novaaiagent.agent.AgentMissionPlanner
+import com.example.novaaiagent.agent.AgentMissionEngine
 import com.example.novaaiagent.platform.localai.SupplementalInferencePolicy
+import com.example.novaaiagent.platform.localai.ResourceSnapshot
 import com.example.novaaiagent.agent.AgentReview
 import com.example.novaaiagent.agent.IndependentAnswerReview
 import com.example.novaaiagent.core.ai.AiMessage
@@ -18,6 +21,10 @@ import com.example.novaaiagent.core.ai.AiResponse
 import com.example.novaaiagent.core.ai.AiResult
 import com.example.novaaiagent.core.ai.AiUsage
 import com.example.novaaiagent.core.ai.OpenRouterProvider
+import com.example.novaaiagent.core.security.SecurityGuard
+import com.example.novaaiagent.core.security.GuardDecision
+import com.example.novaaiagent.core.security.EmergencyCommand
+import com.example.novaaiagent.domain.model.RiskLevel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -299,5 +306,79 @@ class Test_MultiAgentRouter {
         assertTrue(!OpenRouterProvider.isFreeTextRoute("vendor/model"))
         assertTrue(!OpenRouterProvider.isFreeTextRoute("model:free"))
         assertTrue(!OpenRouterProvider.isFreeTextRoute("vendor/ model:free"))
+    }
+
+    @Test fun missionPlannerAcceptsIndependentNumberedSubtasksAndRejectsDependencies() {
+        assertEquals(listOf("2+2", "Explain Kotlin"), AgentMissionPlanner.plan(
+            "multi-step analysis:\n1. 2+2\n2. Explain Kotlin"))
+        assertEquals(listOf("۲+۲", "مقایسه دو روش"), AgentMissionPlanner.plan(
+            "تحلیل چندمرحله‌ای:\n۱. ۲+۲\n۲. مقایسه دو روش"))
+        assertEquals(null, AgentMissionPlanner.plan("multi-step analysis:\n1. first\n2. use previous step"))
+        assertEquals(null, AgentMissionPlanner.plan("multi-step analysis:\n1. first\n2. first"))
+        assertEquals(null, AgentMissionPlanner.plan("multi-step analysis:\n1. first\n2. second\n3. third\n- fourth"))
+        assertTrue(BackgroundAnalysisPolicy.partResponseId("request", 0) != BackgroundAnalysisPolicy.partResponseId("request", 1))
+        assertEquals("a-bg-part-request-0", BackgroundAnalysisPolicy.partResponseId("request", 0))
+    }
+
+    @Test fun missionSeparatesSubtasksAndHandsOffOnlyUnansweredTextWithConsent() = runTest {
+        var localCalls = 0
+        var cloudCalls = 0
+        val local = AgentTextTarget("local", "loaded", true, reviewGenerate = {
+            localCalls++
+            assertEquals("Explain Kotlin", it.userPrompt)
+            AiResult.Success(AiResponse("I don't know.", "loaded", AiUsage()))
+        }) { throw AssertionError("Ordinary local tool path must not run") }
+        val online = AgentTextTarget("online", "remote", false) {
+            cloudCalls++
+            assertEquals("Explain Kotlin", it.userPrompt)
+            assertTrue(it.history.isEmpty())
+            success("remote")
+        }
+        val parts = listOf("2+2", "Explain Kotlin")
+        val privateReport = AgentMissionEngine.execute(parts, local, online, allowOnline = false)
+        assertEquals(1, privateReport.answered)
+        assertEquals(0, cloudCalls)
+        val allowed = AgentMissionEngine.execute(parts, local, online, allowOnline = true)
+        assertEquals(2, allowed.answered)
+        assertEquals(2, localCalls)
+        assertEquals(1, cloudCalls)
+        assertEquals("nova-core", allowed.steps[0].execution.providerId)
+        assertTrue(allowed.format(false).contains("No device or web actions were executed"))
+    }
+
+    @Test fun missionStopsBeforeStartingASecondStepWhenAuthorizationIsRevoked() = runTest {
+        var permitted = true
+        val local = AgentTextTarget("local", "loaded", true, reviewGenerate = {
+            permitted = false
+            success("loaded")
+        }) { throw AssertionError("Unexpected ordinary inference") }
+        val report = AgentMissionEngine.execute(listOf("Explain Kotlin", "Explain coroutines"), local, null,
+            allowOnline = false, stillAuthorized = { permitted })
+        assertEquals(1, report.steps.size)
+    }
+
+    @Test fun simulatedFourAndEightGigabyteDevicesDeferUnderMemoryPressure() {
+        val healthy4 = ResourceSnapshot(1100L, 4096L, 75, false, "Normal", false)
+        val healthy8 = ResourceSnapshot(2200L, 8192L, 75, false, "Normal", true)
+        assertTrue(SupplementalInferencePolicy.allowed(healthy4, false, false))
+        assertTrue(SupplementalInferencePolicy.allowed(healthy8, false, false))
+        assertTrue(!SupplementalInferencePolicy.allowed(healthy4.copy(availableRamMb = 800L), false, false))
+        assertTrue(!SupplementalInferencePolicy.allowed(healthy8.copy(availableRamMb = 910L), false, false))
+        assertTrue(!SupplementalInferencePolicy.allowed(healthy8.copy(thermalStatusLabel = "Critical"), false, false))
+    }
+
+    @Test fun emergencyStopSurvivesReconstructionAndResetFailureStaysBlocked() {
+        var saved = false
+        val guard = SecurityGuard(mapOf("read" to RiskLevel.LOW), persistEmergencyStopped = { saved = it; true })
+        guard.triggerEmergencyStop()
+        assertTrue(saved)
+        val restored = SecurityGuard(mapOf("read" to RiskLevel.LOW), initialEmergencyStopped = saved,
+            persistEmergencyStopped = { false })
+        assertEquals(GuardDecision.DENY, restored.evaluateAction("read"))
+        restored.resetEmergencyStop()
+        assertTrue(restored.isEmergencyStopped())
+        assertEquals(EmergencyCommand.STOP, EmergencyCommand.parse("توقف اضطراری نوا"))
+        assertEquals(EmergencyCommand.RESET, EmergencyCommand.parse("لغو توقف اضطراری نوا"))
+        assertEquals(null, EmergencyCommand.parse("how to emergency stop nova"))
     }
 }

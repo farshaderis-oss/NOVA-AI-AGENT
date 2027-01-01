@@ -202,8 +202,11 @@ class NovaApp : Application() {
                 NotificationRoleStatusTool(this)
             )
         )
+        val emergencyPrefs = getSharedPreferences("nova_security_state", MODE_PRIVATE)
         securityGuard = SecurityGuard(
-            allowlist = toolRegistry.all().associate { it.id to it.riskLevel }
+            allowlist = toolRegistry.all().associate { it.id to it.riskLevel },
+            initialEmergencyStopped = runCatching { emergencyPrefs.getBoolean("emergency_stopped", false) }.getOrDefault(true),
+            persistEmergencyStopped = { stopped -> emergencyPrefs.edit().putBoolean("emergency_stopped", stopped).commit() }
         )
         com.example.novaaiagent.platform.localai.GemmaTextPack.syncIfNeeded(
             this, localInferenceEngine.backupFolder.value

@@ -18,6 +18,8 @@ import com.example.novaaiagent.agent.VerifiedArithmetic
 import com.example.novaaiagent.agent.BackgroundAgentPolicy
 import com.example.novaaiagent.agent.BackgroundAnalysisPolicy
 import com.example.novaaiagent.agent.AgentAccuracyProbe
+import com.example.novaaiagent.agent.AgentMissionPlanner
+import com.example.novaaiagent.agent.AgentMissionEngine
 import com.example.novaaiagent.agent.AgentPerformance
 import com.example.novaaiagent.worker.BackgroundTaskScheduler
 import kotlinx.coroutines.withTimeoutOrNull
@@ -56,6 +58,7 @@ import com.example.novaaiagent.platform.localai.ModelDownloadStatus
 import com.example.novaaiagent.platform.voice.VoiceEngine
 import com.example.novaaiagent.core.security.SecureStorageManager
 import com.example.novaaiagent.core.security.SecurityGuard
+import com.example.novaaiagent.core.security.EmergencyCommand
 import com.example.novaaiagent.data.local.AgentRunEntity
 import com.example.novaaiagent.data.local.AgentStepEntity
 import com.example.novaaiagent.data.local.ConversationEntity
@@ -1244,7 +1247,36 @@ class NovaStateHolder(
         persistSettings()
     }
 
+    private fun showEmergencyStatus(stopped: Boolean) {
+        _chatActivity.value = LiveMonitorState(isVisible = true,
+            statusFa = if (stopped) "توقف اضطراری فعال است؛ برای رفع آن بنویسید: لغو توقف اضطراری نوا" else "توقف اضطراری لغو شد. وظایف قبلی خودکار آغاز نمی‌شوند.",
+            statusEn = if (stopped) "Emergency stop active. Enter: resume nova after emergency stop" else "Emergency stop cleared. Previous tasks will not restart automatically.",
+            activeKind = AgentActionKind.THINKING)
+    }
+
     fun sendUserMessage(text: String, attachmentLabel: String? = null, speakReplyOverride: Boolean = false) {
+        if (attachmentLabel == null) {
+            val guard = securityGuard
+            when (EmergencyCommand.parse(text)) {
+                EmergencyCommand.STOP -> {
+                    guard?.triggerEmergencyStop()
+                    stopReply()
+                    cancelAgent()
+                    showEmergencyStatus(true)
+                    return
+                }
+                EmergencyCommand.RESET -> {
+                    guard?.resetEmergencyStop()
+                    showEmergencyStatus(guard?.isEmergencyStopped() != false)
+                    return
+                }
+                null -> Unit
+            }
+        }
+        if (securityGuard?.isEmergencyStopped() == true) {
+            showEmergencyStatus(true)
+            return
+        }
         if (attachmentLabel == null && com.example.novaaiagent.core.ai.NovaCoreEngine.isStop(text)) {
             stopReply()
             backgroundTaskScheduler?.cancelAgentDiagnostics()
@@ -1379,7 +1411,7 @@ class NovaStateHolder(
                 val engine = localInferenceEngine?.takeIf {
                     requestSettings.aiProvider == "local_mediapipe" && it.status.value.loadedModelName != null
                 }
-                val specialText = replyQuote == null && (AgentAccuracyProbe.isRequested(content) || VerifiedArithmetic.answer(content) != null)
+                val specialText = replyQuote == null && (AgentAccuracyProbe.isRequested(content) || AgentMissionPlanner.isExplicit(content) || VerifiedArithmetic.answer(content) != null)
                 val selectedPlan = when {
                     specialText -> null
                     eligible.size == 1 && candidates.size == 1 -> eligible.single()
@@ -1430,8 +1462,37 @@ class NovaStateHolder(
                 var failoverCount = 0
 
                 val verifiedMath = if (replyQuote == null) VerifiedArithmetic.answer(content) else null
-                if (replyQuote == null && AgentAccuracyProbe.isRequested(content)) {
-                    val targets = if (busyAgent) emptyList() else listOfNotNull(readyOnDeviceAgent(),
+                if (replyQuote == null && AgentMissionPlanner.isExplicit(content)) {
+                    val parts = AgentMissionPlanner.plan(content)
+                    val local = if (busyAgent) null else readyOnDeviceAgent()
+                    if (parts == null || local == null || securityGuard?.isEmergencyStopped() == true) {
+                        replyText = if (isFa) "برای تحلیل چندمرحله‌ای، مدل آفلاین آماده و ۲ تا ۳ زیرکار مستقل شماره‌دار لازم است؛ کار وابسته یا عملیاتی اجرا نمی‌شود."
+                            else "Multi-step analysis requires a ready offline model and two or three independent numbered subtasks. Dependent or operational tasks are not executed."
+                        usedTokens = 0
+                    } else {
+                        val learn = requestSettings.memoryEnabled && isAgentToolEnabled(ToolCategory.MEMORY)
+                        val performance = if (learn) {
+                            try { preferencesStore?.readAgentPerformance().orEmpty() } catch (_: IOException) { emptyMap() }
+                        } else emptyMap()
+                        val observations = mutableListOf<Pair<String, Long>>()
+                        val report = AgentMissionEngine.execute(parts, local,
+                            if (onlineConsent) readyConsentedOnlineAgent(requestSettings) else null,
+                            allowOnline = onlineConsent, performance = performance,
+                            stillAuthorized = { securityGuard?.isEmergencyStopped() != true },
+                            onStep = { index, model ->
+                                recordChatStep(userEntity, AgentActionKind.THINKING,
+                                    "زیرکار ${index + 1} از ${parts.size}", "Subtask ${index + 1} of ${parts.size}", model)
+                            },
+                            onObservation = { key, sample -> if (learn) observations.add(key to sample) })
+                        if (learn && _settings.value.memoryEnabled && isAgentToolEnabled(ToolCategory.MEMORY)) {
+                            try { preferencesStore?.recordAgentPerformance(observations) } catch (_: IOException) { }
+                        }
+                        replyText = report.format(isFa)
+                        usedTokens = report.tokens
+                    }
+                    answeredModel = "nova-core-basic"
+                } else if (replyQuote == null && AgentAccuracyProbe.isRequested(content)) {
+                    val targets = if (busyAgent || securityGuard?.isEmergencyStopped() == true) emptyList() else listOfNotNull(readyOnDeviceAgent(),
                         if (onlineConsent) readyConsentedOnlineAgent(requestSettings) else null)
                     val reports = mutableListOf<String>()
                     val samples = mutableMapOf<String, List<Long>>()
@@ -1736,6 +1797,7 @@ class NovaStateHolder(
     }
 
     fun startAgentTask(requestText: String) {
+        if (securityGuard?.isEmergencyStopped() == true) { showEmergencyStatus(true); return }
         _chatToolPlan.value = null
         _chatActivity.value = null
         orchestrator?.let {
@@ -1863,6 +1925,7 @@ class NovaStateHolder(
     }
 
     fun approveAgentAction() {
+        if (securityGuard?.isEmergencyStopped() == true) { showEmergencyStatus(true); return }
         orchestrator?.let { it.approvePending(); return }
         val current = _agentState.value
         if (current.lifecycle != AgentLifecycleState.WAITING_APPROVAL &&
@@ -1938,6 +2001,7 @@ class NovaStateHolder(
     }
 
     fun resumeAgent() {
+        if (securityGuard?.isEmergencyStopped() == true) { showEmergencyStatus(true); return }
         orchestrator?.let { it.resume(); return }
         if (_agentState.value.lifecycle == AgentLifecycleState.PAUSED) {
             _agentState.update {
