@@ -349,6 +349,18 @@ internal fun Modifier.novaLivingWater(
 }
 
 /**
+ * Resting liquid for large navigation surfaces and secondary pages. It shares the
+ * chat's optical renderer but never registers a sensor or starts a frame loop.
+ * High contrast is reserved for modal overlays so the conversation cannot ghost
+ * through their labels. The compact rail keeps its existing moving material.
+ */
+@Composable
+fun Modifier.novaWaterPanel(seed: Int = 0, accent: Boolean = false, contrast: Boolean = false): Modifier {
+    val resting = remember { mutableStateOf(NovaWaterFrame()) }
+    return novaLivingWater(resting, seed = seed, accent = accent, contrast = contrast)
+}
+
+/**
  * Analytic water optics, not a full scene capture: distance defines the thickness, the
  * thickness gradient defines the surface normal, and a procedural studio light gives
  * reflection, Fresnel rim, internal caustic and floating shadow. Text is drawn afterwards.

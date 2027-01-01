@@ -7,7 +7,6 @@ import android.graphics.Shader
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -230,7 +230,7 @@ fun NovaGlassButton(
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed && enabled) 0.97f else 1f,
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 520f), label = "glass button press")
-    Button(onClick = onClick, modifier = modifier.scale(scale).novaLiquidGlass(24.dp, accent = enabled),
+    Button(onClick = onClick, modifier = modifier.scale(scale).novaWaterPanel(seed = 201, accent = enabled),
         enabled = enabled, colors = colors, elevation = null, shape = RoundedCornerShape(24.dp),
         interactionSource = interaction, content = content)
 }
@@ -247,7 +247,7 @@ fun NovaGlassOutlinedButton(
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed && enabled) 0.97f else 1f,
         animationSpec = spring(dampingRatio = 0.65f, stiffness = 520f), label = "glass outline press")
-    OutlinedButton(onClick = onClick, modifier = modifier.scale(scale).novaLiquidGlass(24.dp),
+    OutlinedButton(onClick = onClick, modifier = modifier.scale(scale).novaWaterPanel(seed = 202),
         enabled = enabled, shape = shape, border = null, interactionSource = interaction, content = content)
 }
 
@@ -259,11 +259,34 @@ fun NovaGlassDropdown(
 ) {
     DropdownMenu(
         expanded = expanded, onDismissRequest = onDismissRequest,
-        modifier = Modifier.novaLiquidGlass(24.dp, panel = true),
+        modifier = Modifier.novaWaterPanel(seed = 203, contrast = true),
         shape = RoundedCornerShape(24.dp),
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f), tonalElevation = 0.dp, shadowElevation = 3.dp,
-        border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+        containerColor = Color.Transparent, tonalElevation = 0.dp, shadowElevation = 0.dp,
+        border = null,
         content = content
+    )
+}
+
+/** Shared native dialog chrome; action slots and Android modal semantics remain intact. */
+@Composable
+fun NovaWaterAlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null
+) {
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        confirmButton = confirmButton,
+        dismissButton = dismissButton,
+        title = title,
+        text = text,
+        modifier = Modifier.novaWaterPanel(seed = 204, contrast = true),
+        containerColor = Color.Transparent,
+        titleContentColor = MaterialTheme.colorScheme.onSurface,
+        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        tonalElevation = 0.dp
     )
 }
 

@@ -1,5 +1,6 @@
 package com.example.novaaiagent.feature.localmodels
 
+import com.example.novaaiagent.ui.components.novaWaterPanel
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -33,7 +34,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.UploadFile
 import com.example.novaaiagent.ui.components.NovaGlassButton as Button
-import androidx.compose.material3.AlertDialog
+import com.example.novaaiagent.ui.components.NovaWaterAlertDialog as AlertDialog
 import com.example.novaaiagent.ui.components.NovaGlassDropdown as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -71,7 +72,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.novaaiagent.ui.components.novaLiquidGlass
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.platform.localai.DirectModelCatalog
@@ -282,8 +282,8 @@ fun LocalModelsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "offline-status") {
-                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(20.dp), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = 0.dp, modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.Memory, null, tint = MaterialTheme.colorScheme.primary)
@@ -347,7 +347,7 @@ fun LocalModelsScreen(
                 var details by rememberSaveable { mutableStateOf(false) }
                 Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)) {
+        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -598,7 +598,7 @@ fun LocalModelsScreen(
             if (storageExpanded && sharedCandidates.isNotEmpty()) {
                 item { Text(if (isFa) "مدل‌های کشف‌شده در پوشه" else "Models found in selected folder", fontWeight = FontWeight.Bold) }
                 items(sharedCandidates, key = { "shared:" + it.uri.toString() }) { candidate ->
-                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(14.dp), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(candidate.name, fontWeight = FontWeight.Medium)
                             val size = if (candidate.sizeBytes < 0L) "?" else (candidate.sizeBytes / 1_000_000L).toString()
@@ -632,7 +632,7 @@ fun LocalModelsScreen(
                         onBackup = { stateHolder.backupLocalModel(file.path) }, onDelete = { deletePath = file.path })
                 }
                 items(otherCatalog, key = { "reference:" + it.id }) { model ->
-                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(14.dp), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)) {
                         Column(Modifier.padding(12.dp)) {
                             Text(model.name, fontWeight = FontWeight.Medium)
                             Text("${model.sizeLabel} • ${model.formatBadge}", style = MaterialTheme.typography.bodySmall)
@@ -677,7 +677,7 @@ private fun OfflineSection(title: String, subtitle: String, expanded: Boolean, o
                            content: @Composable () -> Unit) {
     Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)) {
+        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
         Column(Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth().clickable(onClick = onToggle), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
@@ -731,7 +731,7 @@ private fun CompactLocalFileCard(file: LocalModelFile, active: Boolean, isFa: Bo
     var details by rememberSaveable { mutableStateOf(false) }
     Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)) {
+        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -907,7 +907,7 @@ internal fun matchesBundle(name: String, expected: String): Boolean {
 private fun TranslationPackCard(content: @Composable () -> Unit) {
     Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)) {
+        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             content()
         }

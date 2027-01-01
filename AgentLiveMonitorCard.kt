@@ -361,7 +361,7 @@ private fun LiveActivityCard21838(
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth().novaLiquidGlass(25.dp, panel = true),
+        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 25),
         shape = RoundedCornerShape(25.dp),
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface
@@ -763,7 +763,7 @@ fun NovaFinalReportCard(
 ) {
     val shape = RoundedCornerShape(26.dp)
     Surface(
-        modifier = modifier.fillMaxWidth().novaLiquidGlass(26.dp, panel = true),
+        modifier = modifier.fillMaxWidth().novaWaterPanel(seed = 26),
         shape = shape,
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface

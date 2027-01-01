@@ -6,6 +6,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.foundation.Canvas
 import com.example.novaaiagent.ui.components.novaLivingWater
+import com.example.novaaiagent.ui.components.novaWaterPanel
 import com.example.novaaiagent.ui.components.rememberNovaWaterMotion
 import com.example.novaaiagent.ui.components.NovaWaterFrame
 import androidx.compose.material3.IconToggleButton
@@ -190,7 +191,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material3.AlertDialog
+import com.example.novaaiagent.ui.components.NovaWaterAlertDialog as AlertDialog
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.TextButton
 import com.example.novaaiagent.domain.model.AgentRolePreset
@@ -223,7 +224,6 @@ import com.example.novaaiagent.ui.components.novaLiquidGlass
 import com.example.novaaiagent.ui.components.NovaGlassDropTrail
 import com.example.novaaiagent.ui.components.novaGlassBackdropSource
 import com.example.novaaiagent.ui.components.novaGlassPanelMaxHeight
-import com.example.novaaiagent.ui.components.novaGlassLens
 import com.example.novaaiagent.ui.components.rememberNovaGlassBackdrop
 import androidx.compose.ui.graphics.Color
 import com.example.novaaiagent.ui.components.NovaLogoMark
@@ -582,7 +582,6 @@ fun ChatScreen(
         label = "main menu horizontal stretch"
     )
     val drawerMoving = drawerTarget > 0f || drawerDrag != null || drawerReveal > 0.005f
-    val glassBackdrop = rememberNovaGlassBackdrop()
     val overflowReveal by animateFloatAsState(
         targetValue = if (showTopMenu) 1f else 0f,
         animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.68f, stiffness = 360f),
@@ -621,8 +620,7 @@ fun ChatScreen(
         val logoTopPadding by animateDpAsState(if (hasScrolled) 0.dp else 3.dp, label = "floating logo position")
         Box(Modifier.fillMaxSize()) {
         Scaffold(
-            modifier = Modifier.novaGlassBackdropSource(glassBackdrop, drawerMoving || overflowVisible)
-                .then(if (showTopMenu || drawerTarget > 0f) Modifier.clearAndSetSemantics {} else Modifier),
+            modifier = Modifier.then(if (showTopMenu || drawerTarget > 0f) Modifier.clearAndSetSemantics {} else Modifier),
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 // No Surface or gesture handler on this header: the gaps stay transparent
@@ -724,7 +722,7 @@ fun ChatScreen(
                                 color = Color.Transparent,
                                 contentColor = MaterialTheme.colorScheme.onSurface,
                                 shape = RoundedCornerShape(24.dp),
-                                modifier = Modifier.fillMaxWidth().novaLiquidGlass(24.dp, panel = true)
+                                modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 24)
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -831,7 +829,7 @@ fun ChatScreen(
                                         color = Color.Transparent,
                                         contentColor = MaterialTheme.colorScheme.onSurface,
                                         shape = RoundedCornerShape(18.dp),
-                                        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)
+                                        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -889,7 +887,7 @@ fun ChatScreen(
                                     contentColor = MaterialTheme.colorScheme.onSurface,
                                     shape = RoundedCornerShape(22.dp),
                                     modifier = Modifier
-                                        .fillMaxWidth().novaLiquidGlass(22.dp, panel = true)
+                                        .fillMaxWidth().novaWaterPanel(seed = 22)
                                         .clickable { onOpenHistory() }
                                 ) {
                                     Row(
@@ -1038,11 +1036,10 @@ fun ChatScreen(
                 )
             }
         }
-        // Both menus render in the SAME Compose scene and sample the real chat backdrop.
+        // Both menus keep the same Compose overlay and use the resting liquid material.
         if (overflowVisible) {
             val reveal = overflowReveal.coerceIn(0f, 1.05f)
             val density = LocalDensity.current
-            val radius = (34f + 24f * (1f - reveal.coerceAtMost(1f))).dp
             var overflowTopPx by remember { mutableStateOf(0f) }
             val dismissInteraction = remember { MutableInteractionSource() }
             Box(
@@ -1073,10 +1070,9 @@ fun ChatScreen(
                             alpha = (reveal * 1.7f).coerceIn(0f, 1f)
                             transformOrigin = TransformOrigin(endPivot, 0f)
                         }
-                        .novaGlassLens(glassBackdrop, radius, overflowVisible, settled = showTopMenu && reveal >= 0.99f)
-                        .novaLiquidGlass(radius, panel = true)
+                        .novaWaterPanel(seed = 319, contrast = true)
                         .semantics { paneTitle = menuTitle }
-                        .padding(horizontal = 9.dp, vertical = 10.dp)
+                        .padding(horizontal = 14.dp, vertical = 16.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
                     DropdownMenuItem(text = { Text(if (isFa) "مرورگر داخلی" else "WebView") },
@@ -1135,7 +1131,6 @@ fun ChatScreen(
                 val reveal = drawerReveal.coerceIn(0f, NOVA_DRAWER_EXPANDED)
                 val animatedReveal by rememberUpdatedState(reveal)
                 val width = (dragExtent * reveal).coerceAtLeast(if (drawerDrag != null) 1.dp else 0.dp)
-                val radius = minOf(34.dp, width / 2f)
                 val labelAlpha = ((reveal - NOVA_DRAWER_COMPACT) / 0.32f).coerceIn(0f, 1f)
                 val rtl = headerLayoutDirection == LayoutDirection.Rtl
                 val panelTitle = if (isFa) "منوی اصلی نوا" else "NOVA navigation"
@@ -1145,12 +1140,10 @@ fun ChatScreen(
                     .padding(start = 16.dp, top = (topGap - 18.dp).coerceAtLeast(0.dp)))
                 if (width > 0.dp && panelHeight > 0.dp) {
                     // The marked compact rail gets the same water material as chat.
-                    // The expanded navigation drawer retains its original optical lens.
+                    // Expanded navigation uses the same water optics with a readable resting body.
                     val compactRail = labelAlpha < 0.9f
                     val drawerMaterial = if (compactRail) Modifier.novaLivingWater(waterMotion, seed = 317)
-                        else Modifier.novaGlassLens(glassBackdrop, radius, drawerMoving,
-                            settled = drawerDrag == null && kotlin.math.abs(reveal - drawerTarget) < 0.005f)
-                            .novaLiquidGlass(radius, panel = true)
+                        else Modifier.novaWaterPanel(seed = 317, contrast = true)
                     Column(
                         modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = topGap)
                             .width(width).height(panelHeight)
@@ -1190,7 +1183,8 @@ fun ChatScreen(
                                     onDragCancel = { drawerDrag = null }
                                 )
                             }
-                            .padding(vertical = 10.dp)
+                            .padding(horizontal = if (compactRail) 0.dp else 8.dp,
+                                vertical = if (compactRail) 10.dp else 16.dp)
                             .drawWithContent {
                                 drawContent()
                                 // Short inward-edge grip; when expanded, it becomes the existing scroll indicator.

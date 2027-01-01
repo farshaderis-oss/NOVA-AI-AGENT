@@ -1,5 +1,6 @@
 package com.example.novaaiagent.feature.chat
 
+import com.example.novaaiagent.ui.components.novaWaterPanel
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -13,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.Color
-import com.example.novaaiagent.ui.components.novaLiquidGlass
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,10 +40,10 @@ fun NovaQuickTools(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState,
         // Independent sheet windows cannot sample the live main Compose backdrop.
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
         scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.12f),
-        modifier = Modifier.novaLiquidGlass(32.dp, panel = true),
+        modifier = Modifier.novaWaterPanel(seed = 32, contrast = true),
         shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)) {
         Column(
             Modifier.fillMaxWidth().fillMaxHeight(0.88f)
@@ -87,7 +87,7 @@ fun NovaQuickTools(
 @Composable
 private fun QuickTile(modifier: Modifier, icon: ImageVector, label: String, onClick: () -> Unit, enabled: Boolean = true) {
     val contentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f)
-    Surface(onClick = onClick, enabled = enabled, modifier = modifier.novaLiquidGlass(20.dp), contentColor = contentColor, shape = RoundedCornerShape(20.dp),
+    Surface(onClick = onClick, enabled = enabled, modifier = modifier.novaWaterPanel(seed = 20), contentColor = contentColor, shape = RoundedCornerShape(20.dp),
         color = Color.Transparent) {
         Column(Modifier.padding(vertical = 22.dp, horizontal = 4.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -101,7 +101,7 @@ private fun QuickTile(modifier: Modifier, icon: ImageVector, label: String, onCl
 private fun QuickRow(icon: ImageVector, label: String, detail: String, onClick: () -> Unit, enabled: Boolean = true) {
     val colors = MaterialTheme.colorScheme
     val contentColor = colors.onSurface.copy(alpha = if (enabled) 1f else 0.38f)
-    Surface(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().novaLiquidGlass(20.dp), color = Color.Transparent, contentColor = contentColor, shape = RoundedCornerShape(20.dp)) {
+    Surface(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 20), color = Color.Transparent, contentColor = contentColor, shape = RoundedCornerShape(20.dp)) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(26.dp), tint = colors.primary.copy(alpha = if (enabled) 1f else 0.38f))

@@ -1,5 +1,6 @@
 package com.example.novaaiagent.feature.agent
 
+import com.example.novaaiagent.ui.components.novaWaterPanel
 import androidx.activity.compose.BackHandler
 import com.example.novaaiagent.ui.components.AgentGraphStatusCard
 import com.example.novaaiagent.ui.components.AgentLiveMonitorCard
@@ -160,9 +161,9 @@ fun AgentWorkspaceScreen(
             }
             item {
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
+                    color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
                     shape = RoundedCornerShape(24.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Text(
@@ -289,9 +290,9 @@ fun AgentWorkspaceScreen(
 
             items(state.steps, key = { it.index }) { step ->
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
+                    color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
                     shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)
                 ) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Row(
@@ -333,9 +334,9 @@ fun AgentWorkspaceScreen(
             state.lastToolOutput?.let { out ->
                 item {
                     Surface(
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
                         shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Text(

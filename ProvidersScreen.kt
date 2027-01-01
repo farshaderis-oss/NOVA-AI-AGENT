@@ -1,5 +1,6 @@
 package com.example.novaaiagent.feature.providers
 
+import com.example.novaaiagent.ui.components.novaWaterPanel
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,7 +49,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.example.novaaiagent.ui.components.novaLiquidGlass
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.core.ai.ProviderAuthKind
 import com.example.novaaiagent.core.ai.ProviderCatalog
@@ -150,9 +150,9 @@ fun ProvidersScreen(
                 Spacer(Modifier.height(10.dp))
                 Surface(
                     shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
+                    color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)
                 ) {
                     Column {
                         if (filteredProviders.isEmpty()) {
@@ -237,8 +237,8 @@ fun ProvidersScreen(
         var modelSearch by remember(entry.id) { mutableStateOf("") }
 
         ModalBottomSheet(
-            modifier = Modifier.novaLiquidGlass(32.dp, panel = true),
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            modifier = Modifier.novaWaterPanel(seed = 32, contrast = true),
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
             scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.12f),
             onDismissRequest = { selectedEntry = null },
             sheetState = sheetState
@@ -413,8 +413,8 @@ fun ProvidersScreen(
         var customModelSearch by remember { mutableStateOf("") }
 
         ModalBottomSheet(
-            modifier = Modifier.novaLiquidGlass(32.dp, panel = true),
-            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+            modifier = Modifier.novaWaterPanel(seed = 32, contrast = true),
+            containerColor = androidx.compose.ui.graphics.Color.Transparent,
             scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.12f),
             onDismissRequest = { showAddCustom = false },
             sheetState = sheetState

@@ -1,5 +1,6 @@
 package com.example.novaaiagent.feature.tools
 
+import com.example.novaaiagent.ui.components.novaWaterPanel
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -36,7 +37,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import com.example.novaaiagent.ui.components.novaLiquidGlass
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -101,7 +101,7 @@ fun ToolsScreen(
                     color = Color.Transparent,
                     contentColor = MaterialTheme.colorScheme.onSurface,
                     shape = RoundedCornerShape(25.dp),
-                    modifier = Modifier.fillMaxWidth().novaLiquidGlass(25.dp, panel = true)
+                    modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 25)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(
