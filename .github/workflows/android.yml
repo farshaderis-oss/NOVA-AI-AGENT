@@ -185,16 +185,18 @@ jobs:
           echo "NOVA AI Agent v0.8.0-Pro structure assembled successfully."
 
       - name: Run unit tests
+        id: unit_tests
         run: gradle testCompactUnitTest --no-daemon --stacktrace
 
       - name: Upload unit test reports
-        if: always()
+        if: ${{ !cancelled() && (steps.unit_tests.outcome == 'success' || steps.unit_tests.outcome == 'failure') }}
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-AI-Agent-unit-tests
           retention-days: 7
           path: app/build/test-results/testCompactUnitTest/*.xml
-          if-no-files-found: error
+          # A successful test run must produce reports; a compile failure may not.
+          if-no-files-found: ${{ steps.unit_tests.outcome == 'success' && 'error' || 'warn' }}
 
       - name: Run Android Lint
         run: gradle lintCompact --no-daemon
