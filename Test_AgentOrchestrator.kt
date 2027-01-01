@@ -381,4 +381,16 @@ class Test_ChatToolRouter {
         assertFalse(ResultValidator.validate(tool, fake.copy(data = mapOf("percent" to "42"))).success)
         assertTrue(ResultValidator.validate(tool, fake.copy(data = mapOf("percent" to "42", "charging" to "false"))).success)
     }
+
+    @Test fun backgroundAgentPolicyRequiresReadOnlyExplicitScope() {
+        val policy = com.example.novaaiagent.agent.BackgroundAgentPolicy
+        assertEquals(listOf("sys_battery_status"), policy.plan("در پس زمینه: وضعیت باتری گوشی را بررسی کن"))
+        assertEquals(setOf("sys_battery_status", "sys_device_info"),
+            policy.plan("وضعیت باتری و اطلاعات دستگاه را بررسی کن").toSet())
+        assertTrue(policy.plan("وضعیت باتری یا اطلاعات دستگاه را بررسی کن").isEmpty())
+        assertTrue(policy.plan("در پس زمینه: سایت example.com رو باز کن").isEmpty())
+        assertTrue(policy.plan("در پس زمینه: بدون تأیید وضعیت باتری را بررسی کن").isEmpty())
+        assertFalse(policy.validIds(listOf("sys_launch_intent")))
+        assertFalse(policy.validIds(listOf("sys_battery_status", "sys_battery_status")))
+    }
 }

@@ -13,6 +13,8 @@ import com.example.novaaiagent.agent.ChatToolPlan
 import com.example.novaaiagent.agent.ChatToolRouter
 import com.example.novaaiagent.agent.AgentTextTarget
 import com.example.novaaiagent.agent.IntelligentAgentEngine
+import com.example.novaaiagent.agent.BackgroundAgentPolicy
+import com.example.novaaiagent.worker.BackgroundTaskScheduler
 import kotlinx.coroutines.withTimeoutOrNull
 import com.example.novaaiagent.core.ai.AiMessage
 import com.example.novaaiagent.core.ai.LanguageBridgeMode
@@ -115,7 +117,8 @@ class NovaStateHolder(
     private val securityGuard: SecurityGuard? = null,
     private val localModelDownloader: LocalModelDownloader? = null,
     private val languageBridge: MlKitLanguageBridge? = null,
-    private val downloadCoordinator: NovaDownloadCoordinator? = null
+    private val downloadCoordinator: NovaDownloadCoordinator? = null,
+    private val backgroundTaskScheduler: BackgroundTaskScheduler? = null
 ) : ViewModel() {
     private val credentialRepository: ProviderCredentialRepository? = secureStorage?.let(::ProviderCredentialRepository)
 
@@ -1209,6 +1212,7 @@ class NovaStateHolder(
 
     fun toggleBackgroundTasks() {
         _settings.update { it.copy(backgroundTasksEnabled = !it.backgroundTasksEnabled) }
+        if (!_settings.value.backgroundTasksEnabled) backgroundTaskScheduler?.cancelAgentDiagnostics()
         persistSettings()
     }
 
@@ -1225,6 +1229,7 @@ class NovaStateHolder(
     fun sendUserMessage(text: String, attachmentLabel: String? = null, speakReplyOverride: Boolean = false) {
         if (attachmentLabel == null && com.example.novaaiagent.core.ai.NovaCoreEngine.isStop(text)) {
             stopReply()
+            backgroundTaskScheduler?.cancelAgentDiagnostics()
             if (_chatToolPlan.value != null || AgentOrchestrator.parseExplicitWebCommand(_agentState.value.userRequest) != null) cancelAgent()
             return
         }
@@ -1279,6 +1284,39 @@ class NovaStateHolder(
                     )
                 )
                 database.messageDao().upsert(userEntity)
+
+                val backgroundIds = BackgroundAgentPolicy.plan(content)
+                val backgroundExplicit = BackgroundAgentPolicy.isExplicit(content)
+                val scheduler = backgroundTaskScheduler
+                val backgroundAllowed = scheduler != null && requestSettings.backgroundTasksEnabled &&
+                    BackgroundAgentPolicy.validIds(backgroundIds) && backgroundIds.all { id ->
+                        toolRegistry?.get(id)?.let { isAgentToolEnabled(it.category) && it.riskLevel == RiskLevel.LOW } == true
+                    }
+                if (backgroundAllowed && scheduler != null) {
+                    val queuedId = "a-bg-queued-${userEntity.id}"
+                    val queued = if (isFa) "درخواست بررسی فقط‌خواندنی دستگاه ثبت شد؛ نتیجه پس از اجرا در همین گفتگو می‌آید."
+                        else "Read-only device diagnostics requested; the result will appear in this conversation."
+                    database.messageDao().upsert(replyForRequest(userEntity, queuedId, queued, currentTimeLabel(), 0, System.currentTimeMillis()))
+                    try {
+                        scheduler.enqueueAgentDiagnostics(userEntity.id, userEntity.conversationId, backgroundIds, isFa)
+                        _chatActivity.value = null
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        val error = if (isFa) "ثبت وظیفه پس‌زمینه ناموفق بود؛ عملیات انجام نشده است."
+                            else "Background task could not be scheduled; no operation was completed."
+                        database.messageDao().upsert(replyForRequest(userEntity, queuedId, error, currentTimeLabel(), 0, System.currentTimeMillis()))
+                    }
+                    return@launch
+                }
+                if (backgroundExplicit) {
+                    val error = if (isFa) "در این نسخه فقط بررسی مجاز باتری و اطلاعات دستگاه در پس‌زمینه قابل ثبت است. تنظیمات وظایف و مجوز ابزار را بررسی کنید."
+                        else "Only enabled read-only battery and device diagnostics can be scheduled in the background in this version."
+                    database.messageDao().upsert(replyForRequest(userEntity, "a-bg-denied-${userEntity.id}", error,
+                        currentTimeLabel(), 0, System.currentTimeMillis()))
+                    _chatActivity.value = null
+                    return@launch
+                }
 
                 val webCommand = AgentOrchestrator.parseExplicitWebCommand(content)
                 val unsupportedWebAction = ChatToolRouter.requiresUnsupportedWebAction(content)
@@ -1833,6 +1871,7 @@ class NovaStateHolder(
     }
 
     fun cancelAgent() {
+        backgroundTaskScheduler?.cancelAgentDiagnostics()
         orchestrator?.let { it.cancelAll(); return }
         agentJob?.cancel()
         timerJob?.cancel()
@@ -2247,6 +2286,7 @@ class NovaStateHolder(
     }
 
     fun clearAllHistory() {
+        backgroundTaskScheduler?.cancelAgentDiagnostics()
         clearReplyTarget()
         if (database == null) {
             _history.value = emptyList()
@@ -2324,7 +2364,8 @@ class NovaStateHolder(
             securityGuard: SecurityGuard? = null,
             localModelDownloader: LocalModelDownloader? = null,
             languageBridge: MlKitLanguageBridge? = null,
-            downloadCoordinator: NovaDownloadCoordinator? = null
+            downloadCoordinator: NovaDownloadCoordinator? = null,
+            backgroundTaskScheduler: BackgroundTaskScheduler? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -2342,7 +2383,8 @@ class NovaStateHolder(
                     securityGuard = securityGuard,
                     localModelDownloader = localModelDownloader,
                     languageBridge = languageBridge,
-                    downloadCoordinator = downloadCoordinator
+                    downloadCoordinator = downloadCoordinator,
+                    backgroundTaskScheduler = backgroundTaskScheduler
                 ) as T
             }
         }

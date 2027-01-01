@@ -51,6 +51,7 @@ class NovaApp : Application() {
         private set
     val languageBridge by lazy { MlKitLanguageBridge(this) }
     val downloadCoordinator by lazy { NovaDownloadCoordinator(this) }
+    val backgroundTaskScheduler by lazy { com.example.novaaiagent.worker.BackgroundTaskScheduler(this) }
     lateinit var localModelDownloader: LocalModelDownloader
         private set
     lateinit var voiceEngine: VoiceEngine
