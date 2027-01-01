@@ -1398,7 +1398,7 @@ fun ChatScreen(
                                     )
                                     NovaSlidingDrawerItem(
                                         icon = Icons.Rounded.Tune,
-                                        label = if (isFa) "ارائه‌دهندگان (۳۲ سرویس)" else "Providers (32+)",
+                                        label = if (isFa) "ارائه‌دهندگان (${com.example.novaaiagent.core.ai.ProviderCatalog.entries.size} سرویس)" else "Providers (${com.example.novaaiagent.core.ai.ProviderCatalog.entries.size})",
                                         labelAlpha = labelAlpha,
                                         onClick = {
                                             closeDrawer()

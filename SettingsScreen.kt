@@ -401,7 +401,7 @@ private fun SettingsSectionContent(
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         TextButton(onClick = onOpenProviders) {
-                            Text(if (isFa) "فهرست ۳۲ سرویس‌دهنده" else "Browse 32+ Providers")
+                            Text(if (isFa) "فهرست ${com.example.novaaiagent.core.ai.ProviderCatalog.entries.size} سرویس‌دهنده" else "Browse ${com.example.novaaiagent.core.ai.ProviderCatalog.entries.size} Providers")
                         }
                         TextButton(onClick = onOpenLocalModels) {
                             Text(if (isFa) "مدیریت مدل‌های آفلاین (.task / .bin)" else "Manage Offline Models (.task / .bin)")

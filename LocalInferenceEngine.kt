@@ -124,7 +124,8 @@ object NovaDownloadFolder {
                 require(category == AGENTS || category == TRANSLATION)
                 require(source.isFile && SharedModelPolicy.safeName(source.name) == source.name)
                 val destination = File(File(root, category), source.name)
-                require(contained(root, destination) && destination.canonicalFile == File(destination.parentFile!!.canonicalFile, source.name))
+                val destinationParent = destination.parentFile ?: return@withContext ModelBackupResult.FAILED
+                require(contained(root, destination) && destination.canonicalFile == File(destinationParent.canonicalFile, source.name))
                 if (destination.isFile) return@withContext if (digest(destination) == expectedHash)
                     ModelBackupResult.SAVED else ModelBackupResult.FAILED
                 if (category == TRANSLATION) {
@@ -135,8 +136,8 @@ object NovaDownloadFolder {
                     }
                     if (scan.truncated) return@withContext ModelBackupResult.FAILED
                 }
-                if (destination.parentFile!!.usableSpace < source.length()) return@withContext ModelBackupResult.FAILED
-                val temp = File.createTempFile("nova-", ".saving", destination.parentFile)
+                if (destinationParent.usableSpace < source.length()) return@withContext ModelBackupResult.FAILED
+                val temp = File.createTempFile("nova-", ".saving", destinationParent)
                 staging = temp
                 val copied = temp.outputStream().use { digest(source, it) }
                 if (copied != expectedHash || digest(temp) != expectedHash) return@withContext ModelBackupResult.FAILED
@@ -911,22 +912,29 @@ class MlKitLanguageBridge(context: Context) {
         val fallbackReady = try { installed() == true } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { false }
         val advanced = GemmaTextRuntime.run(appContext, text, toEnglish, forceAdvanced = !fallbackReady)
         val usage = currentCoroutineContext()[com.example.novaaiagent.core.ai.TranslationUsage]
-        if (advanced != null) {
+        if (advanced is GemmaTextAttempt.Translated) {
             usage?.gemma = true
             GemmaTextPack.activity.value = "آخرین ترجمه با TranslateGemma"
-            return advanced
+            return advanced.text
         }
-        check(fallbackReady) { "ML Kit fallback not installed and advanced translation unavailable" }
-        usage?.mlKit = true
-        if (!GemmaTextPack.activity.value.contains("حافظه"))
-            GemmaTextPack.activity.value = "استفاده از ML Kit"
+        val reason = (advanced as GemmaTextAttempt.Unavailable).reason
+        GemmaTextPack.activity.value = reason.status(fallbackReady)
+        check(fallbackReady) { "Translation unavailable: ${reason.name}; ML Kit fallback not installed" }
         val options = TranslatorOptions.Builder()
             .setSourceLanguage(if (toEnglish) TranslateLanguage.PERSIAN else TranslateLanguage.ENGLISH)
             .setTargetLanguage(if (toEnglish) TranslateLanguage.ENGLISH else TranslateLanguage.PERSIAN)
             .build()
         val client = Translation.getClient(options)
         try {
-            return client.translate(text).await()
+            val translated = client.translate(text).await()
+            usage?.mlKit = true
+            return translated
+        } catch (cancelled: CancellationException) {
+            GemmaTextPack.activity.value = "ترجمه متوقف شد"
+            throw cancelled
+        } catch (error: Exception) {
+            GemmaTextPack.activity.value = "خطا در ML Kit؛ ترجمه انجام نشد"
+            throw error
         } finally {
             client.close()
         }
@@ -1022,7 +1030,26 @@ internal object GemmaTextPack {
 
 class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) :
     androidx.work.CoroutineWorker(context, params) {
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result = try {
+        downloadOrRestore()
+    } catch (cancelled: CancellationException) {
+        GemmaTextPack.activity.value = "دانلود یا بازیابی مترجم متوقف شد؛ فایل موقت محفوظ است"
+        throw cancelled
+    } catch (_: SecurityException) {
+        downloadFailure("دسترسی پوشه مترجم برقرار نیست")
+    } catch (_: java.io.IOException) {
+        downloadFailure("خطای خواندن، نوشتن یا ارتباط دانلود مترجم؛ فایل موقت محفوظ است", retryable = true)
+    } catch (_: IllegalArgumentException) {
+        downloadFailure("مسیر یا اطلاعات فایل مترجم نامعتبر است")
+    }
+
+    private fun downloadFailure(message: String, retryable: Boolean = false): Result {
+        GemmaTextPack.activity.value = message
+        return if (retryable && runAttemptCount < 3) Result.retry()
+        else Result.failure(androidx.work.workDataOf("error" to message))
+    }
+
+    private suspend fun downloadOrRestore(): Result = withContext(Dispatchers.IO) {
         val canDownload = inputData.getBoolean("allow_network", false)
         val app = applicationContext as com.example.novaaiagent.NovaApp
         if (NovaDownloadFolder.hasAccess(applicationContext))
@@ -1046,15 +1073,16 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
         }
         if (persistent == null) return@withContext Result.failure(androidx.work.workDataOf(
             "storage" to "PERMISSION_REQUIRED", "error" to "دسترسی پوشه مترجم لازم است"))
+        val targetParent = target.parentFile ?: return@withContext downloadFailure("مسیر پوشه مترجم معتبر نیست")
         val part = File(target.path + ".part")
-        if (part.canonicalFile != File(target.parentFile!!.canonicalFile, part.name))
+        if (part.canonicalFile != File(targetParent.canonicalFile, part.name))
             return@withContext Result.failure(androidx.work.workDataOf("storage" to "INVALID_OR_UNAVAILABLE"))
         val legacyPart = File(GemmaTextPack.legacyFile(applicationContext).path + ".part")
         if (!part.exists() && legacyPart.isFile) {
             // Preserve the old partial until the new copy is completely staged.
-            if (part.parentFile!!.usableSpace < legacyPart.length()) return@withContext Result.failure(
+            if (targetParent.usableSpace < legacyPart.length()) return@withContext Result.failure(
                 androidx.work.workDataOf("error" to "فضای ذخیره‌سازی کافی نیست"))
-            val staging = File.createTempFile("nova-translate-", ".resuming", part.parentFile)
+            val staging = File.createTempFile("nova-translate-", ".resuming", targetParent)
             try {
                 legacyPart.inputStream().use { input -> staging.outputStream().use { output -> GemmaTextStorage.digest(input, output) } }
                 if (staging.length() != legacyPart.length() || part.exists()) return@withContext Result.failure()
@@ -1071,7 +1099,7 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
         }
         if (part.length() > GemmaTextStoragePolicy.MAX_BYTES)
             return@withContext Result.failure(androidx.work.workDataOf("error" to "حجم فایل موقت نامعتبر است؛ فایل حذف نشد"))
-        if (target.parentFile!!.usableSpace + part.length() < 2_250_000_000L)
+        if (targetParent.usableSpace + part.length() < 2_250_000_000L)
             return@withContext Result.failure(androidx.work.workDataOf("error" to "فضای ذخیره‌سازی کافی نیست"))
         GemmaTextPack.activity.value = "در حال دانلود مترجم"
         val client = okhttp3.OkHttpClient.Builder().followSslRedirects(false)
@@ -1098,7 +1126,7 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
                     androidx.work.workDataOf("error" to "سرور ادامه دانلود را نپذیرفت؛ بخش قبلی محفوظ است"))
                 if (append && response.header("Content-Range")?.startsWith("bytes $offset-") != true)
                     throw java.io.IOException("Range")
-                response.body!!.byteStream().use { input ->
+                GemmaTextStoragePolicy.requireDownloadBody(response.body).byteStream().use { input ->
                     java.io.FileOutputStream(part, append).use { output ->
                         val buffer = ByteArray(128 * 1024)
                         var total = if (append) offset else 0L
@@ -1138,7 +1166,7 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
             GemmaTextPack.markVerified(applicationContext)
             finishInstalled(target)
         } catch (_: java.io.IOException) {
-            if (runAttemptCount < 3) Result.retry() else Result.failure()
+            downloadFailure("دانلود مترجم کامل نشد؛ فایل موقت محفوظ است", retryable = true)
         }
     }
 
@@ -1162,6 +1190,11 @@ internal object GemmaTextStoragePolicy {
     fun targetAt(root: File) = File(File(File(root, NovaDownloadFolder.TRANSLATION), DIRECTORY), FILE_NAME)
     const val MAX_BYTES = 2_100_000_000L
     fun matches(name: String) = name == FILE_NAME || name == ORIGINAL_NAME
+
+    /** Reject missing or known-empty responses before opening the partial destination. */
+    fun requireDownloadBody(body: okhttp3.ResponseBody?): okhttp3.ResponseBody =
+        body?.takeIf { it.contentLength() != 0L }
+            ?: throw java.io.IOException("Missing or empty translation download body")
     fun shouldSync(folder: String?, installed: Boolean, savedFolder: String?) =
         folder != null && (!installed || folder != savedFolder)
     fun shouldDownload(allowNetwork: Boolean, localVerified: Boolean, restore: ModelRestoreResult = ModelRestoreResult.NOT_FOUND) =
@@ -1202,7 +1235,8 @@ private object GemmaTextStorage {
 
     private suspend fun copyVerified(source: InputStream, target: File): Boolean {
         if (target.exists()) return false
-        val staging = File.createTempFile("nova-translate-", ".restoring", target.parentFile)
+        val targetParent = target.parentFile ?: return false
+        val staging = File.createTempFile("nova-translate-", ".restoring", targetParent)
         try {
             val actual = staging.outputStream().use { digest(source, it) }
             if (actual != GemmaTextPack.SHA || target.exists()) return false
@@ -1212,11 +1246,12 @@ private object GemmaTextStorage {
     }
 
     suspend fun restore(context: Context, target: File): ModelRestoreResult {
+        val targetParent = target.parentFile ?: return ModelRestoreResult.INVALID_OR_UNAVAILABLE
         val legacy = GemmaTextPack.legacyFile(context)
         var legacyFound = false
         if (legacy != target && legacy.isFile) {
             legacyFound = true
-            if (target.parentFile!!.usableSpace < legacy.length()) return ModelRestoreResult.INVALID_OR_UNAVAILABLE
+            if (targetParent.usableSpace < legacy.length()) return ModelRestoreResult.INVALID_OR_UNAVAILABLE
             try {
                 if (legacy.inputStream().use { copyVerified(it, target) }) return ModelRestoreResult.RESTORED
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -1231,7 +1266,7 @@ private object GemmaTextStorage {
             if (candidates.isEmpty()) return if (scan.truncated || legacyFound) ModelRestoreResult.INVALID_OR_UNAVAILABLE else ModelRestoreResult.NOT_FOUND
             for (candidate in candidates) {
                 if (candidate.sizeBytes > GemmaTextStoragePolicy.MAX_BYTES || candidate.sizeBytes == 0L) continue
-                if (target.parentFile!!.usableSpace < 2_100_000_000L) return ModelRestoreResult.INVALID_OR_UNAVAILABLE
+                if (targetParent.usableSpace < 2_100_000_000L) return ModelRestoreResult.INVALID_OR_UNAVAILABLE
                 GemmaTextPack.activity.value = "در حال بازیابی مترجم از پوشه گوشی"
                 if (resolver.openInputStream(candidate.uri)?.use { copyVerified(it, target) } == true) {
                     GemmaTextPack.activity.value = "مترجم از پوشه گوشی بازیابی شد؛ دانلود لازم نیست"
@@ -1298,11 +1333,37 @@ private object GemmaTextStorage {
 }
 
 
+internal enum class GemmaTextUnavailable(private val descriptionFa: String) {
+    FAST_MODE("حالت سبک انتخاب شده"),
+    BUSY("مترجم حرفه‌ای در حال انجام درخواست دیگری است"),
+    UNSUPPORTED("مترجم حرفه‌ای روی این دستگاه پشتیبانی نمی‌شود"),
+    MODEL_NOT_READY("فایل مترجم حرفه‌ای معتبر یا آماده نیست"),
+    LOW_MEMORY("حافظه آزاد برای مترجم حرفه‌ای کافی نیست"),
+    TEXT_POLICY("متن برای اجرای مترجم حرفه‌ای مناسب نیست"),
+    INVALID_OUTPUT("خروجی مترجم حرفه‌ای معتبر نبود"),
+    RUNTIME_ERROR("خطای اجرای مترجم حرفه‌ای"),
+    NATIVE_ERROR("موتور بومی مترجم حرفه‌ای در دسترس نیست");
+
+    fun status(fallbackReady: Boolean): String =
+        if (fallbackReady) "$descriptionFa؛ استفاده از ML Kit" else "$descriptionFa؛ جایگزین آفلاین آماده نیست"
+}
+
+private sealed interface GemmaTextAttempt {
+    data class Translated(val text: String) : GemmaTextAttempt
+    data class Unavailable(val reason: GemmaTextUnavailable) : GemmaTextAttempt
+}
+
 internal object GemmaTextPolicy {
+    fun rejection(mode: String, text: String, available: Long, lowMemory: Boolean = false): GemmaTextUnavailable? = when {
+        mode == "fast" -> GemmaTextUnavailable.FAST_MODE
+        lowMemory || available < 6_000_000_000L -> GemmaTextUnavailable.LOW_MEMORY
+        !(mode == "pro" || (mode == "auto" && text.trim().length >= 36)) ||
+            text.isBlank() || text.length > 700 || '<' in text || '>' in text -> GemmaTextUnavailable.TEXT_POLICY
+        else -> null
+    }
+
     fun eligible(mode: String, text: String, available: Long): Boolean =
-        (mode == "pro" || (mode == "auto" && text.trim().length >= 36)) &&
-            available >= 6_000_000_000L && text.isNotBlank() && text.length <= 700 &&
-            '<' !in text && '>' !in text
+        rejection(mode, text, available) == null
 
     fun prompt(text: String, english: Boolean): String {
         require('<' !in text && '>' !in text)
@@ -1322,24 +1383,19 @@ internal object GemmaTextPolicy {
 
 private object GemmaTextRuntime {
     private val lock = Mutex()
-    suspend fun run(context: Context, text: String, english: Boolean, forceAdvanced: Boolean = false): String? {
+    suspend fun run(context: Context, text: String, english: Boolean, forceAdvanced: Boolean = false): GemmaTextAttempt {
         val mode = GemmaTextPack.prefs(context).getString("mode", "fast") ?: "fast"
-        if (mode == "fast" || !lock.tryLock()) {
-            GemmaTextPack.activity.value = "استفاده از ML Kit"
-            return null
-        }
+        if (mode == "fast") return GemmaTextAttempt.Unavailable(GemmaTextUnavailable.FAST_MODE)
+        if (!lock.tryLock()) return GemmaTextAttempt.Unavailable(GemmaTextUnavailable.BUSY)
         return try {
             withContext(Dispatchers.IO) {
-                val model = GemmaTextPack.file(context)
-                if (!GemmaTextPack.verifyLocal(context) || android.os.Build.VERSION.SDK_INT < 29 ||
-                    "arm64-v8a" !in android.os.Build.SUPPORTED_ABIS) return@withContext null
+                if (!GemmaTextPack.supported()) return@withContext GemmaTextAttempt.Unavailable(GemmaTextUnavailable.UNSUPPORTED)
                 val info = ActivityManager.MemoryInfo()
                 context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
-                if (info.lowMemory || !GemmaTextPolicy.eligible(if (forceAdvanced) "pro" else mode, text, info.availMem)) {
-                    GemmaTextPack.activity.value = if (info.lowMemory || info.availMem < 6_000_000_000L)
-                        "حافظهٔ آزاد کم است؛ استفاده از ML Kit" else "انتخاب ML Kit برای این متن"
-                    return@withContext null
-                }
+                val reason = GemmaTextPolicy.rejection(if (forceAdvanced) "pro" else mode, text, info.availMem, info.lowMemory)
+                if (reason != null) return@withContext GemmaTextAttempt.Unavailable(reason)
+                if (!GemmaTextPack.verifyLocal(context)) return@withContext GemmaTextAttempt.Unavailable(GemmaTextUnavailable.MODEL_NOT_READY)
+                val model = GemmaTextPack.file(context)
                 GemmaTextPack.activity.value = "در حال ترجمه با TranslateGemma"
                 val config = com.google.ai.edge.litertlm.EngineConfig(modelPath = model.absolutePath)
                 val result = com.google.ai.edge.litertlm.Engine(config).use { engine ->
@@ -1349,15 +1405,18 @@ private object GemmaTextRuntime {
                         chat.sendMessage(GemmaTextPolicy.prompt(text, english)).toString().trim()
                     }
                 }
-                result.takeIf { GemmaTextPolicy.valid(text, it, english) }
+                if (GemmaTextPolicy.valid(text, result, english)) GemmaTextAttempt.Translated(result)
+                else GemmaTextAttempt.Unavailable(GemmaTextUnavailable.INVALID_OUTPUT)
             }
         } catch (cancelled: CancellationException) {
             GemmaTextPack.activity.value = "ترجمه متوقف شد"
             throw cancelled
+        } catch (_: OutOfMemoryError) {
+            GemmaTextAttempt.Unavailable(GemmaTextUnavailable.LOW_MEMORY)
         } catch (_: Exception) {
-            null
+            GemmaTextAttempt.Unavailable(GemmaTextUnavailable.RUNTIME_ERROR)
         } catch (_: LinkageError) {
-            null
+            GemmaTextAttempt.Unavailable(GemmaTextUnavailable.NATIVE_ERROR)
         } finally {
             lock.unlock()
         }

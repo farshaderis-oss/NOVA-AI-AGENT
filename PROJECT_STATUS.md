@@ -3,7 +3,7 @@
 - **Package:** `com.example.novaaiagent`
 - **Version:** `0.8.0-Pro` (`versionCode = 10`)
 - **Repository:** `farshaderis-oss/NOVA-AI-AGENT`
-- **Toolchain:** JDK 17, Gradle 8.10.2 (provided by GitHub Actions), AGP 8.8.2, Kotlin 2.1.0, KSP 2.1.0-1.0.29, `compileSdk` / `targetSdk` 35, `minSdk` 26.
+- **Toolchain:** JDK 17, Gradle 8.10.2 (provided by GitHub Actions), AGP 8.8.2, Kotlin 2.2.21, KSP 2.2.21-2.0.4, `compileSdk` / `targetSdk` 35, `minSdk` 26.
 - **Archive layout:** Root-flat source files are intentional. `.github/workflows/android.yml` copies each file into its package/resource path before building the `:app` module.
 
 ## Implemented code paths
