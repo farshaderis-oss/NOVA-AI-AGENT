@@ -58,6 +58,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.paneTitle
@@ -592,10 +593,17 @@ fun ChatScreen(
         // This is scrollable content padding, not a smaller chat viewport. At the top
         // the first message stays readable, and scrolling can still pass under the overlay.
         val monitorChromeDp = if (verifiedPreviewUrl(liveMonitor) != null) 66 else 48
-        val monitorTopPadding by animateDpAsState(
-            targetValue = headerHeight + 48.dp + (if (miniMonitor.showPreview) miniMonitor.previewHeightDp + monitorChromeDp else 0).dp,
-            label = "floating monitor content inset"
-        )
+        var monitorMeasuredHeight by remember { mutableStateOf(0) }
+        val monitorDensity = LocalDensity.current
+        val measuredInset = with(monitorDensity) { monitorMeasuredHeight.toDp() }
+        // The real measured preview (including the handle) rather than its estimated text height.
+        // Still part of scrolling padding: the monitor does not shrink the chat viewport.
+        val monitorTopPadding = headerHeight + when {
+            !miniMonitor.showHandle -> 8.dp
+            monitorMeasuredHeight > 0 -> measuredInset + 8.dp
+            miniMonitor.showPreview -> (miniMonitor.previewHeightDp + monitorChromeDp + 48).dp
+            else -> 48.dp
+        }
         val headerLayoutDirection = LocalLayoutDirection.current
         val chatListState = rememberLazyListState()
         val monitorGlassBackdrop = rememberNovaGlassBackdrop()
@@ -976,6 +984,7 @@ fun ChatScreen(
                             stateHolder.toggleLiveMonitorExpanded()
                         },
                         modifier = Modifier.align(Alignment.TopCenter).padding(top = headerHeight)
+                            .onSizeChanged { monitorMeasuredHeight = it.height }
                     )
                 }
                 }
