@@ -13,6 +13,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class Test_MessageActions {
+    @Test fun selectedTextCopiesOnlyTheChosenPartIncludingRtlAndWhitespace() {
+        val text = "سلام دنیا\nNOVA"
+        assertEquals("دنیا", MessageActionLogic.selectedText(text, 5, 9))
+        assertEquals("دنیا", MessageActionLogic.selectedText(text, 9, 5))
+        assertEquals(" دنیا\n", MessageActionLogic.selectedText(text, 4, 10))
+        assertEquals("NOVA", MessageActionLogic.selectedText(text, 10, 14))
+    }
+
+    @Test fun selectedTextDoesNotCopyAllWhenSelectionIsEmptyOrInvalid() {
+        assertNull(MessageActionLogic.selectedText("سلام", 2, 2))
+        assertNull(MessageActionLogic.selectedText("سلام", -1, 2))
+        assertNull(MessageActionLogic.selectedText("سلام", 0, 5))
+        assertNull(MessageActionLogic.selectedText("", 0, 0))
+    }
+
     @Test fun feedbackTogglesAndClearsCleanly() {
         assertEquals("UP", MessageActionLogic.toggleFeedback(null, "UP"))
         assertNull(MessageActionLogic.toggleFeedback("UP", "UP"))
