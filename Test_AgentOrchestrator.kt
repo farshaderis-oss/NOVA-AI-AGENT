@@ -76,6 +76,15 @@ class Test_AgentOrchestrator {
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    @Test fun unknownMissionNeverRunsUnrelatedToolsOrReportsSuccess() = runTest {
+        val battery = FakeTool("sys_battery_status", ToolCategory.SYSTEM, RiskLevel.LOW)
+        val agent = AgentOrchestrator(this, ToolRegistry(listOf(battery)))
+        agent.startTask("write a poem", AppLanguage.EN, "offline")
+        advanceUntilIdle()
+        assertEquals(0, battery.calls)
+        assertEquals(AgentLifecycleState.FAILED, agent.state.value.lifecycle)
+    }
+
     @Test fun directWebCommandRunsOnlyRealWebToolAndRetainsVerifiedPreview() = runTest {
         val url = "https://google.com"
         val html = "<html><title>Fixture</title></html>"
@@ -351,15 +360,6 @@ class Test_ChatToolRouter {
         advanceUntilIdle()
         assertEquals(1, actualCalls)
         assertEquals(AgentLifecycleState.FAILED, orchestrator.state.value.lifecycle)
-    }
-
-    @Test fun unknownMissionNeverRunsUnrelatedToolsOrReportsSuccess() = runTest {
-        val battery = FakeTool("sys_battery_status", ToolCategory.SYSTEM, RiskLevel.LOW)
-        val agent = AgentOrchestrator(this, ToolRegistry(listOf(battery)))
-        agent.startTask("write a poem", AppLanguage.EN, "offline")
-        advanceUntilIdle()
-        assertEquals(0, battery.calls)
-        assertEquals(AgentLifecycleState.FAILED, agent.state.value.lifecycle)
     }
 
     @Test fun structuredEvidenceRejectsMissingOrInvalidMeasurements() {
