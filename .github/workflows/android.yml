@@ -192,6 +192,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-AI-Agent-unit-tests
+          retention-days: 7
           path: app/build/test-results/testCompactUnitTest/*.xml
           if-no-files-found: error
 
@@ -203,6 +204,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: NOVA-AI-Agent-lint-report
+          retention-days: 7
           path: app/build/reports/lint-results-compact.html
           if-no-files-found: ignore
 

@@ -1,0 +1,17 @@
+# Generated Android/Gradle output (not source or tests)
+.gradle/
+**/build/
+local.properties
+*.apk
+*.aab
+*.apks
+*.apk.sha256
+*.aab.sha256
+
+# Local IDE and test output
+.idea/
+*.iml
+**/test-results/
+**/reports/
+*.log
+*.hprof
