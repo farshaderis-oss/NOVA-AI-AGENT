@@ -2,7 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- User-initiated access to create the exact root NOVA download folder. -->
+    <!-- Direct-install distribution: user-granted access is scoped by code to NOVA AGENT DOWNLOAD.
+         Google Play release requires a separate permission policy review/SAF-only path. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
@@ -75,7 +76,7 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
-            <uses-native-library
+        <uses-native-library
             android:name="libOpenCL.so"
             android:required="false" />
         <uses-native-library

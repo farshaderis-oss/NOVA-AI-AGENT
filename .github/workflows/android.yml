@@ -192,6 +192,47 @@ jobs:
 
           echo "NOVA AI Agent v0.8.0-Pro structure assembled successfully."
 
+      - name: Check privacy and permission invariants
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          android = "{http://schemas.android.com/apk/res/android}"
+          manifest = ET.parse("AndroidManifest.xml").getroot()
+          permissions = {item.get(android + "name") for item in manifest.findall("uses-permission")}
+          expected = {"android.permission." + p for p in (
+              "INTERNET", "MANAGE_EXTERNAL_STORAGE", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE",
+              "ACCESS_NETWORK_STATE", "RECORD_AUDIO", "CAMERA", "POST_NOTIFICATIONS",
+              "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC", "WAKE_LOCK")}
+          assert permissions == expected, "Manifest permission delta requires explicit audit"
+          for item in manifest.findall("uses-permission"):
+              if item.get(android + "name") in {"android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"}:
+                  assert item.get(android + "maxSdkVersion") == "29"
+          app = manifest.find("application")
+          assert app.get(android + "allowBackup") == "false"
+          exported = {el.get(android + "name") for el in app if el.get(android + "exported") == "true"}
+          assert exported == {".MainActivity", ".platform.notifications.NovaNotificationListenerService"}
+          service = next(s for s in app.findall("service") if s.get(android + "name") == ".platform.notifications.NovaNotificationListenerService")
+          assert service.get(android + "permission") == "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+          provider = app.find("provider")
+          assert provider.get(android + "exported") == "false"
+          paths = ET.parse("xml_file_paths.xml").getroot()
+          assert len(paths) == 1 and paths[0].tag == "cache-path" and paths[0].get("path") == "camera/"
+          backup = ET.parse("xml_backup_rules.xml").getroot()
+          transfer = ET.parse("xml_data_extraction_rules.xml").getroot()
+          for node in (backup, transfer.find("cloud-backup"), transfer.find("device-transfer")):
+              excluded = {(el.get("domain"), el.get("path")) for el in node.findall("exclude")}
+              assert {("sharedpref", "."), ("database", ".")} <= excluded
+          web = Path("NovaWebViewScreen.kt").read_text()
+          assert all(check in web for check in ("settings.allowFileAccess = false", "settings.allowContentAccess = false",
+              "WebSettings.MIXED_CONTENT_NEVER_ALLOW", "settings.safeBrowsingEnabled = true",
+              "handler.cancel()", "released.destroy()"))
+          assert "handler.proceed()" not in web
+          print("Source privacy, manifest, WebView and backup invariants passed")
+          PY
+
       - name: Run unit tests
         id: unit_tests
         run: gradle testCompactUnitTest --no-daemon --stacktrace

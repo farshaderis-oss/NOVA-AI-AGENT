@@ -716,7 +716,14 @@ private fun SettingsSectionContent(
                     SettingsSection.DIAGNOSTICS -> {
                         val ctx = LocalContext.current
                         val resources = remember { com.example.novaaiagent.platform.localai.ResourceGovernor(ctx).snapshot() }
-                        NovaPermissions.getDeviceDiagnostics().forEach { (k, v) ->
+                        val vaultProtection by androidx.compose.runtime.produceState(
+                            initialValue = com.example.novaaiagent.core.security.VaultProtectionLevel.UNKNOWN, key1 = ctx
+                        ) {
+                            value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                com.example.novaaiagent.core.security.SecureStorageManager(ctx).protectionLevel()
+                            }
+                        }
+                        (NovaPermissions.getDeviceDiagnostics() + ("Android Keystore" to vaultProtection.label(isFa))).forEach { (k, v) ->
                             Text("$k: $v", style = MaterialTheme.typography.bodyMedium)
                         }
                         HorizontalDivider()
