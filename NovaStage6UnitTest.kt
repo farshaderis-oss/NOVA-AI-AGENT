@@ -109,3 +109,74 @@ class ChatConversationIsolationTest {
         assertNull(reply.attachmentLabel)
     }
 }
+
+
+class AgentAvailabilityRegressionTest {
+    @Test fun providerOptOutPersistsAndBlocksPreviouslyCapturedProvider() = runTest {
+        var stored = emptySet<String>()
+        var calls = 0
+        val backend = object : com.example.novaaiagent.core.ai.AiProvider {
+            override val id = "cloud"
+            override val displayName = "Cloud"
+            override val supportedModels = listOf("model")
+            override suspend fun sendMessage(apiKey: String, request: com.example.novaaiagent.core.ai.AiRequest): com.example.novaaiagent.core.ai.AiResult<com.example.novaaiagent.core.ai.AiResponse> {
+                calls++
+                return com.example.novaaiagent.core.ai.AiResult.Success(com.example.novaaiagent.core.ai.AiResponse("ok", "model", com.example.novaaiagent.core.ai.AiUsage()))
+            }
+            override suspend fun testConnection(apiKey: String, model: String): com.example.novaaiagent.core.ai.AiResult<com.example.novaaiagent.core.ai.AiUsage> {
+                calls++
+                return com.example.novaaiagent.core.ai.AiResult.Success(com.example.novaaiagent.core.ai.AiUsage())
+            }
+        }
+        val policy = com.example.novaaiagent.core.ai.AgentAvailabilityPolicy(persist = { stored = it; true })
+        val registry = com.example.novaaiagent.core.ai.ProviderRegistry(listOf(backend), policy)
+        val captured = requireNotNull(registry.get("cloud"))
+        val request = com.example.novaaiagent.core.ai.AiRequest("model", "", emptyList(), "test")
+        assertTrue(policy.setEnabled("cloud", false))
+        assertTrue(captured.sendMessage("", request) is com.example.novaaiagent.core.ai.AiResult.Failure)
+        assertTrue(captured.testConnection("", "model") is com.example.novaaiagent.core.ai.AiResult.Failure)
+        assertTrue(captured.fetchModels("") is com.example.novaaiagent.core.ai.AiResult.Failure)
+        assertEquals(0, calls)
+        assertNull(registry.defaultProvider())
+        val restored = com.example.novaaiagent.core.ai.AgentAvailabilityPolicy(stored)
+        assertFalse(restored.isEnabled("cloud"))
+        assertTrue(restored.isEnabled("local_mediapipe"))
+        assertTrue(policy.setEnabled("cloud", true))
+        assertTrue(captured.sendMessage("", request) is com.example.novaaiagent.core.ai.AiResult.Success)
+        assertEquals(1, calls)
+    }
+
+    @Test fun localDisableSurvivesRestartAndFailedEnableIsNotAccepted() {
+        var stored = emptySet<String>()
+        val policy = com.example.novaaiagent.core.ai.AgentAvailabilityPolicy(persist = { stored = it; true })
+        assertTrue(policy.setEnabled("local_mediapipe", false))
+        val restored = com.example.novaaiagent.core.ai.AgentAvailabilityPolicy(stored, persist = { false })
+        assertFalse(restored.isEnabled("local_mediapipe"))
+        assertFalse(restored.setEnabled("local_mediapipe", true))
+        assertFalse(restored.isEnabled("local_mediapipe"))
+        assertTrue(restored.isEnabled("openrouter"))
+    }
+
+    @Test fun disabledFreeModelCannotReappearAfterDiscoveryOrRestart() {
+        val model = "vendor/model:free"
+        var saved = emptySet<String>()
+        val manager = com.example.novaaiagent.core.ai.FallbackChainManager(
+            listOf(com.example.novaaiagent.core.ai.FallbackModelEntry(model, "Model")),
+            persistDisabledModelIds = { saved = it; true }
+        )
+        assertTrue(manager.toggleEnabled(model))
+        manager.replaceWithLiveFreeModels(listOf("vendor/other:free"))
+        assertFalse(manager.isModelEnabled(model))
+        assertFalse(manager.canRouteModel("openrouter/free"))
+        assertFalse(model in manager.getAvailableCandidates(model))
+        manager.replaceWithLiveFreeModels(listOf(model))
+        assertFalse(manager.entries.value.first { it.id == model }.enabled)
+        val restored = com.example.novaaiagent.core.ai.FallbackChainManager(
+            listOf(com.example.novaaiagent.core.ai.FallbackModelEntry(model, "Model")),
+            initialDisabledModelIds = saved
+        )
+        assertTrue(restored.getAvailableCandidates(model).isEmpty())
+        assertTrue(restored.toggleEnabled(model))
+        assertEquals(listOf(model), restored.getAvailableCandidates(model))
+    }
+}

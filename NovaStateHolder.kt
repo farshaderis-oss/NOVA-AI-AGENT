@@ -338,13 +338,49 @@ class NovaStateHolder(
     private var lastAutomaticModelAttempt = -60_000L
     private var automaticModelPaused = false
 
+    val disabledAgentProviders = providerRegistry?.availability?.disabled ?: MutableStateFlow(emptySet<String>())
+    fun registeredAgentProviders(): List<Pair<String, String>> = providerRegistry?.listAll().orEmpty().map { it.id to it.displayName }
+    private fun agentEnabled(id: String): Boolean = providerRegistry?.availability?.isEnabled(id) != false
+
+    fun setAgentProviderEnabled(id: String, enabled: Boolean) {
+        val policy = providerRegistry?.availability ?: return
+        if (providerRegistry.get(id) == null) return
+        val saved = policy.setEnabled(id, enabled)
+        if (!saved) storageNotice("ذخیره وضعیت ایجنت ناموفق بود؛ فعال‌سازی تأیید نشد.", "Could not save agent state; activation was not confirmed.")
+        if (!enabled) {
+            if (_settings.value.aiProvider == id) stopReply()
+            if (id == "local_mediapipe") {
+                automaticModelPaused = true
+                downloadCoordinator?.cancelModel()
+                backgroundTaskScheduler?.cancelAgentDiagnostics()
+                viewModelScope.launch { localInferenceEngine?.unloadModel(onlyIfDisabled = true) }
+            }
+        } else if (saved && id == "local_mediapipe") {
+            automaticModelPaused = false
+            lastAutomaticModelAttempt = -60_000L
+        }
+        setProviderConnectionStatus(id, ProviderConnectionStatus.NOT_TESTED)
+        if (_settings.value.aiProvider == id) {
+            _connectionStatus.value = ConnectionStatus.OFFLINE
+            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) {
+                if (agentEnabled(id)) "ایجنت فعال است؛ اتصال هنوز آزمایش نشده است." else "ایجنت غیرفعال است."
+            } else if (agentEnabled(id)) "Agent enabled; connection not tested." else "Agent disabled."
+            _settings.update { it.copy(apiConfigured = agentEnabled(id) && isProviderConfigured(id)) }
+            persistSettings()
+        }
+    }
+
+    private fun enableLocalAgent(): Boolean {
+        setAgentProviderEnabled("local_mediapipe", true)
+        return agentEnabled("local_mediapipe")
+    }
+
     /** Triggered by the initial offline session or a new message, not a polling loop. */
     fun ensureOfflineModel() {
         val engine = localInferenceEngine ?: return
         if (_settings.value.aiProvider != "local_mediapipe" || engine.status.value.loadedModelPath != null ||
             engine.status.value.isBusy || modelDownloadRunning.value || modelStorageBusy.value ||
-            !engine.status.value.isArm64Supported || automaticModelPaused ||
-            modelDownloadState.value.status == ModelDownloadStatus.CANCELLED) return
+            !engine.status.value.isArm64Supported || !agentEnabled("local_mediapipe") || automaticModelPaused) return
         if (!engine.hasDefaultStorageAccess() && engine.models.value.none { it.isManaged }) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (now - lastAutomaticModelAttempt < 60_000L) return
@@ -359,6 +395,7 @@ class NovaStateHolder(
 
     private fun startModelPreparation(modelId: String, automatic: Boolean) {
         val spec = DirectModelCatalog.find(modelId) ?: return
+        if (!agentEnabled("local_mediapipe")) return
         val engine = localInferenceEngine ?: return
         if (modelDownloadRunning.value || modelStorageBusy.value || !engine.status.value.isArm64Supported ||
             engine.status.value.isBusy) return
@@ -368,23 +405,26 @@ class NovaStateHolder(
         viewModelScope.launch {
             coordinator.modelRunning.first { !it }
             val loaded = engine.status.value.loadedModelName
-            if (loaded != null && (automatic || loaded == spec.fileName) &&
+            if (agentEnabled("local_mediapipe") && loaded != null && (automatic || loaded == spec.fileName) &&
                 _settings.value.aiProvider == initialProvider && (!automatic || initialProvider == "local_mediapipe"))
                 updateProvider("local_mediapipe")
         }
     }
 
     fun downloadDirectModel(modelId: String) {
+        if (!enableLocalAgent()) return
         automaticModelPaused = false
         startModelPreparation(modelId, automatic = false)
     }
 
     fun cancelDirectModelDownload() {
+        setAgentProviderEnabled("local_mediapipe", false)
         automaticModelPaused = true
         downloadCoordinator?.cancelModel()
     }
 
     fun activateDirectModel(modelId: String) {
+        if (!enableLocalAgent()) return
         automaticModelPaused = false
         startModelPreparation(modelId, automatic = false)
     }
@@ -718,6 +758,7 @@ class NovaStateHolder(
     }
 
     private fun isProviderConfigured(providerId: String): Boolean {
+        if (!agentEnabled(providerId)) return false
         return when (providerId) {
             "openrouter" -> secureStorage?.hasOpenRouterKey() == true
             "gemini" -> secureStorage?.hasApiKey() == true
@@ -739,6 +780,7 @@ class NovaStateHolder(
     }
 
     private fun agentTextTarget(providerId: String, model: String): AgentTextTarget? {
+        if (!agentEnabled(providerId)) return null
         val provider = providerRegistry?.get(providerId) ?: return null
         val key = activeKeyForProvider(providerId)
         val optionalKey = providerId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
@@ -766,11 +808,12 @@ class NovaStateHolder(
     }
 
     private fun readyConsentedOnlineAgent(snapshot: NovaSettingsState): AgentTextTarget? {
-        if (_providerConnectionStatuses.value["openrouter"] != ProviderConnectionStatus.CONNECTED ||
+        if (!agentEnabled("openrouter") || _providerConnectionStatuses.value["openrouter"] != ProviderConnectionStatus.CONNECTED ||
             !voiceAvailability.value.internet) return null
         val model = snapshot.openRouterModel
         if (!OpenRouterProvider.isFreeTextRoute(model)) return null
         val provider = openRouterProvider ?: return null
+        if (!provider.fallbackManager.canRouteModel(model)) return null
         val key = activeKeyForProvider("openrouter")
         if (key.isBlank()) return null
         return AgentTextTarget("openrouter", model, false) { request -> provider.sendSingleFreeText(key, request) }
@@ -783,14 +826,15 @@ class NovaStateHolder(
             "openrouter" -> _settings.value.openRouterModel
             "gemini" -> if (_settings.value.selectedModel.startsWith("gemini")) _settings.value.selectedModel else "gemini-2.5-flash"
             "local_openai" -> _settings.value.localServerModel
-            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName ?: "gemma3-1b-it-mediapipe"
+            "local_mediapipe" -> localInferenceEngine?.status?.value?.loadedModelName ?:
+                _settings.value.selectedModel.takeIf { _settings.value.aiProvider == "local_mediapipe" } ?: "gemma3-1b-it-mediapipe"
             else -> _settings.value.selectedModel
         }
         _settings.update {
             it.copy(
                 aiProvider = providerId,
                 selectedModel = nextModel,
-                apiConfigured = isProviderConfigured(providerId)
+                apiConfigured = agentEnabled(providerId) && isProviderConfigured(providerId)
             )
         }
         _connectionStatus.value = ConnectionStatus.OFFLINE
@@ -945,7 +989,8 @@ class NovaStateHolder(
     }
 
     fun toggleFallbackEnabled(modelId: String) {
-        openRouterProvider?.fallbackManager?.toggleEnabled(modelId)
+        if (openRouterProvider?.fallbackManager?.toggleEnabled(modelId) == false)
+            storageNotice("ذخیره وضعیت مدل ناموفق بود.", "Could not save model state.")
     }
 
     fun resetFallbackCooldowns() {
@@ -978,6 +1023,11 @@ class NovaStateHolder(
         if (!isNative && !OpenAiCompatibleProvider.isValidBaseUrl(baseUrl)) {
             _connectionStatus.value = ConnectionStatus.ERROR
             _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "ابتدا یک آدرس HTTP یا HTTPS معتبر وارد کنید." else "Enter a valid HTTP or HTTPS base URL first."
+            return
+        }
+        if (!agentEnabled(providerId)) {
+            _connectionStatus.value = ConnectionStatus.ERROR
+            _connectionMessage.value = if (_settings.value.language == AppLanguage.FA) "ایجنت غیرفعال است." else "Agent is disabled."
             return
         }
         val discovery = if (isNative) provider else OpenAiCompatibleProvider.discoveryPreview(baseUrl.trim())
@@ -1096,6 +1146,7 @@ class NovaStateHolder(
     }
 
     fun performGlobalRamKill() {
+        setAgentProviderEnabled("local_mediapipe", false)
         cancelAgent()
         voiceEngine?.stopListening()
         voiceEngine?.stopSpeaking()
@@ -1126,21 +1177,15 @@ class NovaStateHolder(
 
     fun loadLocalModel(modelPath: String) {
         val engine = localInferenceEngine ?: return
+        if (!enableLocalAgent()) return
         viewModelScope.launch {
             val ok = engine.loadModel(modelPath)
-            if (ok) {
-                _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
-                persistSettings()
-            }
+            if (ok && agentEnabled("local_mediapipe")) updateProvider("local_mediapipe")
         }
     }
 
     fun unloadLocalModel() {
-        viewModelScope.launch {
-            localInferenceEngine?.unloadModel()
-            _settings.update { it.copy(apiConfigured = isProviderConfigured(it.aiProvider)) }
-            persistSettings()
-        }
+        setAgentProviderEnabled("local_mediapipe", false)
     }
 
     fun deleteLocalModel(modelPath: String) {
@@ -1632,7 +1677,9 @@ class NovaStateHolder(
                         }
                     }
                 } else {
-                    replyText = if (provider == null) {
+                    replyText = if (!agentEnabled(activeProviderId)) {
+                        if (isFa) "این ایجنت غیرفعال است. آن را از تنظیمات فعال کنید." else "This agent is disabled. Enable it in settings."
+                    } else if (provider == null) {
                         if (isFa) {
                             "پیام شما ذخیره شد، اما ارائه‌دهنده «${ProviderCatalog.findById(activeProviderId)?.displayName ?: activeProviderId}» در حال حاضر در موتور اتصال NOVA ثبت نشده است. لطفاً یک ارائه‌دهندهٔ پشتیبانی‌شده انتخاب کنید."
                         } else {
@@ -2145,7 +2192,7 @@ class NovaStateHolder(
     ): com.example.novaaiagent.core.ai.ChatCapabilities =
         com.example.novaaiagent.core.ai.ChatCapabilities.resolve(
             providerId = snapshot.aiProvider,
-            configured = providerRegistry?.get(snapshot.aiProvider) != null &&
+            configured = agentEnabled(snapshot.aiProvider) && providerRegistry?.get(snapshot.aiProvider) != null &&
                 (snapshot.aiProvider == "local_mediapipe" || snapshot.apiConfigured),
             localModelLoaded = loaded,
             networkAvailable = availability.network,
@@ -2161,7 +2208,7 @@ class NovaStateHolder(
         com.example.novaaiagent.core.ai.DynamicCapabilitiesResolver.resolve(
             providerId = snapshot.aiProvider,
             modelId = snapshot.selectedModel,
-            configured = providerRegistry?.get(snapshot.aiProvider) != null &&
+            configured = agentEnabled(snapshot.aiProvider) && providerRegistry?.get(snapshot.aiProvider) != null &&
                 (snapshot.aiProvider == "local_mediapipe" || snapshot.apiConfigured),
             hasVerifiedInternet = availability.internet,
             hasSpeechRecognizer = availability.speech,

@@ -24,6 +24,8 @@ import com.example.novaaiagent.data.local.MigrationStep
 import com.example.novaaiagent.core.ai.OpenAiCompatibleProvider
 import com.example.novaaiagent.core.ai.OpenRouterProvider
 import com.example.novaaiagent.core.ai.ProviderRegistry
+import com.example.novaaiagent.core.ai.AgentAvailabilityPolicy
+import com.example.novaaiagent.core.ai.FallbackChainManager
 import com.example.novaaiagent.core.security.SecureStorageManager
 import com.example.novaaiagent.data.local.NovaDatabase
 import com.example.novaaiagent.data.preferences.PreferencesStore
@@ -58,6 +60,8 @@ class NovaApp : Application() {
         private set
     lateinit var openRouterProvider: OpenRouterProvider
         private set
+    lateinit var agentAvailability: AgentAvailabilityPolicy
+        private set
     lateinit var providerRegistry: ProviderRegistry
         private set
     lateinit var toolRegistry: ToolRegistry
@@ -77,10 +81,21 @@ class NovaApp : Application() {
         database = NovaDatabase.getInstance(this)
         secureStorage = SecureStorageManager(this)
         preferencesStore = PreferencesStore(this)
-        localInferenceEngine = LocalInferenceEngine(this)
+        val agentPrefs = getSharedPreferences("nova_agent_availability", MODE_PRIVATE)
+        agentAvailability = AgentAvailabilityPolicy(
+            initialDisabled = agentPrefs.getStringSet("disabled_providers", emptySet()).orEmpty(),
+            persist = { agentPrefs.edit().putStringSet("disabled_providers", it).commit() }
+        )
+        localInferenceEngine = LocalInferenceEngine(this) { agentAvailability.isEnabled("local_mediapipe") }
         localModelDownloader = LocalModelDownloader(this)
         voiceEngine = VoiceEngine(this)
-        openRouterProvider = OpenRouterProvider()
+        openRouterProvider = OpenRouterProvider(
+            fallbackManager = FallbackChainManager(
+                initialDisabledModelIds = agentPrefs.getStringSet("disabled_openrouter_models", emptySet()).orEmpty(),
+                persistDisabledModelIds = { agentPrefs.edit().putStringSet("disabled_openrouter_models", it).commit() }
+            ),
+            isEnabled = { agentAvailability.isEnabled("openrouter") }
+        )
 
         val localOpenAiProvider = OpenAiCompatibleProvider(
             baseUrlProvider = { providerBaseUrls["local_openai"] ?: currentLocalServerBaseUrl }
@@ -179,7 +194,8 @@ class NovaApp : Application() {
                 localOpenAiProvider,
                 localMediaPipeProvider,
                 customProvider
-            ) + catalogProviders
+            ) + catalogProviders,
+            availability = agentAvailability
         )
         processingPowerPolicy = ProcessingPowerPolicy()
         check(

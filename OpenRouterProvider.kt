@@ -21,7 +21,8 @@ class OpenRouterProvider(
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .build(),
-    private val modelsEndpoint: String = "https://openrouter.ai/api/v1/models"
+    private val modelsEndpoint: String = "https://openrouter.ai/api/v1/models",
+    private val isEnabled: () -> Boolean = { true }
 ) : AiProvider {
 
     override val id: String = "openrouter"
@@ -30,6 +31,7 @@ class OpenRouterProvider(
         get() = fallbackManager.entries.value.map { it.id }
 
     override suspend fun fetchModels(apiKey: String): AiResult<List<String>> = withContext(Dispatchers.IO) {
+        if (!isEnabled()) return@withContext disabledAgent()
         val key = apiKey.trim()
         if (key.isBlank()) return@withContext AiResult.Failure(401, "کلید API اوپن‌روتر وارد نشده است.", "OpenRouter API key is missing.")
         val request = Request.Builder()
@@ -90,8 +92,12 @@ class OpenRouterProvider(
         var attempts = 0
 
         for (candidateModel in candidates) {
+            if (!isEnabled()) return@withContext disabledAgent()
+            if (!fallbackManager.canRouteModel(candidateModel)) continue
             attempts += 1
             val attemptResult = callSingleModel(cleanKey, candidateModel, request)
+            if (!isEnabled()) return@withContext disabledAgent()
+            if (!fallbackManager.canRouteModel(candidateModel)) continue
             when (attemptResult) {
                 is AiResult.Success -> {
                     fallbackManager.markSuccess(candidateModel)
@@ -131,11 +137,12 @@ class OpenRouterProvider(
         val model = request.model
         val configured = fallbackManager.entries.value.firstOrNull { it.id == model }
         if (cleanKey.isBlank() || !isFreeTextRoute(model) || request.history.isNotEmpty() ||
-            request.imageBase64 != null || configured?.enabled == false ||
+            request.imageBase64 != null || !isEnabled() || !fallbackManager.canRouteModel(model) ||
             (configured?.cooldownUntilMillis ?: 0L) > System.currentTimeMillis()) {
             return@withContext AiResult.Failure(400, "مسیر رایگان تک‌مدلی مجاز یا آماده نیست.", "Single free text route unavailable or not authorized.")
         }
         val result = callSingleModel(cleanKey, model, request)
+        if (!isEnabled() || !fallbackManager.canRouteModel(model)) return@withContext disabledAgent()
         when (result) {
             is AiResult.Success -> fallbackManager.markSuccess(model)
             is AiResult.Failure -> if (shouldRotateToNextModel(result.code)) fallbackManager.markFailed(model, result.code, result.messageEn)
@@ -143,11 +150,14 @@ class OpenRouterProvider(
         result
     }
 
+    private fun disabledAgent() = AiResult.Failure(403, "این ایجنت غیرفعال است.", "This agent is disabled.")
+
     private fun callSingleModel(
         cleanKey: String,
         modelId: String,
         request: AiRequest
     ): AiResult<AiResponse> {
+        if (!isEnabled() || !fallbackManager.canRouteModel(modelId)) return disabledAgent()
         val messages = JSONArray()
         if (request.systemInstruction.isNotBlank()) {
             messages.put(JSONObject().put("role", "system").put("content", request.systemInstruction))
@@ -262,6 +272,7 @@ class OpenRouterProvider(
     }
 
     suspend fun fetchFreeModels(apiKey: String): AiResult<List<String>> = withContext(Dispatchers.IO) {
+        if (!isEnabled()) return@withContext disabledAgent()
         val reqBuilder = Request.Builder().url(MODELS_URL).get()
         val cleanKey = apiKey.trim()
         if (cleanKey.isNotEmpty()) {

@@ -186,7 +186,7 @@ data class LocalEngineStatus(
     val messageEn: String = "No offline model loaded in memory."
 )
 
-class LocalInferenceEngine(context: Context) {
+class LocalInferenceEngine(context: Context, private val isEnabled: () -> Boolean = { true }) {
     private val appContext = context.applicationContext
     private val modelsDir = File(appContext.filesDir, "local_models").apply { mkdirs() }
     private val storagePrefs = appContext.getSharedPreferences("nova_model_storage", Context.MODE_PRIVATE)
@@ -479,6 +479,7 @@ class LocalInferenceEngine(context: Context) {
      * Legacy root/private copies remain untouched; invalid or unavailable files never cause
      * an automatic replacement download. */
     suspend fun restoreBeforeDownload(spec: DirectModelSpec, allowOtherCatalog: Boolean = false): ModelRestoreResult = withContext(Dispatchers.IO) {
+        if (!isEnabled()) return@withContext ModelRestoreResult.INVALID_OR_UNAVAILABLE
         try {
             val root = if (hasDefaultStorageAccess()) NovaDownloadFolder.prepare(appContext) else null
             val shared = if (root != null) NovaDownloadFolder.scan(appContext) else SharedModelScan(emptyList(), false)
@@ -635,6 +636,7 @@ class LocalInferenceEngine(context: Context) {
      * It never replaces a different loaded model, scans unrelated files, or downloads.
      */
     suspend fun resumeBackgroundModel(modelName: String, modelPath: String): Boolean = withContext(Dispatchers.IO) {
+        if (!isEnabled()) return@withContext false
         if (modelName.length !in 1..200 || modelPath.length !in 1..600) return@withContext false
         val current = _status.value
         if (current.loadedModelName != null) return@withContext current.loadedModelName == modelName &&
@@ -653,6 +655,7 @@ class LocalInferenceEngine(context: Context) {
 
     private suspend fun loadModelInternal(modelPath: String, onlyWhenUnloaded: Boolean): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
+            if (!isEnabled()) return@withLock false
             if (onlyWhenUnloaded && (llmInference != null || _status.value.isBusy)) return@withLock false
             val file = File(modelPath)
             if (!file.exists()) {
@@ -717,6 +720,12 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
                     .setPreferredBackend(LlmInference.Backend.CPU)
                     .build()
                 llmInference = LlmInference.createFromOptions(appContext, options)
+                if (!isEnabled()) {
+                    unloadModelLocked()
+                    _status.value = _status.value.copy(isBusy = false, loadedModelName = null, loadedModelPath = null,
+                        messageFa = "ایجنت آفلاین غیرفعال است.", messageEn = "Offline agent is disabled.")
+                    return@withLock false
+                }
                 refresh()
                 _status.value = _status.value.copy(
                     loadedModelPath = file.absolutePath,
@@ -752,8 +761,9 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
         refreshStatusRam()
     }
 
-    suspend fun unloadModel() = withContext(Dispatchers.IO) {
+    suspend fun unloadModel(onlyIfDisabled: Boolean = false) = withContext(Dispatchers.IO) {
         mutex.withLock {
+            if (onlyIfDisabled && isEnabled()) return@withLock
             unloadModelLocked()
             _status.value = _status.value.copy(
                 loadedModelPath = null,
@@ -818,6 +828,7 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
 
     suspend fun generate(prompt: String): Result<String> = withContext(Dispatchers.IO) {
         mutex.withLock {
+            if (!isEnabled()) return@withLock Result.failure(IllegalStateException("Offline agent is disabled."))
             val engine = llmInference ?: return@withLock Result.failure(
                 IllegalStateException("No offline model loaded in memory.")
             )
@@ -827,7 +838,7 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
 
     /** Only a loaded model, no tool calls, no implicit download or queued native sessions. */
     suspend fun generateSupplemental(expectedModel: String, prompt: String, expectedPath: String? = null): Result<String> = withContext(Dispatchers.IO) {
-        if (prompt.length !in 1..5000 || !mutex.tryLock()) return@withContext Result.failure(
+        if (!isEnabled() || prompt.length !in 1..5000 || !mutex.tryLock()) return@withContext Result.failure(
             IllegalStateException("Supplemental inference unavailable.")
         )
         try {
@@ -836,7 +847,7 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
             (appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
             val resource = resourceGovernor.snapshot()
             val power = appContext.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-            if (engine == null || _status.value.loadedModelName != expectedModel || _status.value.isBusy ||
+            if (!isEnabled() || engine == null || _status.value.loadedModelName != expectedModel || _status.value.isBusy ||
                 (expectedPath != null && _status.value.loadedModelPath != expectedPath) ||
                 !SupplementalInferencePolicy.allowed(resource, memory.lowMemory, power.isPowerSaveMode)) {
                 return@withContext Result.failure(IllegalStateException("Supplemental inference deferred."))

@@ -14,21 +14,30 @@ data class FallbackModelEntry(
 )
 
 class FallbackChainManager(
-    initialModels: List<FallbackModelEntry> = defaultFreeModels()
+    initialModels: List<FallbackModelEntry> = defaultFreeModels(),
+    initialDisabledModelIds: Set<String> = emptySet(),
+    persistDisabledModelIds: (Set<String>) -> Boolean = { true }
 ) {
-    private val _entries = MutableStateFlow(initialModels)
+    private val availability = AgentAvailabilityPolicy(initialDisabledModelIds + initialModels.filterNot { it.enabled }.map { it.id }, persistDisabledModelIds)
+    fun isModelEnabled(id: String): Boolean = availability.isEnabled(id)
+    // The upstream auto-router cannot guarantee exclusions for individual models.
+    fun canRouteModel(id: String): Boolean = isModelEnabled(id) &&
+        (id != "openrouter/free" || availability.disabled.value.none { it != "openrouter/free" })
+    private val _entries = MutableStateFlow(initialModels.map { it.copy(enabled = isModelEnabled(it.id)) })
     val entries: StateFlow<List<FallbackModelEntry>> = _entries.asStateFlow()
 
+    @Synchronized
     fun getAvailableCandidates(
         preferredModel: String? = null,
         nowMillis: Long = System.currentTimeMillis()
     ): List<String> {
         val allEntries = _entries.value
-        val enabled = allEntries.filter { it.enabled }
+        val enabled = allEntries.filter { canRouteModel(it.id) }
         val ordered = if (!preferredModel.isNullOrBlank()) {
             val configuredPreferred = allEntries.find { it.id == preferredModel }
             // A configured model disabled by the user must never be reintroduced as the preferred model.
             val preferred = when {
+                !canRouteModel(preferredModel) -> null
                 configuredPreferred?.enabled == true -> configuredPreferred
                 configuredPreferred != null -> null
                 else -> FallbackModelEntry(preferredModel, preferredModel)
@@ -77,10 +86,12 @@ class FallbackChainManager(
         }
     }
 
-    fun toggleEnabled(modelId: String) {
-        _entries.update { list ->
-            list.map { if (it.id == modelId) it.copy(enabled = !it.enabled) else it }
-        }
+    @Synchronized
+    fun toggleEnabled(modelId: String): Boolean {
+        if (_entries.value.none { it.id == modelId }) return false
+        val saved = availability.setEnabled(modelId, !isModelEnabled(modelId))
+        _entries.update { list -> list.map { if (it.id == modelId) it.copy(enabled = isModelEnabled(modelId)) else it } }
+        return saved
     }
 
     fun moveUp(modelId: String) {
@@ -111,6 +122,7 @@ class FallbackChainManager(
         }
     }
 
+    @Synchronized
     fun replaceWithLiveFreeModels(liveIds: List<String>) {
         val cleaned = liveIds
             .map { it.trim() }
@@ -124,7 +136,7 @@ class FallbackChainManager(
         }
         val existingMap = _entries.value.associateBy { it.id }
         _entries.value = prioritized.take(25).map { id ->
-            existingMap[id] ?: FallbackModelEntry(id = id, label = formatModelLabel(id), enabled = true)
+            (existingMap[id] ?: FallbackModelEntry(id = id, label = formatModelLabel(id))).copy(enabled = isModelEnabled(id))
         }
     }
 
