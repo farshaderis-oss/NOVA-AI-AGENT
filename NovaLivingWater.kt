@@ -33,7 +33,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -207,30 +206,32 @@ internal fun Modifier.novaLivingWater(
     return drawWithCache {
         val path = Path()
         val tiny = size.minDimension < 16.dp.toPx()
-        val edge = minOf(7.dp.toPx(), size.minDimension * 0.15f)
+        // Keep the outline close to the content box, including very short labels.
+        // Large gutters and oversized corner radii used to cut across multi-line text.
+        val edge = minOf(2.8.dp.toPx(), size.minDimension * 0.12f)
         val width = size.width
         val height = size.height
         val bulk = (height / 56.dp.toPx()).coerceIn(0.65f, 2.6f)
         val body = Brush.verticalGradient(listOf(
-            gleam.copy(alpha = if (contrast) 0.88f else 0.38f),
+            gleam.copy(alpha = if (contrast) 0.88f else 0.54f),
             material.copy(alpha = coreAlpha),
             (if (accent) colors.primaryContainer else material).copy(alpha = coreAlpha),
-            deep.copy(alpha = if (dark) 0.66f else 0.23f)
+            deep.copy(alpha = if (dark) 0.54f else 0.16f)
         ))
         val optics = Brush.linearGradient(
             0f to gleam.copy(alpha = 0.99f),
-            0.17f to deep.copy(alpha = 0.80f),
+            0.17f to deep.copy(alpha = 0.48f),
             0.37f to gleam.copy(alpha = 0.96f),
             0.60f to deep.copy(alpha = 0.32f),
             0.79f to gleam.copy(alpha = 0.98f),
-            1f to deep.copy(alpha = 0.76f)
+            1f to deep.copy(alpha = 0.48f)
         )
         val reflected = Brush.verticalGradient(listOf(
             gleam.copy(alpha = 0.72f), gleam.copy(alpha = 0.06f), Color.Transparent,
             deep.copy(alpha = 0.28f), gleam.copy(alpha = 0.85f)
         ))
         val dropLight = Color.White
-        val stroke = 1.55.dp.toPx()
+        val stroke = 0.9.dp.toPx()
         onDrawWithContent {
             if (tiny) {
                 drawContent()
@@ -238,29 +239,48 @@ internal fun Modifier.novaLivingWater(
             }
             val f = motion.value
             val cycle = f.time * (1.65f / bulk) + phase
-            val bob = sin(cycle) * 1.0.dp.toPx()
-            val wobble = sin(cycle * 1.7f + phase) * (0.85f + 2.0f * f.wave).dp.toPx()
-            val shiftX = f.x * edge * 0.35f
-            val shiftY = f.y * edge * 0.25f + bob
+            // Eight rounded-corner tangency points, plus smoothly bowed edges.
+            // Every control point stays in a bounded envelope, so the text never
+            // loses its background as the message grows vertically.
+            val drift = minOf(0.55.dp.toPx(), edge * 0.18f)
+            val shiftX = f.x * drift
+            val shiftY = (f.y * 0.55f + sin(cycle) * 0.45f) * drift
             val l = edge + shiftX
             val r = width - edge + shiftX
             val t = edge + shiftY
             val b = height - edge + shiftY
             val w = r - l
             val h = b - t
-            val cr = minOf(h * 0.48f, w * 0.38f)
-            val bulge = f.x * edge * 0.43f
-            val flow = (f.y * edge * 0.22f + wobble).coerceIn(-edge * 0.6f, edge * 0.6f)
+            val cr = minOf(13.dp.toPx(), h * 0.25f, w * 0.25f)
+            val amplitude = minOf(1.25.dp.toPx(), edge * 0.32f, cr * 0.28f)
+            val swell = 0.35f + f.wave * 0.65f
+            val topWave = amplitude * swell * sin(cycle * 1.15f + phase)
+            val bottomWave = amplitude * swell * sin(cycle * 1.15f + phase + 2.4f)
+            val leftWave = amplitude * (f.x * 0.55f + sin(cycle * 0.83f) * 0.45f)
+            val rightWave = amplitude * (f.x * 0.55f + sin(cycle * 0.83f + 1.8f) * 0.45f)
+            val mx = (l + r) * 0.5f
+            val my = (t + b) * 0.5f
+            val dx = (mx - l - cr) / 3f
+            val dy = (my - t - cr) / 3f
+            val k = cr * 0.55228475f
             path.reset()
-            path.moveTo(l + cr, t + wobble * 0.2f)
-            path.cubicTo(l + w * 0.31f, t - wobble, l + w * 0.61f, t + wobble + bulge * 0.35f, r - cr, t - bulge * 0.25f)
-            path.cubicTo(r + bulge * 0.35f, t - flow * 0.3f, r + bulge * 0.35f, b - cr, r - cr, b + bulge * 0.25f)
-            path.cubicTo(l + w * 0.66f, b - flow, l + w * 0.33f, b + flow, l + cr, b - wobble * 0.25f)
-            path.cubicTo(l - bulge * 0.35f, b + flow * 0.3f, l - bulge * 0.35f, t + cr, l + cr, t + wobble * 0.2f)
+            path.moveTo(l + cr, t)
+            path.cubicTo(l + cr + dx, t, mx - dx, t + topWave, mx, t + topWave)
+            path.cubicTo(mx + dx, t + topWave, r - cr - dx, t, r - cr, t)
+            path.cubicTo(r - cr + k, t, r, t + cr - k, r, t + cr)
+            path.cubicTo(r, t + cr + dy, r + rightWave, my - dy, r + rightWave, my)
+            path.cubicTo(r + rightWave, my + dy, r, b - cr - dy, r, b - cr)
+            path.cubicTo(r, b - cr + k, r - cr + k, b, r - cr, b)
+            path.cubicTo(r - cr - dx, b, mx + dx, b + bottomWave, mx, b + bottomWave)
+            path.cubicTo(mx - dx, b + bottomWave, l + cr + dx, b, l + cr, b)
+            path.cubicTo(l + cr - k, b, l, b - cr + k, l, b - cr)
+            path.cubicTo(l, b - cr - dy, l + leftWave, my + dy, l + leftWave, my)
+            path.cubicTo(l + leftWave, my - dy, l, t + cr + dy, l, t + cr)
+            path.cubicTo(l, t + cr - k, l + cr - k, t, l + cr, t)
             path.close()
-            translate(top = 1.9.dp.toPx()) { drawPath(path, color = deep.copy(alpha = if (dark) 0.30f else 0.15f)) }
+            translate(top = 0.65.dp.toPx()) { drawPath(path, color = deep.copy(alpha = if (dark) 0.30f else 0.12f)) }
             drawPath(path, body)
-            drawPath(path, reflected, style = Stroke(width = stroke * 2.05f))
+            drawPath(path, reflected, style = Stroke(width = stroke * 1.55f))
             drawPath(path, optics, style = Stroke(width = stroke))
             // A few independently phased drops after real acceleration; never a moving hit target.
             val localAge = f.spillAge - ((seed and 7) * 0.018f)
