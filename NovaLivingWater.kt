@@ -208,14 +208,14 @@ internal fun Modifier.novaLivingWater(
     val material = if (dark) Color(0xFF26364D) else Color(0xFFE6F1FF)
     val deep = if (dark) Color(0xFF182A4A) else Color(0xFF4178B8)
     val gleam = if (dark) Color(0xFFB9DEFF) else Color.White
-    val coreAlpha = if (contrast) 0.96f else if (dark) 0.78f else 0.33f
+    val coreAlpha = if (contrast) 0.96f else if (dark) 0.74f else 0.20f
     val phase = ((seed and 1023) / 1024f) * 6.2831853f
     return drawWithCache {
         val path = Path()
         val tiny = size.minDimension < 16.dp.toPx()
         // Keep the outline close to the content box, including very short labels.
         // Large gutters and oversized corner radii used to cut across multi-line text.
-        val edge = minOf(5.5.dp.toPx(), size.minDimension * 0.17f)
+        val edge = minOf(6.dp.toPx(), size.minDimension * 0.17f)
         val width = size.width
         val height = size.height
         val bulk = (height / 56.dp.toPx()).coerceIn(0.65f, 2.6f)
@@ -262,13 +262,15 @@ internal fun Modifier.novaLivingWater(
             val b = height - edge + shiftY
             val w = r - l
             val h = b - t
-            val cr = minOf(29.dp.toPx(), h * 0.39f, w * 0.36f)
+            val cr = minOf(42.dp.toPx(), h * 0.46f, w * 0.41f)
             val amplitude = minOf(3.5.dp.toPx(), edge * 0.46f, cr * 0.32f)
             val swell = 0.62f + f.wave * 0.38f
             val topWave = amplitude * swell * sin(cycle * 1.15f + phase)
             val bottomWave = amplitude * (0.55f + 0.45f * swell * sin(cycle * 1.15f + phase + 2.4f))
             val leftWave = amplitude * (f.x * 0.55f + sin(cycle * 0.83f) * 0.45f)
             val rightWave = amplitude * (f.x * 0.55f + sin(cycle * 0.83f + 1.8f) * 0.45f)
+            // A connected capillary lobe; bounded inside the gutter even during motion.
+            val lobe = if (!contrast && width > 48.dp.toPx() && height > 30.dp.toPx()) minOf(edge * 0.34f, amplitude) else 0f
             val mx = (l + r) * 0.5f
             val my = (t + b) * 0.5f
             val dx = (mx - l - cr) / 3f
@@ -279,8 +281,8 @@ internal fun Modifier.novaLivingWater(
             path.cubicTo(l + cr + dx, t, mx - dx, t + topWave, mx, t + topWave)
             path.cubicTo(mx + dx, t + topWave, r - cr - dx, t, r - cr, t)
             path.cubicTo(r - cr + k, t, r, t + cr - k, r, t + cr)
-            path.cubicTo(r, t + cr + dy, r + rightWave, my - dy, r + rightWave, my)
-            path.cubicTo(r + rightWave, my + dy, r, b - cr - dy, r, b - cr)
+            path.cubicTo(r, t + cr + dy, r + rightWave + lobe, my - dy, r + rightWave + lobe, my)
+            path.cubicTo(r + rightWave + lobe, my + dy, r, b - cr - dy, r, b - cr)
             path.cubicTo(r, b - cr + k, r - cr + k, b, r - cr, b)
             path.cubicTo(r - cr - dx, b, mx + dx, b + bottomWave, mx, b + bottomWave)
             path.cubicTo(mx - dx, b + bottomWave, l + cr + dx, b, l + cr, b)
@@ -307,25 +309,14 @@ internal fun Modifier.novaLivingWater(
                 }
             }
             if (!rendered) {
-                translate(left = 0.8.dp.toPx(), top = 2.5.dp.toPx()) {
-                    drawPath(path, deep.copy(alpha = if (dark) 0.34f else 0.12f), style = Stroke(width = 4.dp.toPx()))
-                    drawPath(path, deep.copy(alpha = if (dark) 0.42f else 0.19f))
+                translate(left = 0.8.dp.toPx(), top = 3.2.dp.toPx()) {
+                    drawPath(path, deep.copy(alpha = if (dark) 0.22f else 0.07f), style = Stroke(width = 6.dp.toPx()))
+                    drawPath(path, deep.copy(alpha = if (dark) 0.30f else 0.11f), style = Stroke(width = 3.dp.toPx()))
+                    drawPath(path, deep.copy(alpha = if (dark) 0.31f else 0.10f))
                 }
                 drawPath(path, body)
                 drawPath(path, reflected, style = Stroke(width = stroke * 3.4f))
                 drawPath(path, optics, style = Stroke(width = stroke))
-            }
-            // Small water bead alongside the mass (in a rounded corner, never on the text).
-            if (!contrast && width > 48.dp.toPx() && height > 30.dp.toPx()) {
-                val radius = minOf(3.2.dp.toPx(), edge * 0.62f)
-                val beadX = if ((seed and 1) == 0) radius + 0.8.dp.toPx() else width - radius - 0.8.dp.toPx()
-                val beadY = radius + 1.dp.toPx() + (0.5f + 0.5f * sin(cycle)) * 1.6.dp.toPx()
-                val center = Offset(beadX, beadY)
-                drawCircle(deep.copy(alpha = 0.24f), radius, center + Offset(0.6.dp.toPx(), 1.2.dp.toPx()))
-                drawCircle(Brush.radialGradient(0f to Color.White.copy(alpha = 0.94f),
-                    0.40f to material.copy(alpha = 0.42f), 0.75f to deep.copy(alpha = 0.48f),
-                    1f to gleam.copy(alpha = 0.92f), center = center - Offset(radius * 0.19f, radius * 0.20f),
-                    radius = radius * 1.25f), radius, center)
             }
             // A few independently phased drops after real acceleration; never a moving hit target.
             val localAge = f.spillAge - ((seed and 7) * 0.018f)
@@ -408,10 +399,23 @@ private const val NOVA_DROPLET_AGSL = """
         q.x += a * (0.70*sin(uv.y*3.1 + uPhase*0.81) + 0.34*uMotion.x*uv.y -
                     0.55*sidePool*(0.6+0.4*sin(uPhase*0.72))*clamp(uv.x,-1.0,1.0));
         q.y += a * (0.59*sin(uv.x*3.4 - uPhase*1.12) - 0.30*uMotion.y*uv.x);
-        float corner = min(34.0, min(halfSize.x, halfSize.y)*0.87);
+        float corner = min(44.0, min(halfSize.x, halfSize.y)*0.91);
         corner *= 1.0 + 0.12*sin(uv.x*1.7 + uv.y*1.6 + uPhase*0.63);
         float2 k = abs(q) - halfSize + corner;
-        return length(max(k, float2(0.0))) + min(max(k.x,k.y),0.0) - corner;
+        float body = length(max(k, float2(0.0))) + min(max(k.x,k.y),0.0) - corner;
+        // Smooth union with a small surface-tension lobe. It shares the same normal,
+        // reflection and shadow as the main body instead of looking like an icon.
+        if (uFlags.y < 0.5 && uSize.x > 48.0 && uSize.y > 30.0) {
+            float beadRadius = min(uEdge*0.84, 4.6);
+            // Continuous displacement along the right edge, never a jumping detached bead.
+            float2 center = float2(halfSize.x - beadRadius*0.52,
+                (0.12 + 0.18*sin(uPhase*0.52))*halfSize.y);
+            float bead = length(q-center) - beadRadius;
+            float join = max(1.0, beadRadius*0.70);
+            float blend = max(join-abs(body-bead),0.0)/join;
+            body = min(body,bead) - blend*blend*join*0.25;
+        }
+        return body;
     }
 
     float heightAt(float d, float radius) {
@@ -426,13 +430,14 @@ private const val NOVA_DROPLET_AGSL = """
         float mask = 1.0 - smoothstep(-aa, aa, d);
         // Shadow at a different position makes the liquid read as suspended above the page.
         float shadowD = distanceToWater(p - float2(0.9 + 0.6*uMotion.x, 2.9));
-        float shadow = exp(-square(max(shadowD, 0.0)/2.5)) *
-                       (1.0-mask) * mix(0.25, 0.40, uFlags.x);
+        float ambient = exp(-square(max(shadowD, 0.0)/3.8));
+        float contact = exp(-square(max(shadowD, 0.0)/1.5));
+        float shadow = (ambient*0.11 + contact*0.12)*(1.0-mask)*mix(1.0,1.55,uFlags.x);
         if (mask < 0.001) {
             return half4(half3(uDeep * shadow), half(shadow));
         }
 
-        float radius = min(14.0, max(3.0, min(uSize.x,uSize.y)*0.28));
+        float radius = min(23.0, max(3.0, min(uSize.x,uSize.y)*0.38));
         float h = heightAt(d,radius);
         float stepSize = max(0.55, 1.0/uScale);
         float dx = heightAt(distanceToWater(p+float2(stepSize,0.0)),radius) -
@@ -460,9 +465,9 @@ private const val NOVA_DROPLET_AGSL = """
         float3 tint = mix(uTint, uDeep, 0.08+0.22*lower*(1.0-depth));
         tint = mix(tint, reflected, min(0.82, fresnel+0.10*softLight));
         tint = mix(tint,float3(0.95,0.99,1.0),clamp(glossy*0.83+rim*upper*0.64+caustic*0.50,0.0,0.96));
-        float opacity = mix(0.28,0.78,uFlags.x) + 0.08*uFlags.z;
+        float opacity = mix(0.14,0.68,uFlags.x) + 0.06*uFlags.z;
         opacity = max(opacity, 0.94*uFlags.y);
-        opacity = clamp(opacity+0.46*fresnel+0.40*glossy+0.35*rim+0.30*caustic,0.0,0.99);
+        opacity = clamp(opacity+0.60*fresnel+0.36*glossy+0.40*rim+0.36*caustic,0.0,0.99);
         float a = opacity * mask;
         // Premultiplied source-over for AGSL. No sampled or blurred text layer.
         float3 rgb = tint*a + uDeep*shadow*(1.0-a);
