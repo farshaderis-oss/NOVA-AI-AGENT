@@ -51,7 +51,7 @@ class DeviceInfoTool(private val context: Context) : ToolContract {
     override val description = "Read real Build, RAM, and Storage info"
     override val category = ToolCategory.SYSTEM
     override val inputSchema = emptyMap<String, String>()
-    override val outputSchema = mapOf("model" to "String", "android" to "String", "ramMb" to "Long", "freeStorageGb" to "Long")
+    override val outputSchema = mapOf("model" to "String", "android" to "String", "ramMb" to "RamPair", "freeStorageGb" to "Long")
     override val requiredPermissions = emptyList<String>()
     override val riskLevel = RiskLevel.LOW
     override val timeoutMs = 5000L

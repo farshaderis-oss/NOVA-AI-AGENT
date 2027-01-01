@@ -14,6 +14,8 @@ import com.example.novaaiagent.core.ai.LanguageBridgeMode
 import com.example.novaaiagent.core.ai.ProcessingPowerMode
 import com.example.novaaiagent.core.ai.ProcessingPowerPolicy
 import org.json.JSONObject
+import com.example.novaaiagent.agent.AgentPerformance
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -133,6 +135,7 @@ class PreferencesStore(context: Context) {
             prefs[KEY_LOCAL_MODEL] = state.localServerModel
             prefs[KEY_VOICE_AUTO_SPEAK] = state.voiceAutoSpeak
             prefs[KEY_MEMORY_ENABLED] = state.memoryEnabled
+            if (!state.memoryEnabled) prefs.remove(KEY_AGENT_PERFORMANCE)
             prefs[KEY_NOTIFICATIONS] = state.notificationsEnabled
             prefs[KEY_BACKGROUND] = state.backgroundTasksEnabled
             prefs[KEY_AUTOMATION_APPROVAL] = state.automationRequireApproval
@@ -144,10 +147,43 @@ class PreferencesStore(context: Context) {
     suspend fun saveEnabledTools(ids: Set<String>) {
         dataStore.edit { prefs ->
             prefs[KEY_ENABLED_TOOLS] = ids
+            if ("mem" !in ids) prefs.remove(KEY_AGENT_PERFORMANCE)
+        }
+    }
+
+    suspend fun clearAgentPerformance() {
+        dataStore.edit { it.remove(KEY_AGENT_PERFORMANCE) }
+    }
+
+    suspend fun readAgentPerformance(): Map<String, List<Long>> =
+        AgentPerformance.decode(dataStore.data.first()[KEY_AGENT_PERFORMANCE].orEmpty())
+
+    suspend fun recordAgentPerformance(samples: List<Pair<String, Long>>) {
+        if (samples.isEmpty()) return
+        dataStore.edit { prefs ->
+            // Recheck current settings inside the atomic update.
+            if (prefs[KEY_MEMORY_ENABLED] == false || "mem" !in (prefs[KEY_ENABLED_TOOLS] ?: setOf("sys", "web", "file", "mem"))) return@edit
+            val initial = AgentPerformance.decode(prefs[KEY_AGENT_PERFORMANCE].orEmpty())
+            val updated = samples.fold(initial) { state, sample -> AgentPerformance.record(state, sample.first, sample.second) }
+            prefs[KEY_AGENT_PERFORMANCE] = AgentPerformance.encode(updated)
+        }
+    }
+
+    suspend fun replaceAgentProbeSamples(samples: Map<String, List<Long>>) {
+        if (samples.isEmpty()) return
+        dataStore.edit { prefs ->
+            if (prefs[KEY_MEMORY_ENABLED] == false || "mem" !in (prefs[KEY_ENABLED_TOOLS] ?: setOf("sys", "web", "file", "mem"))) return@edit
+            var state = AgentPerformance.decode(prefs[KEY_AGENT_PERFORMANCE].orEmpty())
+            for ((key, values) in samples) {
+                if (values.size != 3 || values.any { it != -1L && it != 0L }) continue
+                state = values.fold(state - key) { current, value -> AgentPerformance.record(current, key, value) }
+            }
+            prefs[KEY_AGENT_PERFORMANCE] = AgentPerformance.encode(state)
         }
     }
 
     companion object {
+        private val KEY_AGENT_PERFORMANCE = stringPreferencesKey("agent_performance_v1")
         private val KEY_PROVIDER_CONFIGS = stringPreferencesKey("provider_configs_json")
         private val KEY_LANGUAGE_BRIDGE = stringPreferencesKey("language_bridge_modes_json")
         private val KEY_PROCESSING_POWER = stringPreferencesKey("processing_power_json")

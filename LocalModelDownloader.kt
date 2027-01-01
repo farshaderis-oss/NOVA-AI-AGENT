@@ -514,7 +514,7 @@ class NovaDownloadService : Service() {
                     val spec = DirectModelCatalog.find(command.getStringExtra(EXTRA_MODEL).orEmpty())
                     val engine = app.localInferenceEngine
                     val automatic = command.getBooleanExtra(EXTRA_AUTO_MODEL, false)
-                    if (spec == null || !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
+                    if (spec == null || !app.agentAvailability.isEnabled("local_mediapipe") || !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
                         (automatic && engine.status.value.loadedModelPath != null)) {
                         coordinator.mutableModelRunning.value = false
                         stopWhenIdle()

@@ -385,7 +385,9 @@ private fun SettingsSectionContent(
                             "local_openai" to (if (isFa) "سرور محلی / شبکه LAN (Ollama / LM Studio / FreeLLMAPI)" else "Local / LAN Server (OpenAI-Compatible)"),
                             "local_mediapipe" to (if (isFa) "اجرای کاملاً آفلاین روی گوشی (MediaPipe)" else "On-Device Offline (MediaPipe)")
                         )
-                        options.forEach { (id, label) ->
+                        val disabledProviders by stateHolder.disabledAgentProviders.collectAsStateWithLifecycle()
+                        val additionalProviders = stateHolder.registeredAgentProviders().filterNot { item -> options.any { it.first == item.first } }
+                        (options + additionalProviders).forEach { (id, label) ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -396,7 +398,11 @@ private fun SettingsSectionContent(
                                     selected = settings.aiProvider == id,
                                     onClick = { stateHolder.updateProvider(id) }
                                 )
-                                Text(label, style = MaterialTheme.typography.bodyMedium)
+                                Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                Switch(checked = id !in disabledProviders, onCheckedChange = { enabled ->
+                                    stateHolder.setAgentProviderEnabled(id, enabled)
+                                    if (enabled && id == "local_mediapipe") stateHolder.ensureOfflineModel()
+                                })
                             }
                         }
                         Spacer(modifier = Modifier.height(4.dp))

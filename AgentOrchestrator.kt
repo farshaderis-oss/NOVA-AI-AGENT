@@ -1,7 +1,5 @@
 package com.example.novaaiagent.agent
 
-import com.example.novaaiagent.core.ai.AiRequest
-import com.example.novaaiagent.core.ai.AiResult
 import com.example.novaaiagent.core.ai.ProviderRegistry
 import com.example.novaaiagent.core.security.SecureStorageManager
 import com.example.novaaiagent.core.security.GuardDecision
@@ -70,6 +68,9 @@ class AgentOrchestrator(
     private var lastProviderId: String? = null
     private var lastModel: String = "gemini-2.5-flash"
     private var lastConversationId: String? = null
+    private var lastChatPlan: ChatToolPlan? = null
+    private var lastRequireApproval: Boolean = true
+    private var lastReadOnlyRun: Boolean = false
     private val toolCircuitBreakers = mutableMapOf<String, CircuitBreaker>()
 
     fun startTask(
@@ -90,11 +91,14 @@ class AgentOrchestrator(
         lastModel = model
         lastProviderId = providerId
         lastConversationId = conversationId
+        lastChatPlan = chatPlan
+        lastRequireApproval = requireApprovalForRisky
         val runId = "run-${UUID.randomUUID()}"
         val startMillis = System.currentTimeMillis()
         val verifiedPlan = chatPlan?.takeIf { it in ChatToolRouter.candidates(lastRequest) }
         val plannedTools = if (chatPlan != null) listOfNotNull(verifiedPlan?.let { toolRegistry.get(it.toolId) })
             else selectToolsForIntent(lastRequest)
+        lastReadOnlyRun = plannedTools.isNotEmpty() && plannedTools.all { it.id in setOf("sys_battery_status", "sys_device_info", "memory_search", "platform_role_notif_status") }
 
         val steps = plannedTools.mapIndexed { idx, tool ->
             AgentStep(
@@ -150,8 +154,8 @@ class AgentOrchestrator(
         runJob = scope.launch {
             persistRun(runId, lastRequest, AgentLifecycleState.PLANNING, startMillis, steps)
             val collectedOutputs = mutableListOf<ToolOutput>()
-            if ((explicitWeb != null || chatPlan != null) && plannedTools.isEmpty()) collectedOutputs += ToolOutput(
-                chatPlan?.toolId ?: "web_fetch_preview", false, "ابزار یا فرمان معتبر در دسترس نیست؛ هیچ کاری اجرا نشد.",
+            if (plannedTools.isEmpty()) collectedOutputs += ToolOutput(
+                chatPlan?.toolId ?: "mission", false, "ابزار یا فرمان معتبر در دسترس نیست؛ هیچ کاری اجرا نشد.",
                 "Tool or valid command unavailable; no action executed.", errorCode = "TOOL_UNAVAILABLE")
             var reportUrl: String? = null
             var reportHtml: String? = null
@@ -216,7 +220,7 @@ class AgentOrchestrator(
                     )
                 }
 
-                val toolInput = verifiedPlan?.input ?: buildToolInput(tool, lastRequest)
+                val toolInput = verifiedPlan?.input ?: ChatToolRouter.candidates(lastRequest).singleOrNull { it.toolId == tool.id }?.input ?: buildToolInput(tool, lastRequest)
                 val stepUrl = toolInput.params["url"]?.takeIf { it.startsWith("https://") } ?: extractHttpsUrl(lastRequest)
                 val isWebTool = tool.id.contains("web", ignoreCase = true) || stepUrl != null
                 pushMonitorEvent(
@@ -279,8 +283,20 @@ class AgentOrchestrator(
                     ToolOutput(tool.id, false, "اجرای ابزار با خطا مواجه شد.", "Tool execution failed.", errorCode = "TOOL_EXECUTION_FAILED")
                 }
 
+                val validated = if (disabled || denied || circuitOpen) ResultValidator.validate(tool, rawOutput)
+                else VerifiedToolRecovery.recover(tool, toolInput, rawOutput, stillAuthorized = {
+                    waitIfPaused()
+                    isToolEnabled(tool) && !securityGuard.isEmergencyStopped() &&
+                        securityGuard.evaluateAction(tool.id, requireApprovalForRisky = true) == GuardDecision.ALLOW
+                }, onRetry = {
+                    _state.update { it.copy(statusNoteFa = "در حال بررسی مجدد نتیجه نامعتبر…",
+                        statusNoteEn = "Rechecking invalid diagnostic evidence…") }
+                    pushMonitorEvent(kind = AgentActionKind.TOOL_CALL,
+                        statusFa = "بازخوانی ایمن ابزار", statusEn = "Safe diagnostic retry",
+                        titleFa = "بررسی مجدد نتیجه", titleEn = "Recheck diagnostic evidence",
+                        toolName = tool.id, isTyping = true)
+                })
                 val stepDurationMs = (System.currentTimeMillis() - stepStartMs).coerceAtLeast(1L)
-                val validated = ResultValidator.validate(tool, rawOutput)
                 if (!disabled && !denied && !circuitOpen) {
                     if (validated.success) breaker.recordSuccess() else breaker.recordFailure()
                 }
@@ -340,8 +356,8 @@ class AgentOrchestrator(
                 ChatToolRouter.verifiedReport(result, format)
             } else if (explicitWeb != null) {
                 collectedOutputs.joinToString(" • ") { it.summaryFa } to collectedOutputs.joinToString(" • ") { it.summaryEn }
-            } else buildFinalSummary(collectedOutputs, language, model, providerId)
-            val finalLifecycle = if (collectedOutputs.all { it.success }) {
+            } else buildFinalSummary(collectedOutputs)
+            val finalLifecycle = if (collectedOutputs.isNotEmpty() && collectedOutputs.all { it.success }) {
                 AgentLifecycleState.COMPLETED
             } else {
                 AgentLifecycleState.FAILED
@@ -409,8 +425,9 @@ class AgentOrchestrator(
     }
 
     fun retryLast() {
-        if (lastRequest.isNotBlank()) {
-            startTask(lastRequest, lastLanguage, lastModel, providerId = lastProviderId, conversationId = lastConversationId)
+        if (lastRequest.isNotBlank() && lastReadOnlyRun && _state.value.lifecycle == AgentLifecycleState.FAILED) {
+            startTask(lastRequest, lastLanguage, lastModel, requireApprovalForRisky = lastRequireApproval,
+                providerId = lastProviderId, conversationId = lastConversationId, chatPlan = lastChatPlan)
         }
     }
 
@@ -609,35 +626,37 @@ class AgentOrchestrator(
     }
 
     fun selectToolsForIntent(request: String): List<ToolContract> {
+        if (RiskPolicyEngine.containsPolicyOverrideAttempt(request) || ChatToolRouter.requiresUnsupportedWebAction(request)) return emptyList()
         val explicitWeb = parseExplicitWebCommand(request)
         if (explicitWeb != null) return if (explicitWeb.url != null)
             listOfNotNull(toolRegistry.get("web_fetch_preview")) else emptyList()
-        val q = request.lowercase()
+        val plans = ChatToolRouter.candidates(request)
+        if (plans.isNotEmpty()) {
+            if (plans.size > 1 && plans.any { it.toolId !in setOf("sys_battery_status", "sys_device_info") }) return emptyList()
+            return plans.mapNotNull { toolRegistry.get(it.toolId) }.takeIf { it.size == plans.size }.orEmpty()
+        }
+        val q = request.lowercase().replace('\u200c', ' ')
+        if (Regex("""چطور|چگونه|نحوه|مثال|ترجمه|نکن|how to|do not|don't""").containsMatchIn(q)) return emptyList()
         val chosen = mutableListOf<ToolContract>()
         fun addIfPresent(id: String) {
             toolRegistry.get(id)?.let { if (it !in chosen) chosen.add(it) }
         }
         if ("باتری" in q || "battery" in q) addIfPresent("sys_battery_status")
-        if ("دستگاه" in q || "رم" in q || "حافظه" in q && "گوشی" in q || "device" in q || "ram" in q || "storage" in q) {
+        if ("دستگاه" in q || Regex("""(?:^|\s)رم(?:\s|$)""").containsMatchIn(q) || "حافظه" in q && "گوشی" in q || Regex("""\b(?:device|ram|storage)\b""").containsMatchIn(q)) {
             addIfPresent("sys_device_info")
         }
-        if ("وای‌فای" in q || "وایفای" in q || "wifi" in q || "بلوتوث" in q || "bluetooth" in q || "تنظیمات" in q || "settings" in q) {
-            addIfPresent("sys_open_settings")
-        }
+        // Settings can be opened only through an explicit validated plan.
         if ("اعلان" in q || "notif" in q || "دستیار" in q || "role" in q) {
             addIfPresent("platform_role_notif_status")
         }
-        if ("پیامک" in q || "sms" in q || "تماس" in q || "dial" in q || "زنگ" in q || "آلارم" in q || "alarm" in q || "دوربین" in q || "camera" in q) {
+        if (Regex("""باز کن|باز بکن|open|launch""").containsMatchIn(q) &&
+            Regex("""پیامک|sms|تماس|dial|زنگ|آلارم|alarm|دوربین|camera""").containsMatchIn(q)) {
             addIfPresent("sys_launch_intent")
         }
         if ("حافظه" in q || "یادت" in q || "memory" in q) {
             addIfPresent("memory_search")
         }
-        if ("https://" in q) {
-            addIfPresent("web_fetch_preview")
-        }
-        if (chosen.isEmpty()) {
-            addIfPresent("memory_search")
+        if (chosen.isEmpty() && q in setOf("بررسی وضعیت و اجرای چرخه جدید", "run a new verified workflow")) {
             addIfPresent("sys_battery_status")
             addIfPresent("sys_device_info")
         }
@@ -664,34 +683,10 @@ class AgentOrchestrator(
         }
     }
 
-    private suspend fun buildFinalSummary(
-        outputs: List<ToolOutput>,
-        language: AppLanguage,
-        model: String,
-        providerId: String?
-    ): Pair<String, String> {
+    /** No model can invent or rephrase the outcome; private tool evidence stays local. */
+    private fun buildFinalSummary(outputs: List<ToolOutput>): Pair<String, String> {
         val joinedFa = outputs.joinToString(" • ") { it.summaryFa }
         val joinedEn = outputs.joinToString(" • ") { it.summaryEn }
-        val provider = providerRegistry?.geminiForSummary(providerId)
-        val key = if (provider != null) secureStorage?.getApiKey().orEmpty() else ""
-        if (provider != null && key.isNotBlank()) {
-            val res = provider.sendMessage(
-                apiKey = key,
-                request = AiRequest(
-                    model = model,
-                    systemInstruction = if (language == AppLanguage.FA) {
-                        "نتیجه ابزارها را در یک جمله شفاف فارسی جمع‌بندی کن."
-                    } else {
-                        "Summarize these tool outputs in one concise sentence."
-                    },
-                    history = emptyList(),
-                    userPrompt = joinedEn
-                )
-            )
-            if (res is AiResult.Success) {
-                return res.data.text to res.data.text
-            }
-        }
         return "جمع‌بندی اجرا: $joinedFa" to "Summary: $joinedEn"
     }
 
