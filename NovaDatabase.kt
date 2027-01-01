@@ -18,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MessageReportEntity::class
     ],
     version = 4,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class NovaDatabase : RoomDatabase() {
     abstract fun conversationDao(): ConversationDao

@@ -210,6 +210,26 @@ jobs:
           path: app/build/reports/lint-results-compact.html
           if-no-files-found: ignore
 
+      - name: Verify exported Room schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          schema=app/schemas/com.example.novaaiagent.data.local.NovaDatabase/4.json
+          test -s "$schema"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["database"]["version"] == 4 and len(d["database"]["entities"]) == 7' "$schema"
+          # This is generated schema metadata, not user database contents.
+          echo "NOVA_ROOM_SCHEMA_START"
+          cat "$schema"
+          echo
+          echo "NOVA_ROOM_SCHEMA_END"
+      - name: Upload generated Room schema
+        uses: actions/upload-artifact@v4
+        with:
+          name: NOVA-Room-schema
+          retention-days: 7
+          path: app/schemas/**/*.json
+          if-no-files-found: error
+
       - name: Build and verify standard ARM64 APK
         run: |
           set -euo pipefail
