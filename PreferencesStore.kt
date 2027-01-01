@@ -151,6 +151,10 @@ class PreferencesStore(context: Context) {
         }
     }
 
+    suspend fun clearAgentPerformance() {
+        dataStore.edit { it.remove(KEY_AGENT_PERFORMANCE) }
+    }
+
     suspend fun readAgentPerformance(): Map<String, List<Long>> =
         AgentPerformance.decode(dataStore.data.first()[KEY_AGENT_PERFORMANCE].orEmpty())
 

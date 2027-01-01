@@ -59,3 +59,12 @@ class ResourceGovernor(context: Context) {
         )
     }
 }
+
+/** Optional model work never competes for scarce device resources. */
+object SupplementalInferencePolicy {
+    fun allowed(availableRamMb: Long, batteryPercent: Int, charging: Boolean,
+                thermalLabel: String, lowMemory: Boolean, powerSave: Boolean): Boolean =
+        availableRamMb >= 768L && !lowMemory && !powerSave &&
+            (charging || batteryPercent >= 20) &&
+            thermalLabel in setOf("Normal", "Light", "Moderate", "Unavailable")
+}

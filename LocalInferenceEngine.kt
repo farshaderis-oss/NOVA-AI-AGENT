@@ -791,20 +791,47 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
             val engine = llmInference ?: return@withLock Result.failure(
                 IllegalStateException("No offline model loaded in memory.")
             )
-            runCatching {
-                val options = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-                    .setTemperature(0.25f)
-                    .setTopK(20)
-                    .setTopP(0.85f)
-                    .build()
-                val session = LlmInferenceSession.createFromOptions(engine, options)
-                try {
-                    session.addQueryChunk(prompt)
-                    session.generateResponse().trim()
-                } finally {
-                    session.close()
-                }
+            runSession(engine, prompt)
+        }
+    }
+
+    /** Only a loaded model, no tool calls, no implicit download or queued native sessions. */
+    suspend fun generateSupplemental(expectedModel: String, prompt: String): Result<String> = withContext(Dispatchers.IO) {
+        if (prompt.length !in 1..5000 || !mutex.tryLock()) return@withContext Result.failure(
+            IllegalStateException("Supplemental inference unavailable.")
+        )
+        try {
+            val engine = llmInference
+            val memory = ActivityManager.MemoryInfo()
+            (appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
+            val resource = resourceGovernor.snapshot()
+            val power = appContext.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            if (engine == null || _status.value.loadedModelName != expectedModel || _status.value.isBusy ||
+                !SupplementalInferencePolicy.allowed(resource.availableRamMb, resource.batteryPercent,
+                    resource.isCharging, resource.thermalStatusLabel, memory.lowMemory, power.isPowerSaveMode)) {
+                return@withContext Result.failure(IllegalStateException("Supplemental inference deferred."))
             }
+            currentCoroutineContext().ensureActive()
+            val result = runSession(engine, prompt)
+            currentCoroutineContext().ensureActive()
+            result
+        } finally {
+            mutex.unlock()
+        }
+    }
+
+    private fun runSession(engine: LlmInference, prompt: String): Result<String> = runCatching {
+        val options = LlmInferenceSession.LlmInferenceSessionOptions.builder()
+            .setTemperature(0.25f)
+            .setTopK(20)
+            .setTopP(0.85f)
+            .build()
+        val session = LlmInferenceSession.createFromOptions(engine, options)
+        try {
+            session.addQueryChunk(prompt)
+            session.generateResponse().trim()
+        } finally {
+            session.close()
         }
     }
 }

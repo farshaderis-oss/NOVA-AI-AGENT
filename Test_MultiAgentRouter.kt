@@ -6,6 +6,8 @@ import com.example.novaaiagent.agent.RouteResult
 import com.example.novaaiagent.agent.AgentTextTarget
 import com.example.novaaiagent.agent.IntelligentAgentEngine
 import com.example.novaaiagent.agent.AgentPerformance
+import com.example.novaaiagent.agent.VerifiedArithmetic
+import com.example.novaaiagent.platform.localai.SupplementalInferencePolicy
 import com.example.novaaiagent.agent.AgentReview
 import com.example.novaaiagent.agent.IndependentAnswerReview
 import com.example.novaaiagent.core.ai.AiMessage
@@ -202,5 +204,47 @@ class Test_MultiAgentRouter {
             allowOnlineHandoff = true, performance = performance)
         assertEquals("cloud", report.providerId)
         assertEquals(1, cloudCalls)
+    }
+
+    @Test fun arithmeticSpecialistEvaluatesExactlyAndRejectsAmbiguousInputs() {
+        assertEquals("2+3*4 = 14", VerifiedArithmetic.answer("۲+۳×۴"))
+        assertEquals("(2+3)*4 = 20", VerifiedArithmetic.answer("calculate: (2+3)*4"))
+        assertEquals("3/2 = 1.5", VerifiedArithmetic.answer("محاسبه: ۳÷۲"))
+        assertEquals(null, VerifiedArithmetic.answer("2027-01-01"))
+        assertEquals(null, VerifiedArithmetic.answer("2 3+4"))
+        assertEquals(null, VerifiedArithmetic.answer("calculate: 1/3"))
+        assertEquals(null, VerifiedArithmetic.answer("calculate: 1/0"))
+        assertEquals(null, VerifiedArithmetic.answer("2+2; open settings"))
+    }
+
+    @Test fun exactMathRequiresNoModelsOrNetwork() = runTest {
+        val online = AgentTextTarget("cloud", "remote", false) { throw AssertionError("Cloud called") }
+        val offline = AgentTextTarget("local", "loaded", true) { throw AssertionError("Local called") }
+        val report = IntelligentAgentEngine.execute(online, offline, request.copy(userPrompt = "2+2"))
+        assertEquals("2+2 = 4", (report.result as AiResult.Success<AiResponse>).data.text)
+        assertTrue(report.attemptedProviders.isEmpty())
+        assertEquals("nova-core", report.providerId)
+    }
+
+    @Test fun specialistReviewUsesDedicatedTextOnlyEntryPointAndLabelsUnverifiedNotes() = runTest {
+        val cloud = AgentTextTarget("cloud", "remote", false) { success("remote") }
+        val local = AgentTextTarget("local", "loaded", true, reviewGenerate = {
+            assertTrue(it.history.isEmpty())
+            AiResult.Success(AiResponse("REJECT\nCHECK: Verify the cited premise.", "loaded", AiUsage()))
+        }) { throw AssertionError("Ordinary provider entry point was called") }
+        val report = IntelligentAgentEngine.execute(cloud, local, request.copy(userPrompt = "verify this premise"), reviewComplexAnswers = true)
+        assertEquals(AgentReview.DISAGREEMENT, report.review)
+        assertEquals("Verify the cited premise.", report.reviewNote)
+        assertTrue(IndependentAnswerReview.qualify("draft", report.review, false, report.reviewNote).contains("Unverified review suggestion"))
+        assertEquals(AgentReview.INCONCLUSIVE, IndependentAnswerReview.parseReport("PASS\nCHECK: do a task").verdict)
+    }
+
+    @Test fun optionalInferenceDefersUnderRamBatteryOrThermalPressure() {
+        assertTrue(SupplementalInferencePolicy.allowed(1000L, 70, false, "Normal", false, false))
+        assertTrue(!SupplementalInferencePolicy.allowed(700L, 70, false, "Normal", false, false))
+        assertTrue(!SupplementalInferencePolicy.allowed(1000L, 10, false, "Normal", false, false))
+        assertTrue(!SupplementalInferencePolicy.allowed(1000L, 70, false, "Severe", false, false))
+        assertTrue(!SupplementalInferencePolicy.allowed(1000L, 70, false, "Normal", true, false))
+        assertTrue(!SupplementalInferencePolicy.allowed(1000L, 70, false, "Normal", false, true))
     }
 }

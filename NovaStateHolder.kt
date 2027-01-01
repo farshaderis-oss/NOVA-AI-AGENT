@@ -14,6 +14,7 @@ import com.example.novaaiagent.agent.ChatToolRouter
 import com.example.novaaiagent.agent.AgentTextTarget
 import com.example.novaaiagent.agent.IntelligentAgentEngine
 import com.example.novaaiagent.agent.IndependentAnswerReview
+import com.example.novaaiagent.agent.VerifiedArithmetic
 import com.example.novaaiagent.agent.BackgroundAgentPolicy
 import com.example.novaaiagent.worker.BackgroundTaskScheduler
 import kotlinx.coroutines.withTimeoutOrNull
@@ -736,7 +737,17 @@ class NovaStateHolder(
         val key = activeKeyForProvider(providerId)
         val optionalKey = providerId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
         if (key.isBlank() && !optionalKey) return null
-        return AgentTextTarget(providerId, model, providerId == "local_mediapipe") { request ->
+        val engine = localInferenceEngine
+        val reviewer: (suspend (AiRequest) -> AiResult<com.example.novaaiagent.core.ai.AiResponse>)? =
+            if (providerId == "local_mediapipe" && engine != null) { req ->
+                val result = engine.generateSupplemental(model, req.systemInstruction + "\n" + req.userPrompt)
+                result.fold(
+                    onSuccess = { text -> AiResult.Success(com.example.novaaiagent.core.ai.AiResponse(text, model,
+                        com.example.novaaiagent.core.ai.AiUsage())) },
+                    onFailure = { AiResult.Failure(503, "بازبینی محلی فعلاً در دسترس نیست.", "Local review unavailable.") }
+                )
+            } else null
+        return AgentTextTarget(providerId, model, providerId == "local_mediapipe", reviewGenerate = reviewer) { request ->
             provider.sendMessage(key, request)
         }
     }
@@ -1379,7 +1390,12 @@ class NovaStateHolder(
                 var answeredModel: String? = null
                 var failoverCount = 0
 
-                if (webCommand != null || candidates.isNotEmpty() || unsupportedWebAction) {
+                val verifiedMath = if (replyQuote == null) VerifiedArithmetic.answer(content) else null
+                if (verifiedMath != null && webCommand == null && candidates.isEmpty() && !unsupportedWebAction) {
+                    replyText = verifiedMath
+                    answeredModel = "nova-core-verified-math"
+                    usedTokens = 0
+                } else if (webCommand != null || candidates.isNotEmpty() || unsupportedWebAction) {
                     replyText = when {
                         unsupportedWebAction -> if (isFa) "کنترل خودکار کلیک و فرم هنوز به ابزارهای نوا متصل نیست؛ هیچ کاری اجرا نشد. در مرورگر داخلی می‌توانی دستی ادامه بدهی." else "Automatic clicks and form actions are not connected yet; no action executed. Continue manually in the internal browser."
                         webCommand != null && webCommand.url == null -> if (isFa) "نام یا نشانی سایت روشن نیست. آدرس دقیق را مثل example.com وارد کن؛ هیچ سایتی باز نشد." else "Enter a valid HTTPS address; no site was opened."
@@ -1464,7 +1480,7 @@ class NovaStateHolder(
                     when (val result = execution.result) {
                         is AiResult.Success -> {
                             ensureActive()
-                            replyText = IndependentAnswerReview.qualify(result.data.text, execution.review, isFa)
+                            replyText = IndependentAnswerReview.qualify(result.data.text, execution.review, isFa, execution.reviewNote)
                             usedTokens = result.data.usage.totalTokens
                             answeredModel = result.data.model
                             failoverCount = result.data.failoverAttempts + if (primaryTarget == null) 1 else 0
@@ -2321,6 +2337,10 @@ class NovaStateHolder(
     }
 
     fun clearAllMemories() {
+        viewModelScope.launch {
+            try { preferencesStore?.clearAgentPerformance() }
+            catch (_: IOException) { /* Existing memory deletion still proceeds. */ }
+        }
         if (database == null) {
             _memories.value = emptyList()
             return
