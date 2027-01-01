@@ -31,6 +31,12 @@ object MessageActionLogic {
         return "[Replying to previous $author message: \"$quote\"]\n\n$cleanPrompt"
     }
 
+    /** Copy exactly the chosen range; reversed RTL ranges are valid, invalid or empty ones are not. */
+    fun selectedText(text: String, start: Int, end: Int): String? {
+        if (start !in 0..text.length || end !in 0..text.length || start == end) return null
+        return text.substring(minOf(start, end), maxOf(start, end))
+    }
+
     fun sanitizeReportNote(note: String): String =
         note.replace("\r\n", "\n").trim().take(MAX_REPORT_NOTE_LENGTH)
 
