@@ -52,6 +52,7 @@ import com.example.novaaiagent.data.local.AgentStepEntity
 import com.example.novaaiagent.data.local.ConversationEntity
 import com.example.novaaiagent.data.local.MemoryEntity as DbMemoryEntity
 import com.example.novaaiagent.data.local.MessageEntity
+import com.example.novaaiagent.data.local.MessageReportEntity
 import com.example.novaaiagent.data.local.MessageDao
 import com.example.novaaiagent.data.local.NovaDatabase
 import com.example.novaaiagent.data.preferences.PreferencesStore
@@ -61,6 +62,10 @@ import com.example.novaaiagent.domain.model.AgentTaskState
 import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.ChatMessage
+import com.example.novaaiagent.domain.model.MessageFeedback
+import com.example.novaaiagent.domain.model.MessageReportReason
+import com.example.novaaiagent.domain.model.ReplyQuote
+import com.example.novaaiagent.feature.chat.MessageActionLogic
 import com.example.novaaiagent.domain.model.ConnectionStatus
 import com.example.novaaiagent.domain.model.ConversationSummary
 import com.example.novaaiagent.domain.model.HistoryLoadState
@@ -434,6 +439,10 @@ class NovaStateHolder(
     )
     val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
 
+    private val _replyTarget = MutableStateFlow<ReplyQuote?>(null)
+    val replyTarget: StateFlow<ReplyQuote?> = _replyTarget.asStateFlow()
+    private var visibleConversationId: String? = activeConversationId
+
     private val _conversations = MutableStateFlow<List<ConversationSummary>>(emptyList())
     val conversations: StateFlow<List<ConversationSummary>> = _conversations.asStateFlow()
 
@@ -585,6 +594,8 @@ class NovaStateHolder(
         messageObserverJob?.cancel()
         messageObserverJob = viewModelScope.launch {
             db.messageDao().observeByConversation(conversationId).collect { rows ->
+                if (activeConversationId != conversationId) return@collect
+                visibleConversationId = conversationId
                 if (rows.isEmpty()) {
                     _messages.value = listOf(
                         ChatMessage(
@@ -611,7 +622,10 @@ class NovaStateHolder(
                             failoverAttempts = meta?.second ?: 0,
                             reportUrl = it.reportUrl,
                             reportHtml = it.reportHtml,
-                            reportImage = it.reportImage
+                            reportImage = it.reportImage,
+                            feedback = it.feedback,
+                            replyToMessageId = it.replyToMessageId,
+                            replyToPreview = it.replyToPreview
                         )
                     }
                 }
@@ -1185,6 +1199,9 @@ class NovaStateHolder(
         val timeLabel = currentTimeLabel()
         val isFa = _settings.value.language == AppLanguage.FA
 
+        val replyQuote = _replyTarget.value.takeIf { visibleConversationId == activeConversationId }
+        val providerPrompt = MessageActionLogic.formatPromptWithReply(content, replyQuote)
+
         val userEntity = MessageEntity(
             id = "u-${UUID.randomUUID()}",
             conversationId = activeConversationId,
@@ -1193,12 +1210,16 @@ class NovaStateHolder(
             timestampLabel = timeLabel,
             attachmentLabel = attachmentLabel,
             tokenCount = 0,
-            createdAtMillis = now
+            createdAtMillis = now,
+            replyToMessageId = replyQuote?.messageId,
+            replyToPreview = replyQuote?.preview
         )
+        _replyTarget.value = null
 
         if (database == null) {
             _messages.update {
-                it + ChatMessage(userEntity.id, true, content, timeLabel, attachmentLabel)
+                it + ChatMessage(userEntity.id, true, content, timeLabel, attachmentLabel,
+                    replyToMessageId = replyQuote?.messageId, replyToPreview = replyQuote?.preview)
             }
             return
         }
@@ -1328,7 +1349,7 @@ class NovaStateHolder(
                             model = requestSettings.selectedModel,
                             systemInstruction = sysPrompt + (style?.first ?: ""),
                             history = historySnapshot,
-                            userPrompt = content,
+                            userPrompt = providerPrompt,
                             bridgeSystemInstructionEn = role.systemPromptEn + (style?.second ?: "")
                         )
                     )) {
@@ -1401,13 +1422,83 @@ class NovaStateHolder(
         }
     }
 
+    fun setMessageFeedback(messageId: String, tapped: MessageFeedback) {
+        if (visibleConversationId != activeConversationId) return
+        val current = _messages.value.firstOrNull { it.id == messageId } ?: return
+        val nextFeedback = MessageActionLogic.toggleFeedback(current.feedback, tapped.storageValue)
+        _messages.update { list -> list.map { if (it.id == messageId) it.copy(feedback = nextFeedback) else it } }
+        val db = database ?: return
+        if (messageId == "msg-welcome") return
+        viewModelScope.launch {
+            try {
+                db.messageDao().updateFeedback(messageId, nextFeedback)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _messages.update { list -> list.map {
+                    if (it.id == messageId && it.feedback == nextFeedback) it.copy(feedback = current.feedback) else it
+                } }
+            }
+        }
+    }
+
+    fun startReplyToMessage(message: ChatMessage) {
+        if (visibleConversationId != activeConversationId || _messages.value.none { it.id == message.id }) return
+        _replyTarget.value = ReplyQuote(
+            messageId = message.id,
+            preview = MessageActionLogic.buildReplyPreview(message.text),
+            fullText = message.text,
+            isUser = message.isUser
+        )
+    }
+
+    fun clearReplyTarget() {
+        _replyTarget.value = null
+    }
+
+    fun submitMessageReport(message: ChatMessage, reason: MessageReportReason, note: String, onResult: (Boolean) -> Unit) {
+        val db = database
+        if (db == null || visibleConversationId != activeConversationId ||
+            !MessageActionLogic.isValidReport(reason.id, note) || _messages.value.none { it.id == message.id }) {
+            onResult(false)
+            return
+        }
+        val entity = MessageReportEntity(
+            id = "rpt-${UUID.randomUUID()}",
+            messageId = message.id,
+            conversationId = activeConversationId,
+            reason = reason.id,
+            note = MessageActionLogic.sanitizeReportNote(note).takeIf { it.isNotBlank() },
+            messageSnippet = MessageActionLogic.buildReplyPreview(message.text, maxChars = 240),
+            createdAtMillis = System.currentTimeMillis()
+        )
+        viewModelScope.launch {
+            try {
+                if (!db.messageDao().belongsToConversation(entity.messageId, entity.conversationId)) {
+                    onResult(false)
+                    return@launch
+                }
+                db.messageReportDao().insert(entity)
+                onResult(true)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                onResult(false)
+            }
+        }
+    }
+
     fun selectConversation(conversationId: String) {
+        clearReplyTarget()
+        visibleConversationId = if (database == null) conversationId else null
         activeConversationId = conversationId
         observeMessages(conversationId)
     }
 
     fun startNewConversation() {
         val id = "conv-${UUID.randomUUID()}"
+        clearReplyTarget()
+        visibleConversationId = if (database == null) id else null
         activeConversationId = id
         val isFa = _settings.value.language == AppLanguage.FA
         viewModelScope.launch {
@@ -2090,6 +2181,7 @@ class NovaStateHolder(
     }
 
     fun deleteHistoryItem(id: String) {
+        if (id == activeConversationId) clearReplyTarget()
         if (database == null) {
             _history.update { list -> list.filterNot { it.id == id } }
             if (_history.value.isEmpty()) _historyLoadState.value = HistoryLoadState.EMPTY
@@ -2097,11 +2189,13 @@ class NovaStateHolder(
         }
         viewModelScope.launch {
             database.agentDao().deleteRun(id)
+            database.messageReportDao().clearForConversation(id)
             database.conversationDao().deleteById(id)
         }
     }
 
     fun clearAllHistory() {
+        clearReplyTarget()
         if (database == null) {
             _history.value = emptyList()
             _historyLoadState.value = HistoryLoadState.EMPTY
@@ -2109,6 +2203,7 @@ class NovaStateHolder(
         }
         viewModelScope.launch {
             database.agentDao().clearAllRuns()
+            database.messageReportDao().clearAll()
             database.messageDao().clearAll()
             database.conversationDao().clearAll()
         }

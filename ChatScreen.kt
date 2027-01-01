@@ -1,7 +1,28 @@
 package com.example.novaaiagent.feature.chat
 
 import android.app.Activity
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.foundation.Canvas
+import com.example.novaaiagent.ui.components.novaLivingWater
+import com.example.novaaiagent.ui.components.novaWaterPanel
+import com.example.novaaiagent.ui.components.rememberNovaWaterMotion
+import com.example.novaaiagent.ui.components.NovaWaterFrame
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.graphics.luminance
 import android.content.Context
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.speech.RecognizerIntent
@@ -38,6 +59,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.paneTitle
@@ -51,6 +73,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -65,6 +88,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -97,7 +121,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Flag
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Build
@@ -132,6 +161,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -145,7 +175,9 @@ import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.core.ai.LocalInferenceProvider
 import com.example.novaaiagent.platform.localai.DirectModelCatalog
 import com.example.novaaiagent.feature.localmodels.DirectModelControls
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.input.pointer.pointerInput
@@ -159,13 +191,16 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material3.AlertDialog
+import com.example.novaaiagent.ui.components.NovaWaterAlertDialog as AlertDialog
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.TextButton
 import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.ConversationSummary
 import com.example.novaaiagent.domain.model.ChatMessage
+import com.example.novaaiagent.domain.model.MessageFeedback
+import com.example.novaaiagent.domain.model.MessageReportReason
+import com.example.novaaiagent.domain.model.ReplyQuote
 import com.example.novaaiagent.domain.model.NovaSettingsState
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.platform.LocalContext
@@ -189,7 +224,6 @@ import com.example.novaaiagent.ui.components.novaLiquidGlass
 import com.example.novaaiagent.ui.components.NovaGlassDropTrail
 import com.example.novaaiagent.ui.components.novaGlassBackdropSource
 import com.example.novaaiagent.ui.components.novaGlassPanelMaxHeight
-import com.example.novaaiagent.ui.components.novaGlassLens
 import com.example.novaaiagent.ui.components.rememberNovaGlassBackdrop
 import androidx.compose.ui.graphics.Color
 import com.example.novaaiagent.ui.components.NovaLogoMark
@@ -216,7 +250,9 @@ fun ChatScreen(
     onOpenNotebook: () -> Unit,
     onOpenReportWeb: (String) -> Unit = { onOpenWebView() }
 ) {
+    val waterMotion = rememberNovaWaterMotion()
     val messages by stateHolder.messages.collectAsStateWithLifecycle()
+    val replyTarget by stateHolder.replyTarget.collectAsStateWithLifecycle()
     val conversations by stateHolder.conversations.collectAsStateWithLifecycle()
     val history by stateHolder.history.collectAsStateWithLifecycle()
     val agentState by stateHolder.agentState.collectAsStateWithLifecycle()
@@ -252,6 +288,18 @@ fun ChatScreen(
         if (showAgent && (explicitWeb?.url != null || routedTool != null)) showLivePreview = true
     }
     val haptic = LocalHapticFeedback.current
+    val ttsContext = LocalContext.current
+    var actionMenuMessageId by remember { mutableStateOf<String?>(null) }
+    var selectTextMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var reportMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    val ttsController = remember(ttsContext.applicationContext) { MessageTtsController(ttsContext.applicationContext) }
+    DisposableEffect(ttsController) { onDispose { ttsController.release() } }
+    LaunchedEffect(messages) {
+        if (actionMenuMessageId != null && messages.none { it.id == actionMenuMessageId }) actionMenuMessageId = null
+        if (selectTextMessage != null && messages.none { it.id == selectTextMessage?.id }) selectTextMessage = null
+        if (reportMessage != null && messages.none { it.id == reportMessage?.id }) reportMessage = null
+        if (ttsController.speakingMessageId != null && messages.none { it.id == ttsController.speakingMessageId }) ttsController.stop()
+    }
     val focusManager = LocalFocusManager.current
     val logoInteraction = remember { MutableInteractionSource() }
     var drawerTarget by remember { mutableStateOf(0f) }
@@ -534,7 +582,6 @@ fun ChatScreen(
         label = "main menu horizontal stretch"
     )
     val drawerMoving = drawerTarget > 0f || drawerDrag != null || drawerReveal > 0.005f
-    val glassBackdrop = rememberNovaGlassBackdrop()
     val overflowReveal by animateFloatAsState(
         targetValue = if (showTopMenu) 1f else 0f,
         animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.68f, stiffness = 360f),
@@ -545,10 +592,17 @@ fun ChatScreen(
         // This is scrollable content padding, not a smaller chat viewport. At the top
         // the first message stays readable, and scrolling can still pass under the overlay.
         val monitorChromeDp = if (verifiedPreviewUrl(liveMonitor) != null) 66 else 48
-        val monitorTopPadding by animateDpAsState(
-            targetValue = headerHeight + 48.dp + (if (miniMonitor.showPreview) miniMonitor.previewHeightDp + monitorChromeDp else 0).dp,
-            label = "floating monitor content inset"
-        )
+        var monitorMeasuredHeight by remember { mutableStateOf(0) }
+        val monitorDensity = LocalDensity.current
+        val measuredInset = with(monitorDensity) { monitorMeasuredHeight.toDp() }
+        // The real measured preview (including the handle) rather than its estimated text height.
+        // Still part of scrolling padding: the monitor does not shrink the chat viewport.
+        val monitorTopPadding = headerHeight + when {
+            !miniMonitor.showHandle -> 8.dp
+            monitorMeasuredHeight > 0 -> measuredInset + 8.dp
+            miniMonitor.showPreview -> (miniMonitor.previewHeightDp + monitorChromeDp + 48).dp
+            else -> 48.dp
+        }
         val headerLayoutDirection = LocalLayoutDirection.current
         val chatListState = rememberLazyListState()
         val monitorGlassBackdrop = rememberNovaGlassBackdrop()
@@ -566,8 +620,7 @@ fun ChatScreen(
         val logoTopPadding by animateDpAsState(if (hasScrolled) 0.dp else 3.dp, label = "floating logo position")
         Box(Modifier.fillMaxSize()) {
         Scaffold(
-            modifier = Modifier.novaGlassBackdropSource(glassBackdrop, drawerMoving || overflowVisible)
-                .then(if (showTopMenu || drawerTarget > 0f) Modifier.clearAndSetSemantics {} else Modifier),
+            modifier = Modifier.then(if (showTopMenu || drawerTarget > 0f) Modifier.clearAndSetSemantics {} else Modifier),
             containerColor = MaterialTheme.colorScheme.background,
             topBar = {
                 // No Surface or gesture handler on this header: the gaps stay transparent
@@ -669,7 +722,7 @@ fun ChatScreen(
                                 color = Color.Transparent,
                                 contentColor = MaterialTheme.colorScheme.onSurface,
                                 shape = RoundedCornerShape(24.dp),
-                                modifier = Modifier.fillMaxWidth().novaLiquidGlass(24.dp, panel = true)
+                                modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 24)
                             ) {
                                 Column(
                                     modifier = Modifier.padding(16.dp),
@@ -776,7 +829,7 @@ fun ChatScreen(
                                         color = Color.Transparent,
                                         contentColor = MaterialTheme.colorScheme.onSurface,
                                         shape = RoundedCornerShape(18.dp),
-                                        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)
+                                        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -834,7 +887,7 @@ fun ChatScreen(
                                     contentColor = MaterialTheme.colorScheme.onSurface,
                                     shape = RoundedCornerShape(22.dp),
                                     modifier = Modifier
-                                        .fillMaxWidth().novaLiquidGlass(22.dp, panel = true)
+                                        .fillMaxWidth().novaWaterPanel(seed = 22)
                                         .clickable { onOpenHistory() }
                                 ) {
                                     Row(
@@ -872,7 +925,16 @@ fun ChatScreen(
                     }
                     items(items = messages, key = { message: ChatMessage -> message.id }) { message: ChatMessage ->
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ChatBubble(message = message)
+                            ChatBubble(
+                                message = message,
+                                waterMotion = waterMotion,
+                                isFa = isFa,
+                                isSpeaking = ttsController.speakingMessageId == message.id,
+                                onLongClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    actionMenuMessageId = message.id
+                                }
+                            )
                             if (!message.isUser &&
                                 settings.aiProvider == "local_mediapipe" &&
                                 localStatus.loadedModelName == null &&
@@ -886,7 +948,8 @@ fun ChatScreen(
                                         stateHolder = stateHolder,
                                         spec = requireNotNull(DirectModelCatalog.find(DirectModelCatalog.RECOMMENDED_ID)),
                                         isFa = isFa,
-                                        allowDelete = false
+                                        allowDelete = false,
+                                        downloadWaterSurface = Modifier.novaLivingWater(waterMotion, seed = 307)
                                     )
                                     TextButton(onClick = onOpenLocalModels, modifier = Modifier.fillMaxWidth()) {
                                         Text(if (isFa) "مدل‌های آفلاین دیگر" else "Other offline models")
@@ -910,6 +973,7 @@ fun ChatScreen(
                         processingMessage = isSending && !showAgent,
                         onOpenPage = onOpenReportWeb,
                         backdrop = monitorGlassBackdrop,
+                        statusWaterSurface = Modifier.novaLivingWater(waterMotion, seed = 311),
                         onToggle = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             showLivePreview = !showLivePreview
@@ -920,6 +984,7 @@ fun ChatScreen(
                             stateHolder.toggleLiveMonitorExpanded()
                         },
                         modifier = Modifier.align(Alignment.TopCenter).padding(top = headerHeight)
+                            .onSizeChanged { monitorMeasuredHeight = it.height }
                     )
                 }
                 }
@@ -934,9 +999,15 @@ fun ChatScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp)
+                            .novaLivingWater(waterMotion, seed = 91).padding(horizontal = 13.dp, vertical = 9.dp)
                     )
                 }
+                replyTarget?.let { target ->
+                    ReplyQuoteComposerChip(target, isFa, waterMotion, { stateHolder.clearReplyTarget() },
+                        Modifier.padding(horizontal = if (keyboardVisible) 10.dp else 24.dp, vertical = 2.dp))
+                }
                 NovaChatComposer(
+                    waterMotion = waterMotion,
                     modifier = Modifier.onGloballyPositioned { composerTopPx = it.positionInRoot().y },
                     inputText = inputText,
                     onInputChange = { inputText = it },
@@ -965,11 +1036,10 @@ fun ChatScreen(
                 )
             }
         }
-        // Both menus render in the SAME Compose scene and sample the real chat backdrop.
+        // Both menus keep the same Compose overlay and use the resting liquid material.
         if (overflowVisible) {
             val reveal = overflowReveal.coerceIn(0f, 1.05f)
             val density = LocalDensity.current
-            val radius = (34f + 24f * (1f - reveal.coerceAtMost(1f))).dp
             var overflowTopPx by remember { mutableStateOf(0f) }
             val dismissInteraction = remember { MutableInteractionSource() }
             Box(
@@ -1000,10 +1070,9 @@ fun ChatScreen(
                             alpha = (reveal * 1.7f).coerceIn(0f, 1f)
                             transformOrigin = TransformOrigin(endPivot, 0f)
                         }
-                        .novaGlassLens(glassBackdrop, radius, overflowVisible, settled = showTopMenu && reveal >= 0.99f)
-                        .novaLiquidGlass(radius, panel = true)
+                        .novaWaterPanel(seed = 319, contrast = true)
                         .semantics { paneTitle = menuTitle }
-                        .padding(horizontal = 9.dp, vertical = 10.dp)
+                        .padding(horizontal = 14.dp, vertical = 16.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
                     DropdownMenuItem(text = { Text(if (isFa) "مرورگر داخلی" else "WebView") },
@@ -1062,7 +1131,6 @@ fun ChatScreen(
                 val reveal = drawerReveal.coerceIn(0f, NOVA_DRAWER_EXPANDED)
                 val animatedReveal by rememberUpdatedState(reveal)
                 val width = (dragExtent * reveal).coerceAtLeast(if (drawerDrag != null) 1.dp else 0.dp)
-                val radius = minOf(34.dp, width / 2f)
                 val labelAlpha = ((reveal - NOVA_DRAWER_COMPACT) / 0.32f).coerceIn(0f, 1f)
                 val rtl = headerLayoutDirection == LayoutDirection.Rtl
                 val panelTitle = if (isFa) "منوی اصلی نوا" else "NOVA navigation"
@@ -1071,12 +1139,15 @@ fun ChatScreen(
                 NovaGlassDropTrail((reveal / NOVA_DRAWER_COMPACT).coerceIn(0f, 1f), Modifier.align(Alignment.TopStart)
                     .padding(start = 16.dp, top = (topGap - 18.dp).coerceAtLeast(0.dp)))
                 if (width > 0.dp && panelHeight > 0.dp) {
+                    // The marked compact rail gets the same water material as chat.
+                    // Expanded navigation uses the same water optics with a readable resting body.
+                    val compactRail = labelAlpha < 0.9f
+                    val drawerMaterial = if (compactRail) Modifier.novaLivingWater(waterMotion, seed = 317)
+                        else Modifier.novaWaterPanel(seed = 317, contrast = true)
                     Column(
                         modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = topGap)
                             .width(width).height(panelHeight)
-                            .novaGlassLens(glassBackdrop, radius, drawerMoving,
-                                settled = drawerDrag == null && kotlin.math.abs(reveal - drawerTarget) < 0.005f)
-                            .novaLiquidGlass(radius, panel = true)
+                            .then(drawerMaterial)
                             .semantics {
                                 paneTitle = panelTitle
                                 customActions = listOf(
@@ -1112,7 +1183,8 @@ fun ChatScreen(
                                     onDragCancel = { drawerDrag = null }
                                 )
                             }
-                            .padding(vertical = 10.dp)
+                            .padding(horizontal = if (compactRail) 0.dp else 8.dp,
+                                vertical = if (compactRail) 10.dp else 16.dp)
                             .drawWithContent {
                                 drawContent()
                                 // Short inward-edge grip; when expanded, it becomes the existing scroll indicator.
@@ -1155,7 +1227,8 @@ fun ChatScreen(
                             }
                         } else {
                             IconButton(onClick = { openDrawerPage("main"); drawerSearch = true }) {
-                                Icon(Icons.Rounded.Search, if (isFa) "جستجوی گفتگوها" else "Search chats")
+                                Icon(Icons.Rounded.Search, if (isFa) "جستجوی گفتگوها" else "Search chats",
+                                    tint = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
@@ -1340,10 +1413,12 @@ fun ChatScreen(
                             }
                         } else {
                             IconButton(onClick = { closeDrawer(); onOpenSettings() }) {
-                                Icon(Icons.Rounded.Settings, if (isFa) "تنظیمات" else "Settings")
+                                Icon(Icons.Rounded.Settings, if (isFa) "تنظیمات" else "Settings",
+                                    tint = MaterialTheme.colorScheme.onSurface)
                             }
                             IconButton(onClick = { stateHolder.startNewConversation(); closeDrawer() }) {
-                                Icon(Icons.Rounded.Add, if (isFa) "چت جدید" else "New chat")
+                                Icon(Icons.Rounded.Add, if (isFa) "چت جدید" else "New chat",
+                                    tint = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }
@@ -1441,6 +1516,50 @@ fun ChatScreen(
         )
     }
 
+    actionMenuMessageId?.let { id -> messages.firstOrNull { it.id == id } }?.let { selected ->
+        MessageActionMenuDialog(
+            message = selected,
+            waterMotion = waterMotion,
+            isFa = isFa,
+            isSpeaking = ttsController.speakingMessageId == selected.id,
+            onDismiss = { actionMenuMessageId = null },
+            onFeedback = { stateHolder.setMessageFeedback(selected.id, it) },
+            onReply = { stateHolder.startReplyToMessage(selected); actionMenuMessageId = null },
+            onCopy = { copyTextToClipboard(context, selected.text, isFa); actionMenuMessageId = null },
+            onShare = { shareMessageText(context, selected.text, isFa); actionMenuMessageId = null },
+            onSelectText = { selectTextMessage = selected; actionMenuMessageId = null },
+            onToggleListen = {
+                ttsController.toggleSpeak(selected.id, selected.text, settings.language) {
+                    Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+                }
+                actionMenuMessageId = null
+            },
+            onReport = { reportMessage = selected; actionMenuMessageId = null }
+        )
+    }
+    selectTextMessage?.let { selected ->
+        SelectMessageTextDialog(
+            message = selected,
+            isFa = isFa,
+            onCopySelected = { excerpt ->
+                copyTextToClipboard(context, excerpt, isFa)
+                selectTextMessage = null
+            },
+            onDismiss = { selectTextMessage = null }
+        )
+    }
+    reportMessage?.let { selected ->
+        ReportMessageDialog(selected, isFa, { reportMessage = null }) { reason, note ->
+            stateHolder.submitMessageReport(selected, reason, note) { success ->
+                if (success) reportMessage = null
+                Toast.makeText(context, if (isFa) {
+                    if (success) "گزارش به‌صورت محلی ثبت شد." else "ثبت گزارش ناموفق بود."
+                } else {
+                    if (success) "Report saved locally." else "Report could not be saved."
+                }, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     ExpandedLiveViewOverlay(
         monitor = liveMonitor,
         language = settings.language,
@@ -1449,77 +1568,81 @@ fun ChatScreen(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatBubble(message: ChatMessage) {
+private fun ChatBubble(
+    message: ChatMessage,
+    waterMotion: State<NovaWaterFrame>,
+    isFa: Boolean = true,
+    isSpeaking: Boolean = false,
+    onLongClick: () -> Unit = {}
+) {
+    val seed = message.id.hashCode()
+    val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start,
         verticalAlignment = Alignment.Top
     ) {
         if (!message.isUser) {
-            Surface(
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = "NOVA",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(7.dp).size(18.dp)
-                )
+            Surface(color = colors.primaryContainer, shape = RoundedCornerShape(12.dp)) {
+                Icon(Icons.Rounded.AutoAwesome, contentDescription = "NOVA", tint = colors.primary,
+                    modifier = Modifier.padding(7.dp).size(18.dp))
             }
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(Modifier.width(10.dp))
         }
-        Surface(
-            color = Color.Transparent,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            shape = RoundedCornerShape(22.dp),
-            modifier = Modifier.widthIn(max = 720.dp).novaLiquidGlass(22.dp, accent = message.isUser)
+        // Message and metadata each measure their actual contents, not the entire chat width.
+        Column(
+            modifier = Modifier.widthIn(max = 720.dp)
+                .combinedClickable(onClick = {}, onLongClick = onLongClick),
+            horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Column(modifier = Modifier.padding(if (message.isUser) 14.dp else 10.dp)) {
+            Column(
+                Modifier.novaLivingWater(waterMotion, seed = seed, accent = message.isUser)
+                    .padding(horizontal = 17.dp, vertical = 13.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                message.replyToPreview?.takeIf { it.isNotBlank() }?.let { preview ->
+                    Row(
+                        Modifier.novaLivingWater(waterMotion, seed = seed + 17, contrast = true)
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Reply, if (isFa) "پاسخ به" else "Replying to",
+                            tint = colors.primary, modifier = Modifier.size(14.dp))
+                        Text(preview, style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
                 message.attachmentLabel?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(it, style = MaterialTheme.typography.labelMedium, color = colors.primary)
                 }
                 if (message.isUser) {
-                    Text(
-                        text = message.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
+                    Text(message.text, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
                 } else {
-                    MarkdownMessageText(
-                        markdown = message.text,
-                        textColor = MaterialTheme.colorScheme.onSurface
-                    )
+                    MarkdownMessageText(markdown = message.text, textColor = colors.onSurface)
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (!message.isUser && !message.modelUsed.isNullOrBlank()) {
-                        val failoverTag = if (message.failoverAttempts > 0) " • ↻${message.failoverAttempts}" else ""
-                        Text(
-                            text = "${message.modelUsed}$failoverTag",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                            maxLines = 1
-                        )
-                    } else {
-                        Spacer(modifier = Modifier.width(1.dp))
-                    }
-                    Text(
-                        text = message.timestampLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            }
+            Row(
+                modifier = Modifier.novaLivingWater(waterMotion, seed = seed + 41)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (!message.isUser && !message.modelUsed.isNullOrBlank()) {
+                    val failoverTag = if (message.failoverAttempts > 0) " • ↻${message.failoverAttempts}" else ""
+                    Text("${message.modelUsed}$failoverTag",
+                        style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 145.dp))
                 }
+                if (isSpeaking) Icon(Icons.Rounded.VolumeUp, if (isFa) "در حال پخش" else "Speaking",
+                    tint = colors.primary, modifier = Modifier.size(14.dp))
+                MessageFeedback.fromStorage(message.feedback)?.let { fb ->
+                    Text(if (fb == MessageFeedback.UP) "👍" else "👎", style = MaterialTheme.typography.labelSmall)
+                }
+                Text(message.timestampLabel, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
         }
     }
@@ -1569,6 +1692,7 @@ private fun decodeDraftThumbnail(context: Context, uriString: String): Bitmap? =
 
 @Composable
 private fun NovaChatComposer(
+    waterMotion: State<NovaWaterFrame>,
     modifier: Modifier = Modifier,
     inputText: String,
     onInputChange: (String) -> Unit,
@@ -1604,9 +1728,10 @@ private fun NovaChatComposer(
             shape = RoundedCornerShape(radius),
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = sideMargin, vertical = 7.dp).novaLiquidGlass(radius, panel = true)
+            modifier = Modifier.fillMaxWidth().padding(horizontal = sideMargin, vertical = 7.dp)
+                .novaLivingWater(waterMotion, seed = 67)
         ) {
-            Column(modifier = Modifier.padding(horizontal = 5.dp, vertical = verticalPadding)) {
+            Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = verticalPadding + 5.dp)) {
                 if (attachmentUris.isNotEmpty()) {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -1800,5 +1925,352 @@ private fun NovaSlidingDrawerItem(
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+
+private class MessageTtsController(context: Context) : TextToSpeech.OnInitListener {
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var tts: TextToSpeech? = null
+    private var ready = false
+    private var activeUtteranceId: String? = null
+    private var released = false
+    var speakingMessageId by mutableStateOf<String?>(null)
+        private set
+
+    init { tts = runCatching { TextToSpeech(appContext, this) }.getOrNull() }
+
+    override fun onInit(status: Int) {
+        mainHandler.post {
+            if (!released) {
+                ready = status == TextToSpeech.SUCCESS
+                if (ready) tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) = Unit
+                    override fun onDone(utteranceId: String?) = finish(utteranceId)
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) = finish(utteranceId)
+                    override fun onStop(utteranceId: String?, interrupted: Boolean) = finish(utteranceId)
+                })
+            }
+        }
+    }
+
+    private fun finish(utteranceId: String?) {
+        mainHandler.post {
+            if (utteranceId != null && activeUtteranceId == utteranceId) {
+                activeUtteranceId = null
+                speakingMessageId = null
+            }
+        }
+    }
+
+    fun toggleSpeak(messageId: String, rawText: String, language: AppLanguage, onUnavailable: (String) -> Unit) {
+        if (speakingMessageId == messageId) { stop(); return }
+        val isFa = language == AppLanguage.FA
+        val cleaned = MessageActionLogic.prepareTtsText(rawText)
+        if (cleaned.isEmpty()) {
+            onUnavailable(if (isFa) "متنی برای خواندن وجود ندارد." else "No text to read aloud.")
+            return
+        }
+        val engine = tts
+        if (!ready || engine == null) {
+            onUnavailable(if (isFa) "موتور تبدیل متن به گفتار روی دستگاه آماده نیست." else "Text-to-speech engine is not ready on this device.")
+            return
+        }
+        val locale = if (isFa) Locale("fa", "IR") else Locale.US
+        // Never send private chat text through a network-only TTS voice.
+        val offlineVoice = runCatching {
+            engine.voices.orEmpty().filter { !it.isNetworkConnectionRequired && it.locale.language == locale.language }
+                .sortedByDescending { it.locale == locale }.firstOrNull()
+        }.getOrNull()
+        if (offlineVoice == null || engine.setVoice(offlineVoice) != TextToSpeech.SUCCESS) {
+            onUnavailable(if (isFa) "صدای آفلاین فارسی روی این دستگاه آماده نیست." else "An offline voice pack for this language is not available.")
+            return
+        }
+        val utteranceId = UUID.randomUUID().toString()
+        activeUtteranceId = utteranceId
+        if (engine.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, utteranceId) == TextToSpeech.SUCCESS) {
+            speakingMessageId = messageId
+        } else {
+            stop()
+            onUnavailable(if (isFa) "پخش صوتی پیام ناموفق بود." else "Unable to speak this message.")
+        }
+    }
+
+    fun stop() {
+        activeUtteranceId = null
+        speakingMessageId = null
+        runCatching { tts?.stop() }
+    }
+
+    fun release() {
+        released = true
+        stop()
+        runCatching { tts?.shutdown() }
+        tts = null
+        ready = false
+    }
+}
+
+private fun copyTextToClipboard(context: Context, text: String, isFa: Boolean) {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    if (cm == null) {
+        Toast.makeText(context, if (isFa) "دسترسی به کلیپ‌بورد ممکن نیست." else "Clipboard unavailable.", Toast.LENGTH_SHORT).show()
+        return
+    }
+    cm.setPrimaryClip(ClipData.newPlainText("NOVA message", text))
+    Toast.makeText(context, if (isFa) "کپی شد." else "Copied.", Toast.LENGTH_SHORT).show()
+}
+
+private fun shareMessageText(context: Context, text: String, isFa: Boolean) {
+    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    try {
+        context.startActivity(Intent.createChooser(sendIntent, if (isFa) "اشتراک‌گذاری پیام" else "Share message"))
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, if (isFa) "برنامه‌ای برای اشتراک‌گذاری یافت نشد." else "No app available to share text.", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun ReplyQuoteComposerChip(reply: ReplyQuote, isFa: Boolean, waterMotion: State<NovaWaterFrame>, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
+        shape = RoundedCornerShape(16.dp), modifier = modifier.fillMaxWidth().novaLivingWater(waterMotion, seed = 77)) {
+        Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.AutoMirrored.Rounded.Reply, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(if (isFa) { if (reply.isUser) "در پاسخ به پیام شما" else "در پاسخ به NOVA" }
+                    else { if (reply.isUser) "Replying to you" else "Replying to NOVA" },
+                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, maxLines = 1)
+                Text(reply.preview, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            IconButton(onClick = onDismiss, integrated = true) {
+                Icon(Icons.Rounded.Close, if (isFa) "لغو پاسخ" else "Dismiss reply", modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageActionRow(
+    label: String, icon: ImageVector?, tint: Color, contentColor: Color,
+    waterMotion: State<NovaWaterFrame>, onClick: () -> Unit
+) {
+    // Real Material3 clickable Surface, independent of the decorative draw-only water.
+    Surface(
+        onClick = onClick, color = Color.Transparent, contentColor = contentColor,
+        shape = RoundedCornerShape(28.dp),
+        modifier = Modifier.widthIn(max = 260.dp).heightIn(min = 48.dp)
+            .novaLivingWater(waterMotion, seed = label.hashCode(), contrast = true)
+    ) {
+        Row(
+            Modifier.padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (icon == null) {
+                // Text-range icon: two open square brackets, not a select-all dotted box.
+                Canvas(Modifier.size(19.dp)) {
+                    val stroke = 1.8.dp.toPx()
+                    val left = size.width * 0.16f
+                    val right = size.width * 0.84f
+                    val top = size.height * 0.15f
+                    val bottom = size.height * 0.85f
+                    val arm = size.width * 0.20f
+                    drawLine(tint, Offset(left + arm, top), Offset(left, top), stroke, StrokeCap.Round)
+                    drawLine(tint, Offset(left, top), Offset(left, bottom), stroke, StrokeCap.Round)
+                    drawLine(tint, Offset(left, bottom), Offset(left + arm, bottom), stroke, StrokeCap.Round)
+                    drawLine(tint, Offset(right - arm, top), Offset(right, top), stroke, StrokeCap.Round)
+                    drawLine(tint, Offset(right, top), Offset(right, bottom), stroke, StrokeCap.Round)
+                    drawLine(tint, Offset(right, bottom), Offset(right - arm, bottom), stroke, StrokeCap.Round)
+                }
+            } else {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
+            }
+            Text(label, style = MaterialTheme.typography.bodyMedium, color = contentColor,
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun MessageActionMenuDialog(
+    message: ChatMessage, waterMotion: State<NovaWaterFrame>, isFa: Boolean, isSpeaking: Boolean, onDismiss: () -> Unit,
+    onFeedback: (MessageFeedback) -> Unit, onReply: () -> Unit, onCopy: () -> Unit, onShare: () -> Unit,
+    onSelectText: () -> Unit, onToggleListen: () -> Unit, onReport: () -> Unit
+) {
+    val activeFeedback = MessageFeedback.fromStorage(message.feedback)
+    val layoutDir = if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.35f
+    val seed = message.id.hashCode()
+    val layerAlign = if (message.isUser) Alignment.End else Alignment.Start
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false)
+    ) {
+        // Keep the native modal from build 191. No clickable scrim or gesture capture over the controls.
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { dialogWindow?.setDimAmount(if (isDark) 0.80f else 0.65f) }
+        CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
+            Box(Modifier.padding(horizontal = 20.dp, vertical = 18.dp), contentAlignment = Alignment.Center) {
+                Column(
+                    modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = layerAlign, verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Row(
+                        Modifier.novaLivingWater(waterMotion, seed = seed + 3, contrast = true)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(MessageFeedback.UP, MessageFeedback.DOWN).forEach { feedback ->
+                            val up = feedback == MessageFeedback.UP
+                            val label = if (up) { if (isFa) "پسندیدم" else "Thumbs up" }
+                                else { if (isFa) "نپسندیدم" else "Thumbs down" }
+                            IconToggleButton(
+                                checked = activeFeedback == feedback,
+                                onCheckedChange = { onFeedback(feedback) },
+                                modifier = Modifier.size(48.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (activeFeedback == feedback)
+                                        (if (up) colors.primary else NovaRed).copy(alpha = if (isDark) 0.28f else 0.16f)
+                                        else Color.Transparent)
+                                    .semantics { contentDescription = label }
+                            ) {
+                                Text(if (up) "👍" else "👎", style = MaterialTheme.typography.titleMedium,
+                                    modifier = Modifier.clearAndSetSemantics {})
+                            }
+                        }
+                    }
+                    Column(
+                        Modifier.widthIn(max = 360.dp).heightIn(max = 220.dp)
+                            .novaLivingWater(waterMotion, seed = seed + 13, accent = message.isUser, contrast = true)
+                            .padding(horizontal = 17.dp, vertical = 13.dp).verticalScroll(rememberScrollState())
+                    ) {
+                        if (message.isUser) Text(message.text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                        else MarkdownMessageText(markdown = message.text, textColor = colors.onSurface)
+                    }
+                    // No single large panel: each action is its own content-sized water mass.
+                    Column(horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        MessageActionRow(if (isFa) "پاسخ" else "Reply", Icons.AutoMirrored.Rounded.Reply,
+                            colors.onSurface, colors.onSurface, waterMotion, onReply)
+                        MessageActionRow(if (isFa) "کپی" else "Copy", Icons.Rounded.ContentCopy,
+                            colors.onSurface, colors.onSurface, waterMotion, onCopy)
+                        MessageActionRow(if (isFa) "اشتراک‌گذاری" else "Share", Icons.Rounded.Share,
+                            colors.onSurface, colors.onSurface, waterMotion, onShare)
+                        MessageActionRow(if (isFa) "انتخاب متن" else "Select text", null,
+                            colors.onSurface, colors.onSurface, waterMotion, onSelectText)
+                        MessageActionRow(
+                            if (isSpeaking) { if (isFa) "توقف پخش" else "Stop" } else { if (isFa) "شنیدن" else "Listen" },
+                            if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                            if (isSpeaking) colors.primary else colors.onSurface,
+                            if (isSpeaking) colors.primary else colors.onSurface, waterMotion, onToggleListen)
+                        MessageActionRow(if (isFa) "گزارش" else "Report", Icons.Rounded.Flag, NovaRed, NovaRed, waterMotion, onReport)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectMessageTextDialog(
+    message: ChatMessage,
+    isFa: Boolean,
+    onCopySelected: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    // Read-only text field exposes actual selection offsets (including reversed RTL ranges),
+    // unlike the previous SelectionContainer, whose only explicit copy action copied everything.
+    var field by remember(message.id, message.text) {
+        mutableStateOf(TextFieldValue(message.text, selection = TextRange.Zero))
+    }
+    val excerpt = MessageActionLogic.selectedText(message.text, field.selection.start, field.selection.end)
+    val colors = MaterialTheme.colorScheme
+    CompositionLocalProvider(LocalLayoutDirection provides if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(if (isFa) "انتخاب بخش متن" else "Select part of message") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        if (isFa) "روی واژه نگه دارید و دسته‌های انتخاب را جابه‌جا کنید."
+                        else "Touch and hold a word, then drag the selection handles.",
+                        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
+                    )
+                    BasicTextField(
+                        value = field,
+                        onValueChange = { next ->
+                            // Only selection may change. The original message is never modified.
+                            field = field.copy(selection = next.selection, composition = null)
+                        },
+                        readOnly = true,
+                        enabled = true,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp)
+                            .background(colors.surfaceVariant.copy(alpha = 0.56f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = colors.onSurface,
+                            textDirection = if (isFa) TextDirection.ContentOrRtl else TextDirection.ContentOrLtr
+                        ),
+                        cursorBrush = SolidColor(colors.primary)
+                    )
+                    if (excerpt != null) {
+                        Text(
+                            if (isFa) "${excerpt.length} نویسه انتخاب شده" else "${excerpt.length} characters selected",
+                            style = MaterialTheme.typography.labelSmall, color = colors.primary
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = excerpt != null,
+                    onClick = { excerpt?.let(onCopySelected) }
+                ) {
+                    Text(if (isFa) "کپی بخش انتخاب‌شده" else "Copy selection")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onDismiss) { Text(if (isFa) "بستن" else "Close") }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ReportMessageDialog(message: ChatMessage, isFa: Boolean, onDismiss: () -> Unit, onSubmit: (MessageReportReason, String) -> Unit) {
+    var selectedReason by remember { mutableStateOf(MessageReportReason.INACCURATE) }
+    var note by remember { mutableStateOf("") }
+    val canSubmit = MessageActionLogic.isValidReport(selectedReason.id, note)
+    CompositionLocalProvider(LocalLayoutDirection provides if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr) {
+        AlertDialog(onDismissRequest = onDismiss, title = { Text(if (isFa) "گزارش پیام (محلی)" else "Report message (local)") },
+            text = {
+                Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(MessageActionLogic.buildReplyPreview(message.text, maxChars = 80), style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    MessageReportReason.entries.forEach { reason ->
+                        Row(Modifier.fillMaxWidth().clickable { selectedReason = reason }.padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = selectedReason == reason, onClick = { selectedReason = reason })
+                            Text(if (isFa) reason.labelFa else reason.labelEn, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                    OutlinedTextField(value = note, onValueChange = { note = it.take(MessageActionLogic.MAX_REPORT_NOTE_LENGTH) },
+                        label = { Text(if (isFa) { if (selectedReason == MessageReportReason.OTHER) "توضیح (الزامی)" else "توضیح اختیاری" }
+                            else { if (selectedReason == MessageReportReason.OTHER) "Note (required)" else "Optional note" }) },
+                        maxLines = 3, modifier = Modifier.fillMaxWidth())
+                    Text(if (isFa) "این گزارش فقط روی دستگاه ذخیره می‌شود و به سرور بیرونی ارسال نمی‌گردد."
+                        else "Saved locally on this device only. No external network call is made.",
+                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            },
+            confirmButton = { TextButton(enabled = canSubmit, onClick = { onSubmit(selectedReason, note) }) { Text(if (isFa) "ثبت گزارش" else "Submit") } },
+            dismissButton = { TextButton(onClick = onDismiss) { Text(if (isFa) "انصراف" else "Cancel") } })
     }
 }

@@ -136,11 +136,13 @@ jobs:
           cp NovaNavigation.kt app/src/main/java/com/example/novaaiagent/ui/navigation/NovaNavigation.kt
           cp NovaComponents.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaComponents.kt
           cp NovaLiquidGlass.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaLiquidGlass.kt
+          cp NovaLivingWater.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaLivingWater.kt
           cp AgentLiveMonitorCard.kt app/src/main/java/com/example/novaaiagent/ui/components/AgentLiveMonitorCard.kt
           cp AgentGraphStatusCard.kt app/src/main/java/com/example/novaaiagent/ui/components/AgentGraphStatusCard.kt
           cp DeviceStatusGauges.kt app/src/main/java/com/example/novaaiagent/ui/components/DeviceStatusGauges.kt
           cp MarkdownMessageText.kt app/src/main/java/com/example/novaaiagent/ui/components/MarkdownMessageText.kt
           cp ChatScreen.kt app/src/main/java/com/example/novaaiagent/feature/chat/ChatScreen.kt
+          cp MessageActionLogic.kt app/src/main/java/com/example/novaaiagent/feature/chat/MessageActionLogic.kt
           cp NovaQuickTools.kt app/src/main/java/com/example/novaaiagent/feature/chat/NovaQuickTools.kt
           cp NovaWebViewScreen.kt app/src/main/java/com/example/novaaiagent/feature/chat/NovaWebViewScreen.kt
           cp AgentWorkspaceScreen.kt app/src/main/java/com/example/novaaiagent/feature/agent/AgentWorkspaceScreen.kt
@@ -163,6 +165,7 @@ jobs:
           cp Test_OpenRouterFailover.kt app/src/test/java/com/example/novaaiagent/Test_OpenRouterFailover.kt
           cp Test_LiveMonitorBackNav.kt app/src/test/java/com/example/novaaiagent/Test_LiveMonitorBackNav.kt
           cp Test_LiquidGlassGeometry.kt app/src/test/java/com/example/novaaiagent/Test_LiquidGlassGeometry.kt
+          cp Test_LivingWaterPhysics.kt app/src/test/java/com/example/novaaiagent/Test_LivingWaterPhysics.kt
           cp Test_NovaWebView.kt app/src/test/java/com/example/novaaiagent/Test_NovaWebView.kt
           cp Test_NovaCoreEngine.kt app/src/test/java/com/example/novaaiagent/Test_NovaCoreEngine.kt
           cp Test_AdaptiveResourcePolicy.kt app/src/test/java/com/example/novaaiagent/Test_AdaptiveResourcePolicy.kt
@@ -177,6 +180,7 @@ jobs:
           cp Test_DatabaseMigrationGuard.kt app/src/test/java/com/example/novaaiagent/Test_DatabaseMigrationGuard.kt
           cp Test_DefaultGemma3Model.kt app/src/test/java/com/example/novaaiagent/Test_DefaultGemma3Model.kt
           cp Test_LocalModelDownloader.kt app/src/test/java/com/example/novaaiagent/Test_LocalModelDownloader.kt
+          cp Test_MessageActions.kt app/src/test/java/com/example/novaaiagent/Test_MessageActions.kt
 
           echo "NOVA AI Agent v0.8.0-Pro structure assembled successfully."
 

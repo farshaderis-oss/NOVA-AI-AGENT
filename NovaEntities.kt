@@ -36,7 +36,21 @@ data class MessageEntity(
     val createdAtMillis: Long,
     val reportUrl: String? = null,
     val reportHtml: String? = null,
-    val reportImage: ByteArray? = null
+    val reportImage: ByteArray? = null,
+    val feedback: String? = null,
+    val replyToMessageId: String? = null,
+    val replyToPreview: String? = null
+)
+
+@Entity(tableName = "message_reports")
+data class MessageReportEntity(
+    @PrimaryKey val id: String,
+    val messageId: String,
+    val conversationId: String,
+    val reason: String,
+    val note: String? = null,
+    val messageSnippet: String,
+    val createdAtMillis: Long
 )
 
 @Entity(tableName = "memories")

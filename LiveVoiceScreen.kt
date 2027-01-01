@@ -1,5 +1,6 @@
 package com.example.novaaiagent.feature.voice
 
+import com.example.novaaiagent.ui.components.novaWaterPanel
 import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -234,9 +235,9 @@ fun LiveVoiceScreen(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Surface(
-                    color = MaterialTheme.colorScheme.surface,
+                    color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
                     shape = RoundedCornerShape(20.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)
                 ) {
                     Column(
                         modifier = Modifier.padding(16.dp),

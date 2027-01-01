@@ -1,5 +1,6 @@
 package com.example.novaaiagent.feature.chat
 
+import com.example.novaaiagent.ui.components.novaWaterPanel
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
@@ -242,11 +243,11 @@ fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: Str
                 Box {
                     IconButton(onClick = { menuOpen = true }) { Icon(Icons.Rounded.MoreVert, if (isFa) "گزینه‌ها" else "Options") }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false },
-                        modifier = Modifier.novaLiquidGlass(24.dp, panel = true),
+                        modifier = Modifier.novaWaterPanel(seed = 24, contrast = true),
                         shape = RoundedCornerShape(24.dp),
                         // This independent popup cannot sample native WebView pixels; use a readable translucent body.
-                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.80f),
-                        tonalElevation = 0.dp, shadowElevation = 3.dp
+                        containerColor = Color.Transparent,
+                        tonalElevation = 0.dp, shadowElevation = 0.dp
                     ) {
                         DropdownMenuItem(text = { Text(if (isFa) "باز کردن با Chrome یا مرورگر گوشی" else "Open with Chrome or device browser") },
                             leadingIcon = { Icon(Icons.Rounded.OpenInBrowser, contentDescription = null) },
@@ -263,7 +264,7 @@ fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: Str
         Surface(
             color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 5.dp)
-                .novaLiquidGlass(28.dp, panel = true), shape = RoundedCornerShape(28.dp)
+                .novaWaterPanel(seed = 28), shape = RoundedCornerShape(28.dp)
         ) {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
@@ -281,7 +282,7 @@ fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: Str
                     // A single glass navigation capsule, with a second row on very narrow screens.
                     val inline = maxWidth >= 320.dp
                     val secure = error == null && !loading && safeNovaWebUrl(visited) != null
-                    Column(Modifier.fillMaxWidth().novaLiquidGlass(26.dp, panel = true).padding(5.dp),
+                    Column(Modifier.fillMaxWidth().novaWaterPanel(seed = 26).padding(5.dp),
                         verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         if (!inline) {
                             NovaBrowserAddressField(address, { address = it }, secure, isFa,
@@ -328,7 +329,7 @@ fun NovaWebViewScreen(language: AppLanguage, onBack: () -> Unit, initialUrl: Str
             if (!rendererGone) {
                 // Only the surrounding native frame is glass; the actual website stays opaque and interactive.
                 Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp)
-                    .novaLiquidGlass(22.dp, panel = true).padding(4.dp)) {
+                    .novaWaterPanel(seed = 22).padding(4.dp)) {
                 key(web) {
                     AndroidView(factory = {
                         web.apply {
@@ -400,26 +401,30 @@ fun NovaConnectionsScreen(language: AppLanguage, onBack: () -> Unit, onOpenWeb: 
     }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            ElevatedCard(Modifier.fillMaxWidth()) {
+            Surface(modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 61),
+                color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (isFa) "حالت شخصی" else "Personal mode", style = MaterialTheme.typography.titleLarge)
                     Text(if (isFa) "حساب NOVA الزامی نیست." else "No NOVA account required.")
                 }
             }
-            OutlinedCard(Modifier.fillMaxWidth()) {
+            Surface(modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 61),
+                color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("ChatGPT Web", style = MaterialTheme.typography.titleLarge)
                     Text(if (isFa) "مرورگر مستقل؛ اتصال خودکار به مکالمات فعال نیست." else "Separate browser; automated chat integration is not enabled.")
                     Button(onClick = onOpenWeb) { Text(if (isFa) "باز کردن WebView" else "Open WebView") }
                 }
             }
-            OutlinedCard(Modifier.fillMaxWidth()) {
+            Surface(modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 61),
+                color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (isFa) "سرویس‌های API" else "API providers", style = MaterialTheme.typography.titleLarge)
                     Button(onClick = onOpenProviders) { Text(if (isFa) "مدیریت سرویس‌ها" else "Manage providers") }
                 }
             }
-            OutlinedCard(Modifier.fillMaxWidth()) {
+            Surface(modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 61),
+                color = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (isFa) "سرور و سطح دسترسی" else "Server & access", style = MaterialTheme.typography.titleLarge)
                     Text(if (isFa) "مدیریت کاربران و سرور چندکاربره در این نسخه فعال نیست." else "Multi-user server and role management are not enabled in this version.")

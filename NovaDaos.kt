@@ -40,7 +40,31 @@ interface MessageDao {
     @Query("SELECT SUM(tokenCount) FROM messages")
     fun observeTotalTokens(): Flow<Int?>
 
+    @Query("UPDATE messages SET feedback = :feedback WHERE id = :messageId")
+    suspend fun updateFeedback(messageId: String, feedback: String?)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE id = :messageId AND conversationId = :conversationId)")
+    suspend fun belongsToConversation(messageId: String, conversationId: String): Boolean
+
     @Query("DELETE FROM messages")
+    suspend fun clearAll()
+}
+
+@Dao
+interface MessageReportDao {
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(report: MessageReportEntity)
+
+    @Query("SELECT * FROM message_reports ORDER BY createdAtMillis DESC")
+    fun observeAll(): Flow<List<MessageReportEntity>>
+
+    @Query("SELECT * FROM message_reports WHERE messageId = :messageId ORDER BY createdAtMillis DESC")
+    suspend fun getByMessageId(messageId: String): List<MessageReportEntity>
+
+    @Query("DELETE FROM message_reports WHERE conversationId = :conversationId")
+    suspend fun clearForConversation(conversationId: String)
+
+    @Query("DELETE FROM message_reports")
     suspend fun clearAll()
 }
 

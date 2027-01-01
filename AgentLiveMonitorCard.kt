@@ -361,7 +361,7 @@ private fun LiveActivityCard21838(
     }
 
     Surface(
-        modifier = Modifier.fillMaxWidth().novaLiquidGlass(25.dp, panel = true),
+        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 25),
         shape = RoundedCornerShape(25.dp),
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface
@@ -586,9 +586,15 @@ fun NovaFloatingActivityPanel(
     previewHeight: Dp = 118.dp,
     processingMessage: Boolean = false,
     onOpenPage: (String) -> Unit = {},
-    backdrop: NovaGlassBackdrop? = null
+    backdrop: NovaGlassBackdrop? = null,
+    statusWaterSurface: Modifier? = null
 ) {
     val page = verifiedPreviewUrl(monitor)
+    val visualPreview = monitor.previewImage != null || !monitor.previewHtml.isNullOrBlank()
+    val compactStatus = !visualPreview && monitor.events.isEmpty()
+    // Capsule for status, broad rounded drop for event text, wider glass frame for visuals.
+    val contour = if (visualPreview) 25.dp else if (compactStatus) 42.dp else 36.dp
+    val monitorWidth = if (compactStatus) 208.dp else 236.dp
     val latestOnDetails by rememberUpdatedState(onDetails)
     // The mini monitor samples only the chat lane beneath it, never itself.
     val base = MaterialTheme.colorScheme.background
@@ -604,7 +610,7 @@ fun NovaFloatingActivityPanel(
     // Only the actual preview and its small arrow have a surface/input target.
     // The rest of the overlay is transparent to the scrollable chat underneath.
     Column(
-        modifier = modifier.widthIn(max = 236.dp).fillMaxWidth(),
+        modifier = modifier.widthIn(max = monitorWidth).fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         AnimatedVisibility(
@@ -614,10 +620,15 @@ fun NovaFloatingActivityPanel(
             exit = fadeOut(tween(180)) + shrinkVertically(animationSpec = tween(240), shrinkTowards = Alignment.Top) +
                 scaleOut(targetScale = 0.92f, transformOrigin = TransformOrigin(0.5f, 0f), animationSpec = tween(240))
         ) {
-            val lens = if (backdrop != null) Modifier.novaGlassLens(backdrop, 26.dp, previewExpanded, backdropBase = lensBase)
-                else Modifier.background(lensBase.copy(alpha = 0.72f), RoundedCornerShape(26.dp))
+            val lens = if (backdrop != null) Modifier.novaGlassLens(backdrop, contour, previewExpanded, backdropBase = lensBase)
+                else Modifier.background(lensBase.copy(alpha = 0.72f), RoundedCornerShape(contour))
+            // Only the text/activity monitor uses the water material; web/image previews
+            // retain their existing glass lens and image clipping.
+            val statusWater = statusWaterSurface != null && !visualPreview
+            val material = if (statusWater) requireNotNull(statusWaterSurface)
+                else lens.novaLiquidGlass(contour, panel = true)
             Surface(
-                modifier = Modifier.fillMaxWidth().then(lens).novaLiquidGlass(26.dp, panel = true).clickable(enabled = page != null,
+                modifier = Modifier.fillMaxWidth().then(material).clickable(enabled = page != null,
                     onClickLabel = if (isFa) "باز کردن صفحه دریافت‌شده" else "Open retrieved page"
                 ) { page?.let(onOpenPage) }.pointerInput(page) {
                     var distance = 0f
@@ -634,12 +645,12 @@ fun NovaFloatingActivityPanel(
                         }
                     )
                 },
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(contour),
                 color = Color.Transparent,
                 contentColor = MaterialTheme.colorScheme.onSurface
             ) {
                 Column(
-                    Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    Modifier.padding(horizontal = if (visualPreview) 10.dp else 15.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
@@ -712,7 +723,8 @@ fun NovaFloatingActivityPanel(
                                     if (isFa) "آماده‌ام. با شروع گفتگو یا کار، مراحل را اینجا می‌بینی."
                                     else "Ready. Chat and task progress will appear here."
                                 },
-                                modifier = Modifier.fillMaxWidth().novaLiquidGlass(14.dp)
+                                modifier = Modifier.fillMaxWidth()
+                                    .then(if (statusWater) Modifier else Modifier.novaLiquidGlass(14.dp))
                                     .padding(horizontal = 8.dp, vertical = 5.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = if (previewHeight < 110.dp) 2 else 4,
@@ -751,7 +763,7 @@ fun NovaFinalReportCard(
 ) {
     val shape = RoundedCornerShape(26.dp)
     Surface(
-        modifier = modifier.fillMaxWidth().novaLiquidGlass(26.dp, panel = true),
+        modifier = modifier.fillMaxWidth().novaWaterPanel(seed = 26),
         shape = shape,
         color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface

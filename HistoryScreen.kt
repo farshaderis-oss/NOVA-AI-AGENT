@@ -1,5 +1,6 @@
 package com.example.novaaiagent.feature.history
 
+import com.example.novaaiagent.ui.components.novaWaterPanel
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -163,9 +164,9 @@ fun HistoryScreen(
                     ) {
                         items(filtered, key = { it.id }) { record ->
                             Surface(
-                                color = MaterialTheme.colorScheme.surface,
+                                color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
                                 shape = RoundedCornerShape(18.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)
                             ) {
                                 Column(modifier = Modifier.padding(14.dp)) {
                                     Row(

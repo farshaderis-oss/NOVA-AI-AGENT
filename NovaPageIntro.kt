@@ -34,7 +34,8 @@ fun NovaPageIntro(
         horizontalArrangement = Arrangement.Start
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.primaryContainer,
+            color = androidx.compose.ui.graphics.Color.Transparent,
+            modifier = Modifier.novaWaterPanel(seed = 18, accent = true),
             shape = RoundedCornerShape(18.dp)
         ) {
             Icon(

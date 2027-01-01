@@ -1,5 +1,6 @@
 package com.example.novaaiagent.feature.memory
 
+import com.example.novaaiagent.ui.components.novaWaterPanel
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,7 +19,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material3.AlertDialog
+import com.example.novaaiagent.ui.components.NovaWaterAlertDialog as AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -129,9 +130,9 @@ fun MemoryScreen(
             ) {
                 items(filtered, key = { it.id }) { item ->
                     Surface(
-                        color = MaterialTheme.colorScheme.surface,
+                        color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
                         shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)
                     ) {
                         Column(modifier = Modifier.padding(14.dp)) {
                             Row(

@@ -1,5 +1,6 @@
 package com.example.novaaiagent.feature.settings
 
+import com.example.novaaiagent.ui.components.novaWaterPanel
 import androidx.activity.compose.BackHandler
 import android.content.Intent
 import android.provider.Settings as AndroidSettings
@@ -60,7 +61,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 import java.io.ByteArrayOutputStream
-import androidx.compose.material3.AlertDialog
+import com.example.novaaiagent.ui.components.NovaWaterAlertDialog as AlertDialog
 import com.example.novaaiagent.ui.components.NovaGlassButton as Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -86,7 +87,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.example.novaaiagent.ui.components.novaLiquidGlass
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -162,7 +162,7 @@ private fun SettingsToggle(title: String, checked: Boolean, change: (Boolean) ->
 private fun SettingsGroup(title: String?, content: @Composable () -> Unit) {
     if (title != null) Text(title, style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
-    Column(Modifier.fillMaxWidth().novaLiquidGlass(26.dp, panel = true).padding(vertical = 3.dp)) { content() }
+    Column(Modifier.fillMaxWidth().novaWaterPanel(seed = 26).padding(horizontal = 4.dp, vertical = 10.dp)) { content() }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -555,9 +555,9 @@ private fun SettingsSectionContent(
                                 val inCooldown = entry.cooldownUntilMillis > now
                                 val remainSec = ((entry.cooldownUntilMillis - now) / 1000L).coerceAtLeast(0L)
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
                                     shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)
                                 ) {
                                     Column(modifier = Modifier.padding(8.dp)) {
                                         Row(

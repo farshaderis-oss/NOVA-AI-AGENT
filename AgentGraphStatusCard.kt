@@ -135,9 +135,9 @@ fun AgentGraphStatusCard(
     )
 
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(24.dp),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth().novaWaterPanel(seed = 23)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -145,9 +145,9 @@ fun AgentGraphStatusCard(
         ) {
             // Active Connection Header
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
                 shape = RoundedCornerShape(16.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)
             ) {
                 Column(
                     modifier = Modifier.padding(12.dp),
@@ -287,9 +287,9 @@ fun AgentGraphStatusCard(
 
             // Selected Node Detail Panel
             Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
                 shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(

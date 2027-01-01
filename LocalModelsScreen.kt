@@ -1,5 +1,6 @@
 package com.example.novaaiagent.feature.localmodels
 
+import com.example.novaaiagent.ui.components.novaWaterPanel
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -33,7 +34,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.UploadFile
 import com.example.novaaiagent.ui.components.NovaGlassButton as Button
-import androidx.compose.material3.AlertDialog
+import com.example.novaaiagent.ui.components.NovaWaterAlertDialog as AlertDialog
 import com.example.novaaiagent.ui.components.NovaGlassDropdown as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
@@ -71,7 +72,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.novaaiagent.ui.components.novaLiquidGlass
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.data.NovaStateHolder
 import com.example.novaaiagent.platform.localai.DirectModelCatalog
@@ -282,8 +282,8 @@ fun LocalModelsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "offline-status") {
-                Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                Surface(shape = RoundedCornerShape(20.dp), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = 0.dp, modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.Memory, null, tint = MaterialTheme.colorScheme.primary)
@@ -347,7 +347,7 @@ fun LocalModelsScreen(
                 var details by rememberSaveable { mutableStateOf(false) }
                 Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)) {
+        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -598,7 +598,7 @@ fun LocalModelsScreen(
             if (storageExpanded && sharedCandidates.isNotEmpty()) {
                 item { Text(if (isFa) "مدل‌های کشف‌شده در پوشه" else "Models found in selected folder", fontWeight = FontWeight.Bold) }
                 items(sharedCandidates, key = { "shared:" + it.uri.toString() }) { candidate ->
-                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(14.dp), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(candidate.name, fontWeight = FontWeight.Medium)
                             val size = if (candidate.sizeBytes < 0L) "?" else (candidate.sizeBytes / 1_000_000L).toString()
@@ -632,7 +632,7 @@ fun LocalModelsScreen(
                         onBackup = { stateHolder.backupLocalModel(file.path) }, onDelete = { deletePath = file.path })
                 }
                 items(otherCatalog, key = { "reference:" + it.id }) { model ->
-                    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                    Surface(shape = RoundedCornerShape(14.dp), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)) {
                         Column(Modifier.padding(12.dp)) {
                             Text(model.name, fontWeight = FontWeight.Medium)
                             Text("${model.sizeLabel} • ${model.formatBadge}", style = MaterialTheme.typography.bodySmall)
@@ -677,7 +677,7 @@ private fun OfflineSection(title: String, subtitle: String, expanded: Boolean, o
                            content: @Composable () -> Unit) {
     Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)) {
+        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
         Column(Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth().clickable(onClick = onToggle), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
@@ -731,7 +731,7 @@ private fun CompactLocalFileCard(file: LocalModelFile, active: Boolean, isFa: Bo
     var details by rememberSaveable { mutableStateOf(false) }
     Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)) {
+        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -764,7 +764,8 @@ fun DirectModelControls(
     spec: DirectModelSpec,
     isFa: Boolean,
     allowDelete: Boolean,
-    compact: Boolean = false
+    compact: Boolean = false,
+    downloadWaterSurface: Modifier? = null
 ) {
     val download by stateHolder.modelDownloadState.collectAsStateWithLifecycle()
     val running by stateHolder.modelDownloadRunning.collectAsStateWithLifecycle()
@@ -839,18 +840,31 @@ fun DirectModelControls(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            Button(
-                onClick = downloadWithStorage,
-                enabled = !running && !storageBusy && !status.isBusy && status.isArm64Supported,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(if (savedBytes > 0L) {
-                    if (isFa) "ادامهٔ دانلود" else "Resume download"
-                } else {
-                    if (backupFolder != null) {
-                        if (isFa) "بازیابی یا دانلود ${spec.name}" else "Restore or download ${spec.name}"
-                    } else if (isFa) "دانلود ${spec.name} • ${spec.sizeLabel}" else "Download ${spec.name} • ${spec.sizeLabel}"
-                })
+            val downloadEnabled = !running && !storageBusy && !status.isBusy && status.isArm64Supported
+            val downloadLabel = if (savedBytes > 0L) {
+                if (isFa) "ادامهٔ دانلود" else "Resume download"
+            } else if (backupFolder != null) {
+                if (isFa) "بازیابی یا دانلود ${spec.name}" else "Restore or download ${spec.name}"
+            } else if (isFa) "دانلود ${spec.name} • ${spec.sizeLabel}" else "Download ${spec.name} • ${spec.sizeLabel}"
+            if (downloadWaterSurface != null) {
+                // Chat-only skin. Keep the native button, semantics and original permission/download action.
+                androidx.compose.material3.Button(
+                    onClick = downloadWithStorage,
+                    enabled = downloadEnabled,
+                    modifier = Modifier.fillMaxWidth().then(downloadWaterSurface),
+                    shape = RoundedCornerShape(26.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        disabledContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    ),
+                    elevation = null,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 24.dp, vertical = 16.dp)
+                ) { Text(downloadLabel) }
+            } else {
+                Button(onClick = downloadWithStorage, enabled = downloadEnabled,
+                    modifier = Modifier.fillMaxWidth()) { Text(downloadLabel) }
             }
             if (backupFolder == null && !running && !compact) Text(
                 if (isFa) "با اولین دانلود، مجوز پوشه پیش‌فرض نوا درخواست می‌شود." else "First download requests access to the default NOVA folder.",
@@ -893,7 +907,7 @@ internal fun matchesBundle(name: String, expected: String): Boolean {
 private fun TranslationPackCard(content: @Composable () -> Unit) {
     Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaLiquidGlass(18.dp, panel = true)) {
+        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             content()
         }
