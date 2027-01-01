@@ -42,6 +42,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -73,12 +74,14 @@ fun Modifier.novaLiquidGlass(radius: Dp = 24.dp, panel: Boolean = false, accent:
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < 0.35f
     // A clear body with a specular meniscus, not stacked white bands.
-    val fill = colors.surface.copy(alpha = if (panel) (if (dark) 0.27f else 0.19f) else 0.11f)
+    val fill = colors.surface.copy(alpha = if (panel) (if (dark) 0.22f else 0.10f) else 0.075f)
     val gleam = Color.White.copy(alpha = if (dark) 0.83f else 0.98f)
     val rim = if (dark) Color(0xFF92B6F0) else Color(0xFF789BC7)
     val tint = colors.primary.copy(alpha = if (accent) 0.11f else 0.018f)
+    val shape = RoundedCornerShape(radius)
     return this
-        .clip(RoundedCornerShape(radius))
+        .then(if (panel) Modifier.shadow(7.dp, shape, clip = false) else Modifier)
+        .clip(shape)
         .drawWithCache {
             val r = radius.toPx().coerceAtMost(size.minDimension / 2f)
             val corners = CornerRadius(r)
@@ -88,10 +91,10 @@ fun Modifier.novaLiquidGlass(radius: Dp = 24.dp, panel: Boolean = false, accent:
                 0.78f to rim.copy(alpha = 0.52f), 1f to gleam.copy(alpha = 0.91f)
             )
             val softTint = Brush.linearGradient(listOf(tint, Color.Transparent, tint.copy(alpha = 0.035f)))
-            val thickness = (if (panel) 2.4.dp else 1.25.dp).toPx()
+            val thickness = (if (panel) 1.4.dp else 1.05.dp).toPx()
             val inset = thickness * 0.5f
             val inner = Brush.linearGradient(listOf(gleam.copy(alpha = 0.64f), Color.Transparent, rim.copy(alpha = 0.48f)))
-            val depth = Brush.linearGradient(listOf(gleam.copy(alpha = 0.38f), Color.Transparent, rim.copy(alpha = 0.24f)))
+            val depth = Brush.verticalGradient(listOf(gleam.copy(alpha = 0.55f), Color.Transparent, Color.Transparent, rim.copy(alpha = 0.32f)))
             val specular = Brush.radialGradient(
                 colors = listOf(gleam.copy(alpha = if (panel) 0.22f else 0.12f), Color.Transparent),
                 center = Offset(size.width * 0.14f, 0f), radius = (size.minDimension * 0.45f).coerceAtLeast(1f)
@@ -109,7 +112,7 @@ fun Modifier.novaLiquidGlass(radius: Dp = 24.dp, panel: Boolean = false, accent:
                 // A broad, soft optical bevel at the edge; never paint across the labels.
                 val innerInset = thickness + 0.8.dp.toPx()
                 if (panel && size.minDimension > innerInset * 2f) {
-                    val depthWidth = 3.0.dp.toPx()
+                    val depthWidth = 5.dp.toPx()
                     if (size.minDimension > depthWidth * 2f) {
                         drawRoundRect(depth, topLeft = Offset(depthWidth * 0.5f, depthWidth * 0.5f),
                             size = Size(size.width - depthWidth, size.height - depthWidth),
@@ -333,15 +336,15 @@ fun Modifier.novaGlassLens(
     val fallback = backdropBase ?: MaterialTheme.colorScheme.surface
     if (!active || Build.VERSION.SDK_INT < 31) {
         // Prefer a readable glass-like surface to ghosted text on unsupported GPUs.
-        return clip(RoundedCornerShape(radius)).background(fallback.copy(alpha = 0.82f))
+        return shadow(7.dp, RoundedCornerShape(radius), clip = false).clip(RoundedCornerShape(radius)).background(fallback.copy(alpha = 0.82f))
     }
     val lens = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Zero) }
-    return clip(RoundedCornerShape(radius)).onGloballyPositioned {
+    return shadow(7.dp, RoundedCornerShape(radius), clip = false).clip(RoundedCornerShape(radius)).onGloballyPositioned {
         origin = it.positionInRoot()
     }.drawWithCache {
         val effect = runCatching {
-            novaOpticalEffect(size.width, size.height, 10.dp.toPx(), 20.dp.toPx(), radius.toPx(), settled)
+            novaOpticalEffect(size.width, size.height, 8.dp.toPx(), 24.dp.toPx(), radius.toPx(), settled)
         }.getOrNull()
         onDrawWithContent {
             // Opaque fallback prevents an unfiltered copy of the chat showing through
@@ -355,6 +358,8 @@ fun Modifier.novaGlassLens(
                 }
                 lens.renderEffect = effect
                 drawLayer(lens)
+                // Veil behind labels only; optical edge still shows the scene refraction.
+                drawRect(fallback.copy(alpha = 0.20f))
             }
             drawContent()
         }
