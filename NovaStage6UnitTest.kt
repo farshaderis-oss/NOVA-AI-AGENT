@@ -88,6 +88,8 @@ class ChatConversationIsolationTest {
             override suspend fun upsert(message: MessageEntity) = Unit
             override fun observeTotalTokens(): Flow<Int?> = flowOf(0)
             override suspend fun updateFeedback(messageId: String, feedback: String?) = Unit
+            override suspend fun findInitiatingMessage(messageId: String, conversationId: String): MessageEntity? =
+                listOf(history, unrelated).firstOrNull { it.id == messageId && it.conversationId == conversationId && it.isUser }
             override suspend fun belongsToConversation(messageId: String, conversationId: String): Boolean =
                 listOf(history, unrelated).any { it.id == messageId && it.conversationId == conversationId }
             override suspend fun clearAll() = Unit
