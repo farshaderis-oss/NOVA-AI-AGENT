@@ -63,4 +63,17 @@ class Test_LiquidGlassGeometry {
         assertEquals(listOf("2", "1"), novaDrawerFilterConversations(records, "", NovaConversationFilter.ALPHABETICAL).map { it.id })
         assertEquals(listOf("1"), novaDrawerFilterConversations(records, "", NovaConversationFilter.WITH_PREVIEW).map { it.id })
     }
+    @Test fun drawerSearchIncludesFullMessageMatchesWithoutInventingConversations() {
+        val records = listOf(
+            ConversationSummary("1", "عنوان اول", "آخرین پیام", "today"),
+            ConversationSummary("2", "عنوان دوم", "شبکه", "today"),
+            ConversationSummary("3", "عنوان سوم", "", "today")
+        )
+        assertEquals(listOf("1", "2"), novaDrawerFilterConversations(
+            records, "شبکه", NovaConversationFilter.RECENT, setOf("1", "deleted")
+        ).map { it.id })
+        assertEquals(emptyList<String>(), novaDrawerFilterConversations(
+            records, "ناموجود", NovaConversationFilter.RECENT
+        ).map { it.id })
+    }
 }

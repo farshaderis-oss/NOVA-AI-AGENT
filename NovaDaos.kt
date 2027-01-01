@@ -12,6 +12,10 @@ interface ConversationDao {
     @Query("SELECT * FROM conversations ORDER BY updatedAtMillis DESC")
     fun observeAll(): Flow<List<ConversationEntity>>
 
+    // Literal substring search over saved message text; no wildcard or external service.
+    @Query("SELECT DISTINCT conversationId FROM messages WHERE instr(lower(text), lower(:term)) > 0")
+    fun observeMessageSearchIds(term: String): Flow<List<String>>
+
     // REPLACE deletes the existing parent row and cascades to its messages. Upsert preserves it.
     @Upsert
     suspend fun upsert(conversation: ConversationEntity)

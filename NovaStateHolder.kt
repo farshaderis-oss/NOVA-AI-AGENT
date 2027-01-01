@@ -446,6 +446,11 @@ class NovaStateHolder(
     private val _conversations = MutableStateFlow<List<ConversationSummary>>(emptyList())
     val conversations: StateFlow<List<ConversationSummary>> = _conversations.asStateFlow()
 
+    fun observeConversationMessageMatches(term: String): kotlinx.coroutines.flow.Flow<List<String>> =
+        if (term.isBlank()) kotlinx.coroutines.flow.flowOf(emptyList())
+        else database?.conversationDao()?.observeMessageSearchIds(term.trim())
+            ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
     private val _agentState = MutableStateFlow(AgentTaskState())
     val agentState: StateFlow<AgentTaskState> = _agentState.asStateFlow()
 

@@ -208,6 +208,9 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import com.example.novaaiagent.ui.components.NovaFloatingActivityPanel
 import com.example.novaaiagent.ui.components.miniMonitorPresentation
@@ -321,6 +324,11 @@ fun ChatScreen(
         drawerFilterOpen = false
     }
     fun openDrawerPage(page: String) {
+        if (page != "main") {
+            drawerSearch = false
+            drawerQuery = ""
+            focusManager.clearFocus()
+        }
         drawerPage = page
         drawerDrag = null
         drawerTarget = NOVA_DRAWER_EXPANDED
@@ -1099,7 +1107,11 @@ fun ChatScreen(
             ) {
                 val topGap = (maxHeight * 0.12f).coerceAtMost(76.dp)
                 val composerTop = with(density) { (composerTopPx - overflowTopPx).toDp().value }
-                val panelHeight = novaGlassPanelMaxHeight(maxHeight.value, topGap.value, composerTop, 12f).dp
+                // The focused search is a modal drawer: reserve the full safe height
+                // instead of shrinking its result list above the inactive chat composer.
+                val panelHeight = if (drawerSearch && drawerPage == "main")
+                    (maxHeight - topGap - 10.dp).coerceAtLeast(0.dp)
+                else novaGlassPanelMaxHeight(maxHeight.value, topGap.value, composerTop, 12f).dp
                 val menuTitle = if (isFa) "گزینه‌های نوا" else "NOVA options"
                 NovaGlassDropTrail(reveal, Modifier.align(AbsoluteAlignment.TopLeft)
                     .absolutePadding(left = 16.dp, top = (topGap - 18.dp).coerceAtLeast(0.dp)))
@@ -1157,7 +1169,7 @@ fun ChatScreen(
             val density = LocalDensity.current
             var paneTopPx by remember { mutableStateOf(0f) }
             val scroll = rememberScrollState()
-            LaunchedEffect(drawerPage) { scroll.scrollTo(0) }
+            LaunchedEffect(drawerPage, drawerSearch) { scroll.scrollTo(0) }
             val thumbColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.33f)
             BoxWithConstraints(
                 Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
@@ -1262,6 +1274,7 @@ fun ChatScreen(
                                 if (drawerPage == "main") {
                                     IconButton(onClick = {
                                         drawerSearch = !drawerSearch
+                                        drawerFilterOpen = false
                                         if (!drawerSearch) { drawerQuery = ""; focusManager.clearFocus() }
                                     }) { Icon(Icons.Rounded.Search, if (isFa) "جستجوی گفتگوها" else "Search chats") }
                                 }
@@ -1270,11 +1283,67 @@ fun ChatScreen(
                         } else {
                             NovaCompactDrawerButton(Icons.Rounded.Search,
                                 if (isFa) "جستجوی گفتگوها" else "Search chats") {
-                                openDrawerPage("main"); drawerSearch = true
+                                openDrawerPage("main"); drawerSearch = true; drawerFilterOpen = false
+                            }
+                        }
+                        val searchingDrawer = full && drawerPage == "main" && drawerSearch
+                        if (searchingDrawer) {
+                            val searchFocus = remember { FocusRequester() }
+                            val keyboard = LocalSoftwareKeyboardController.current
+                            OutlinedTextField(
+                                drawerQuery, { drawerQuery = it.take(500) }, singleLine = true,
+                                label = { Text(if (isFa) "جستجو در گفتگوها" else "Search conversations") },
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
+                                    .focusRequester(searchFocus),
+                                trailingIcon = {
+                                    if (drawerQuery.isNotEmpty()) IconButton(onClick = { drawerQuery = "" }) {
+                                        Icon(Icons.Rounded.Close, if (isFa) "پاک کردن جستجو" else "Clear search")
+                                    }
+                                }
+                            )
+                            LaunchedEffect(searchFocus) {
+                                searchFocus.requestFocus()
+                                keyboard?.show()
                             }
                         }
                         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
-                            when (drawerPage) {
+                            if (searchingDrawer) {
+                                val term = drawerQuery.trim()
+                                val matchState by produceState<Pair<String, Set<String>>?>(null, term) {
+                                    value = null
+                                    if (term.isNotEmpty()) {
+                                        kotlinx.coroutines.delay(180)
+                                        try {
+                                            stateHolder.observeConversationMessageMatches(term).collect { ids ->
+                                                value = term to ids.toSet()
+                                            }
+                                        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            // Keep title/preview search usable if local message search is unavailable.
+                                            value = term to emptySet()
+                                        }
+                                    }
+                                }
+                                val messageIds = matchState?.takeIf { it.first == term }?.second.orEmpty()
+                                val filtered = remember(conversations, term, messageIds) {
+                                    novaDrawerFilterConversations(conversations, term,
+                                        NovaConversationFilter.RECENT, messageIds)
+                                }
+                                if (term.isNotEmpty() && matchState?.first != term) {
+                                    Text(if (isFa) "در حال جستجو…" else "Searching…", Modifier.padding(12.dp),
+                                        style = MaterialTheme.typography.bodySmall)
+                                } else if (filtered.isEmpty()) {
+                                    Text(if (isFa) "گفتگویی یافت نشد" else "No conversations found", Modifier.padding(12.dp))
+                                }
+                                filtered.forEach { conv ->
+                                    NavigationDrawerItem(
+                                        label = { Text(conv.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                        selected = false,
+                                        onClick = { closeDrawer(); stateHolder.selectConversation(conv.id) }
+                                    )
+                                }
+                            } else when (drawerPage) {
                                 "legacy" -> {
                                     NovaSlidingDrawerItem(
                                         label = if (isFa) "مکالمه صوتی زنده" else "Live Voice",
@@ -1390,11 +1459,6 @@ fun ChatScreen(
                                     }
                                 }
                                 else -> {
-                                    if (full && drawerSearch) OutlinedTextField(
-                                        drawerQuery, { drawerQuery = it }, singleLine = true,
-                                        label = { Text(if (isFa) "جستجو در گفتگوها" else "Search conversations") },
-                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
                                     NovaSlidingDrawerItem(if (isFa) "فضای کاری Agent" else "Agent workspace", Icons.Rounded.Psychology, labelAlpha) { closeDrawer(); onOpenAgent(inputText) }
                                     NovaSlidingDrawerItem(if (isFa) "کتابخانه" else "Library", Icons.Rounded.Folder, labelAlpha) { openDrawerPage("library") }
                                     NovaSlidingDrawerItem(if (isFa) "تصاویر" else "Images", Icons.Rounded.Image, labelAlpha) { openDrawerPage("images") }
@@ -1438,7 +1502,7 @@ fun ChatScreen(
                                 }
                             }
                         }
-                        if (full) {
+                        if (full && !searchingDrawer) {
                             HorizontalDivider(Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1453,7 +1517,7 @@ fun ChatScreen(
                                     }
                                 }
                             }
-                        } else {
+                        } else if (!full) {
                             NovaCompactDrawerButton(Icons.Rounded.Settings,
                                 if (isFa) "تنظیمات" else "Settings") { closeDrawer(); onOpenSettings() }
                             NovaCompactDrawerButton(Icons.Rounded.Add,
@@ -1937,11 +2001,12 @@ internal enum class NovaConversationFilter { RECENT, ALPHABETICAL, WITH_PREVIEW 
 internal fun novaDrawerFilterConversations(
     conversations: List<ConversationSummary>,
     query: String,
-    filter: NovaConversationFilter
+    filter: NovaConversationFilter,
+    matchingMessageIds: Set<String> = emptySet()
 ): List<ConversationSummary> {
     val term = query.trim()
     val matching = conversations.filter {
-        (term.isEmpty() || it.title.contains(term, ignoreCase = true) || it.preview.contains(term, ignoreCase = true)) &&
+        (term.isEmpty() || it.title.contains(term, ignoreCase = true) || it.preview.contains(term, ignoreCase = true) || it.id in matchingMessageIds) &&
             (filter != NovaConversationFilter.WITH_PREVIEW || it.preview.isNotBlank())
     }
     return if (filter == NovaConversationFilter.ALPHABETICAL) matching.sortedBy { it.title.lowercase(Locale.ROOT) } else matching
