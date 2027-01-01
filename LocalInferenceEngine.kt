@@ -3,6 +3,10 @@ package com.example.novaaiagent.platform.localai
 import android.app.ActivityManager
 import com.example.novaaiagent.core.ai.BridgePackStatus
 import com.example.novaaiagent.core.ai.BridgeDownloadPolicy
+import com.example.novaaiagent.core.ai.BridgeProbeEngine
+import com.example.novaaiagent.core.ai.BridgeProbePolicy
+import com.example.novaaiagent.core.ai.BridgeProbeResult
+import com.example.novaaiagent.core.ai.BridgeProbeStatus
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import com.google.mlkit.common.MlKitException
@@ -997,9 +1001,34 @@ class MlKitLanguageBridge(context: Context) {
     fun translationBudgetMillis() =
         if (GemmaTextPack.prefs(appContext).getString("mode", "fast") == "fast") 20_000L else 120_000L
 
+    /** The independent test uses only the chosen engine and never downloads. */
+    suspend fun probe(onEngine: (BridgeProbeEngine) -> Unit): BridgeProbeResult {
+        val mode = GemmaTextPack.prefs(appContext).getString("mode", "fast") ?: "fast"
+        val engine = BridgeProbePolicy.selectedEngine(mode, GemmaTextPack.available.value)
+        onEngine(engine)
+        return try {
+            BridgeProbePolicy.runSelected(engine, advanced = { GemmaTextRuntime.probe(appContext) },
+                lightweight = {
+                    when (installed()) {
+                        true -> BridgeProbePolicy.run(translate = ::translateMlKit)
+                        false -> BridgeProbeResult(BridgeProbeStatus.ERROR, diagnosticCode = "PACK_MISSING")
+                        null -> BridgeProbeResult(BridgeProbeStatus.ERROR, diagnosticCode = "PACK_CHECK_TIMEOUT")
+                    }
+                })
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) {
+            BridgeProbeResult(BridgeProbeStatus.ERROR, engine = engine,
+                errorCode = (error as? MlKitException)?.errorCode, diagnosticCode = "RUNTIME_ERROR")
+        }
+    }
+
+    private suspend fun fallbackInstalled(): Boolean =
+        try { installed() == true } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { LocalFailurePolicy.report("translation_pack_check", error); false }
+
     suspend fun translate(text: String, toEnglish: Boolean): String {
-        val fallbackReady = try { installed() == true } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { LocalFailurePolicy.report("translate", error); false }
-        val advanced = GemmaTextRuntime.run(appContext, text, toEnglish, forceAdvanced = !fallbackReady)
+        val mode = GemmaTextPack.prefs(appContext).getString("mode", "fast") ?: "fast"
+        val autoFallbackReady = mode == "auto" && fallbackInstalled()
+        val advanced = GemmaTextRuntime.run(appContext, text, toEnglish, forceAdvanced = mode == "auto" && !autoFallbackReady)
         val usage = currentCoroutineContext()[com.example.novaaiagent.core.ai.TranslationUsage]
         if (advanced is GemmaTextAttempt.Translated) {
             usage?.gemma = true
@@ -1007,17 +1036,20 @@ class MlKitLanguageBridge(context: Context) {
             return advanced.text
         }
         val reason = (advanced as GemmaTextAttempt.Unavailable).reason
+        val fallbackReady = if (mode == "auto") autoFallbackReady else fallbackInstalled()
         GemmaTextPack.activity.value = reason.status(fallbackReady)
         check(fallbackReady) { "Translation unavailable: ${reason.name}; ML Kit fallback not installed" }
+        return translateMlKit(text, toEnglish).also { usage?.mlKit = true }
+    }
+
+    private suspend fun translateMlKit(text: String, toEnglish: Boolean): String {
         val options = TranslatorOptions.Builder()
             .setSourceLanguage(if (toEnglish) TranslateLanguage.PERSIAN else TranslateLanguage.ENGLISH)
             .setTargetLanguage(if (toEnglish) TranslateLanguage.ENGLISH else TranslateLanguage.PERSIAN)
             .build()
         val client = Translation.getClient(options)
         try {
-            val translated = client.translate(text).await()
-            usage?.mlKit = true
-            return translated
+            return client.translate(text).await()
         } catch (cancelled: CancellationException) {
             GemmaTextPack.activity.value = "ترجمه متوقف شد"
             throw cancelled
@@ -1426,7 +1458,9 @@ internal enum class GemmaTextUnavailable(private val descriptionFa: String) {
     FAST_MODE("حالت سبک انتخاب شده"),
     BUSY("مترجم حرفه‌ای در حال انجام درخواست دیگری است"),
     UNSUPPORTED("مترجم حرفه‌ای روی این دستگاه پشتیبانی نمی‌شود"),
+    MODEL_MISSING("فایل مترجم حرفه‌ای نصب نیست"),
     MODEL_NOT_READY("فایل مترجم حرفه‌ای معتبر یا آماده نیست"),
+    INITIALIZATION_ERROR("راه‌اندازی مترجم حرفه‌ای ناموفق بود"),
     LOW_MEMORY("حافظه آزاد برای مترجم حرفه‌ای کافی نیست"),
     TEXT_POLICY("متن برای اجرای مترجم حرفه‌ای مناسب نیست"),
     INVALID_OUTPUT("خروجی مترجم حرفه‌ای معتبر نبود"),
@@ -1443,9 +1477,10 @@ private sealed interface GemmaTextAttempt {
 }
 
 internal object GemmaTextPolicy {
+    const val MIN_AVAILABLE_BYTES = 6_000_000_000L
     fun rejection(mode: String, text: String, available: Long, lowMemory: Boolean = false): GemmaTextUnavailable? = when {
         mode == "fast" -> GemmaTextUnavailable.FAST_MODE
-        lowMemory || available < 6_000_000_000L -> GemmaTextUnavailable.LOW_MEMORY
+        lowMemory || available < MIN_AVAILABLE_BYTES -> GemmaTextUnavailable.LOW_MEMORY
         !(mode == "pro" || (mode == "auto" && text.trim().length >= 36)) ||
             text.isBlank() || text.length > 700 || '<' in text || '>' in text -> GemmaTextUnavailable.TEXT_POLICY
         else -> null
@@ -1470,44 +1505,89 @@ internal object GemmaTextPolicy {
     }
 }
 
+private class GemmaRuntimeFailure(val reason: GemmaTextUnavailable, val availableMemoryMb: Long? = null) :
+    IllegalStateException(reason.name)
+
 private object GemmaTextRuntime {
     private val lock = Mutex()
+    private const val PROBE_TIMEOUT_MS = 120_000L
+
     suspend fun run(context: Context, text: String, english: Boolean, forceAdvanced: Boolean = false): GemmaTextAttempt {
         val mode = GemmaTextPack.prefs(context).getString("mode", "fast") ?: "fast"
         if (mode == "fast") return GemmaTextAttempt.Unavailable(GemmaTextUnavailable.FAST_MODE)
-        if (!lock.tryLock()) return GemmaTextAttempt.Unavailable(GemmaTextUnavailable.BUSY)
+        val effectiveMode = if (forceAdvanced) "pro" else mode
+        // Reject ineligible text before loading a multi-GB model.
+        GemmaTextPolicy.rejection(effectiveMode, text, Long.MAX_VALUE)?.let { return GemmaTextAttempt.Unavailable(it) }
         return try {
-            withContext(Dispatchers.IO) {
-                if (!GemmaTextPack.supported()) return@withContext GemmaTextAttempt.Unavailable(GemmaTextUnavailable.UNSUPPORTED)
-                val info = ActivityManager.MemoryInfo()
-                context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(info)
-                val reason = GemmaTextPolicy.rejection(if (forceAdvanced) "pro" else mode, text, info.availMem, info.lowMemory)
-                if (reason != null) return@withContext GemmaTextAttempt.Unavailable(reason)
-                if (!GemmaTextPack.verifyLocal(context)) return@withContext GemmaTextAttempt.Unavailable(GemmaTextUnavailable.MODEL_NOT_READY)
-                val model = GemmaTextPack.file(context)
-                GemmaTextPack.activity.value = "در حال ترجمه با TranslateGemma"
-                val config = com.google.ai.edge.litertlm.EngineConfig(modelPath = model.absolutePath)
-                val result = com.google.ai.edge.litertlm.Engine(config).use { engine ->
-                    engine.initialize()
-                    currentCoroutineContext().ensureActive()
-                    engine.createConversation().use { chat ->
-                        chat.sendMessage(GemmaTextPolicy.prompt(text, english)).toString().trim()
-                    }
-                }
-                if (GemmaTextPolicy.valid(text, result, english)) GemmaTextAttempt.Translated(result)
-                else GemmaTextAttempt.Unavailable(GemmaTextUnavailable.INVALID_OUTPUT)
-            }
+            GemmaTextAttempt.Translated(withEngine(context) { engine -> translate(engine, text, english) })
         } catch (cancelled: CancellationException) {
             GemmaTextPack.activity.value = "ترجمه متوقف شد"
             throw cancelled
-        } catch (error: OutOfMemoryError) { LocalFailurePolicy.report("run", error);
-            GemmaTextAttempt.Unavailable(GemmaTextUnavailable.LOW_MEMORY)
-        } catch (error: Exception) { LocalFailurePolicy.report("run", error);
-            GemmaTextAttempt.Unavailable(GemmaTextUnavailable.RUNTIME_ERROR)
-        } catch (error: LinkageError) { LocalFailurePolicy.report("run", error);
-            GemmaTextAttempt.Unavailable(GemmaTextUnavailable.NATIVE_ERROR)
-        } finally {
-            lock.unlock()
+        } catch (failure: GemmaRuntimeFailure) {
+            GemmaTextAttempt.Unavailable(failure.reason)
         }
+    }
+
+    // Both directions use one initialization, but each uses a fresh conversation.
+    suspend fun probe(context: Context): BridgeProbeResult = try {
+        withTimeoutOrNull(PROBE_TIMEOUT_MS) {
+            withEngine(context) { engine ->
+                BridgeProbePolicy.run(timeoutMillis = PROBE_TIMEOUT_MS) { text, english ->
+                    translate(engine, text, english)
+                }
+            }
+        } ?: BridgeProbeResult(BridgeProbeStatus.TIMEOUT)
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (failure: GemmaRuntimeFailure) {
+        BridgeProbeResult(
+            if (failure.reason == GemmaTextUnavailable.INVALID_OUTPUT) BridgeProbeStatus.INVALID_OUTPUT else BridgeProbeStatus.ERROR,
+            diagnosticCode = failure.reason.name, availableMemoryMb = failure.availableMemoryMb)
+    }
+
+    private suspend fun <T> withEngine(context: Context, operation: suspend (com.google.ai.edge.litertlm.Engine) -> T): T {
+        if (!lock.tryLock()) throw GemmaRuntimeFailure(GemmaTextUnavailable.BUSY)
+        var initialized = false
+        var availableMb: Long? = null
+        try {
+            return withContext(Dispatchers.IO) {
+                if (!GemmaTextPack.supported()) throw GemmaRuntimeFailure(GemmaTextUnavailable.UNSUPPORTED)
+                if (!GemmaTextPack.file(context).isFile) throw GemmaRuntimeFailure(GemmaTextUnavailable.MODEL_MISSING)
+                if (!GemmaTextPack.verifyLocal(context)) throw GemmaRuntimeFailure(GemmaTextUnavailable.MODEL_NOT_READY)
+                val manager = context.getSystemService(ActivityManager::class.java)
+                    ?: throw GemmaRuntimeFailure(GemmaTextUnavailable.NATIVE_ERROR)
+                val info = ActivityManager.MemoryInfo()
+                manager.getMemoryInfo(info)
+                availableMb = info.availMem / 1_000_000L
+                if (info.lowMemory || info.availMem < GemmaTextPolicy.MIN_AVAILABLE_BYTES)
+                    throw GemmaRuntimeFailure(GemmaTextUnavailable.LOW_MEMORY, availableMb)
+                currentCoroutineContext().ensureActive()
+                GemmaTextPack.activity.value = "در حال آماده‌سازی TranslateGemma"
+                val config = com.google.ai.edge.litertlm.EngineConfig(modelPath = GemmaTextPack.file(context).absolutePath)
+                com.google.ai.edge.litertlm.Engine(config).use { engine ->
+                    engine.initialize()
+                    initialized = true
+                    currentCoroutineContext().ensureActive()
+                    GemmaTextPack.activity.value = "در حال ترجمه با TranslateGemma"
+                    operation(engine)
+                }
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: GemmaRuntimeFailure) { throw failure }
+        catch (error: OutOfMemoryError) { LocalFailurePolicy.report("gemma_probe_memory", error); throw GemmaRuntimeFailure(GemmaTextUnavailable.LOW_MEMORY, availableMb) }
+        catch (error: LinkageError) { LocalFailurePolicy.report("gemma_probe_native", error); throw GemmaRuntimeFailure(GemmaTextUnavailable.NATIVE_ERROR) }
+        catch (error: Exception) {
+            LocalFailurePolicy.report("gemma_probe_runtime", error)
+            throw GemmaRuntimeFailure(if (initialized) GemmaTextUnavailable.RUNTIME_ERROR else GemmaTextUnavailable.INITIALIZATION_ERROR)
+        } finally { lock.unlock() }
+    }
+
+    private suspend fun translate(engine: com.google.ai.edge.litertlm.Engine, text: String, english: Boolean): String {
+        currentCoroutineContext().ensureActive()
+        val result = engine.createConversation().use { chat ->
+            chat.sendMessage(GemmaTextPolicy.prompt(text, english)).toString().trim()
+        }
+        currentCoroutineContext().ensureActive()
+        if (!GemmaTextPolicy.valid(text, result, english)) throw GemmaRuntimeFailure(GemmaTextUnavailable.INVALID_OUTPUT)
+        return result
     }
 }

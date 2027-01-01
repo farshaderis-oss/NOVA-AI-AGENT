@@ -15,10 +15,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import com.example.novaaiagent.core.ai.AiMessage
 import com.example.novaaiagent.core.ai.LanguageBridgeMode
 import com.example.novaaiagent.core.ai.BridgePackStatus
-import com.example.novaaiagent.core.ai.BridgeProbePolicy
+import com.example.novaaiagent.core.ai.BridgeProbeEngine
 import com.example.novaaiagent.core.ai.BridgeProbeResult
 import com.example.novaaiagent.core.ai.BridgeProbeStatus
-import com.google.mlkit.common.MlKitException
 import kotlinx.coroutines.CancellationException
 import com.example.novaaiagent.platform.localai.MlKitLanguageBridge
 import com.example.novaaiagent.platform.localai.NovaDownloadCoordinator
@@ -278,7 +277,8 @@ class NovaStateHolder(
                 bridge.refresh()
             } finally {
                 _bridgeLastCheck.value = System.currentTimeMillis() to bridge.status.value
-                if (bridge.status.value != BridgePackStatus.READY) _bridgeProbe.value = BridgeProbeResult()
+                if (bridge.status.value != BridgePackStatus.READY &&
+                    _bridgeProbe.value.engine == BridgeProbeEngine.ML_KIT) _bridgeProbe.value = BridgeProbeResult()
                 _bridgeCheckRunning.value = false
             }
         }
@@ -288,17 +288,16 @@ class NovaStateHolder(
         if (bridgeDownloadJob?.isActive == true || bridgeDownloadRunning.value) return
         val bridge = languageBridge ?: return
         bridgeDownloadJob = viewModelScope.launch {
-            if (!bridge.ready()) return@launch
             _bridgeProbe.value = BridgeProbeResult(BridgeProbeStatus.RUNNING)
             try {
-                _bridgeProbe.value = BridgeProbePolicy.run(timeoutMillis = maxOf(30_000L, bridge.translationBudgetMillis()), translate = bridge::translate)
+                _bridgeProbe.value = bridge.probe { engine ->
+                    _bridgeProbe.value = BridgeProbeResult(BridgeProbeStatus.RUNNING, engine = engine)
+                }
             } catch (cancelled: CancellationException) {
-                _bridgeProbe.value = BridgeProbeResult(BridgeProbeStatus.STOPPED)
+                _bridgeProbe.value = _bridgeProbe.value.copy(status = BridgeProbeStatus.STOPPED)
                 throw cancelled
-            } catch (error: Exception) {
-                _bridgeProbe.value = BridgeProbeResult(
-                    BridgeProbeStatus.ERROR, errorCode = (error as? MlKitException)?.errorCode
-                )
+            } catch (_: Exception) {
+                _bridgeProbe.value = _bridgeProbe.value.copy(status = BridgeProbeStatus.ERROR, diagnosticCode = "RUNTIME_ERROR")
             }
         }
     }

@@ -163,17 +163,35 @@ object BridgeDownloadPolicy {
 
 enum class BridgeProbeStatus { IDLE, RUNNING, PASSED, INVALID_OUTPUT, TIMEOUT, ERROR, STOPPED }
 
+enum class BridgeProbeEngine { ML_KIT, TRANSLATE_GEMMA }
+
 data class BridgeProbeResult(
     val status: BridgeProbeStatus = BridgeProbeStatus.IDLE,
     val english: String? = null,
     val persian: String? = null,
-    val errorCode: Int? = null
+    val errorCode: Int? = null,
+    val engine: BridgeProbeEngine? = null,
+    val diagnosticCode: String? = null,
+    val availableMemoryMb: Long? = null
 )
 
 /** Fixed, non-technical samples exercise both directions without using the chat model or downloading. */
 object BridgeProbePolicy {
     const val PERSIAN_SAMPLE = "امروز هوا خوب است."
     const val ENGLISH_SAMPLE = "The weather is nice today."
+
+    fun selectedEngine(mode: String, verifiedAdvanced: Boolean): BridgeProbeEngine =
+        if (mode == "pro" || (mode == "auto" && verifiedAdvanced))
+            BridgeProbeEngine.TRANSLATE_GEMMA else BridgeProbeEngine.ML_KIT
+
+    // A test must invoke exactly one engine. Errors never trigger a fallback test.
+    suspend fun runSelected(engine: BridgeProbeEngine,
+        advanced: suspend () -> BridgeProbeResult,
+        lightweight: suspend () -> BridgeProbeResult): BridgeProbeResult =
+        (when (engine) {
+            BridgeProbeEngine.TRANSLATE_GEMMA -> advanced()
+            BridgeProbeEngine.ML_KIT -> lightweight()
+        }).copy(engine = engine)
 
     suspend fun run(
         timeoutMillis: Long = 30_000L,
