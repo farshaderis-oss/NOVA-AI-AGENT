@@ -2,13 +2,31 @@ package com.example.novaaiagent
 
 import com.example.novaaiagent.ui.components.novaGlassPanelMaxHeight
 import com.example.novaaiagent.feature.chat.novaDrawerSettle
+import com.example.novaaiagent.feature.chat.novaHomeMenuForSwipe
+import com.example.novaaiagent.feature.chat.NovaHomeMenu
 import com.example.novaaiagent.feature.chat.novaDrawerFilterConversations
 import com.example.novaaiagent.feature.chat.NovaConversationFilter
 import com.example.novaaiagent.domain.model.ConversationSummary
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class Test_LiquidGlassGeometry {
+    @Test fun physicalHomeSwipeOpensOppositeEdgeMenu() {
+        assertEquals(NovaHomeMenu.RIGHT, novaHomeMenuForSwipe(-56f, 56f))
+        assertEquals(NovaHomeMenu.LEFT, novaHomeMenuForSwipe(56f, 56f))
+        assertEquals(NovaHomeMenu.RIGHT, novaHomeMenuForSwipe(-120f, 56f))
+        assertEquals(NovaHomeMenu.LEFT, novaHomeMenuForSwipe(120f, 56f))
+    }
+
+    @Test fun shortOrInvalidHomeSwipeDoesNotOpenMenu() {
+        assertNull(novaHomeMenuForSwipe(0f, 56f))
+        assertNull(novaHomeMenuForSwipe(-55f, 56f))
+        assertNull(novaHomeMenuForSwipe(55f, 56f))
+        assertNull(novaHomeMenuForSwipe(Float.NaN, 56f))
+        assertNull(novaHomeMenuForSwipe(120f, 0f))
+    }
+
     @Test fun panelRemainsBetweenHeaderAndComposer() {
         val height = novaGlassPanelMaxHeight(700f, 76f, 575f, 12f)
         assertEquals(487f, height, 0.01f)
