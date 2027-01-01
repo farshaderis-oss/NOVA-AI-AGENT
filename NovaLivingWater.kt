@@ -395,6 +395,8 @@ private const val NOVA_DROPLET_AGSL = """
     uniform float3 uDeep;
     uniform float3 uFlags;
 
+    float square(float x) { return x*x; }
+
     float distanceToWater(float2 p) {
         float2 halfSize = uSize * 0.5 - uEdge;
         float a = min(uEdge * 0.48, 2.6);
@@ -402,7 +404,7 @@ private const val NOVA_DROPLET_AGSL = """
         float2 q = p - uSize*0.5 - drift;
         float2 uv = q / max(halfSize, float2(1.0));
         // Broad capillary waves and a gravity-driven bulge, not a rigid moving rectangle.
-        float sidePool = exp(-pow((uv.y-0.35-0.18*uMotion.y)*2.2,2.0));
+        float sidePool = exp(-square((uv.y-0.35-0.18*uMotion.y)*2.2));
         q.x += a * (0.70*sin(uv.y*3.1 + uPhase*0.81) + 0.34*uMotion.x*uv.y -
                     0.55*sidePool*(0.6+0.4*sin(uPhase*0.72))*clamp(uv.x,-1.0,1.0));
         q.y += a * (0.59*sin(uv.x*3.4 - uPhase*1.12) - 0.30*uMotion.y*uv.x);
@@ -424,7 +426,7 @@ private const val NOVA_DROPLET_AGSL = """
         float mask = 1.0 - smoothstep(-aa, aa, d);
         // Shadow at a different position makes the liquid read as suspended above the page.
         float shadowD = distanceToWater(p - float2(0.9 + 0.6*uMotion.x, 2.9));
-        float shadow = exp(-pow(max(shadowD, 0.0)/2.5, 2.0)) *
+        float shadow = exp(-square(max(shadowD, 0.0)/2.5)) *
                        (1.0-mask) * mix(0.25, 0.40, uFlags.x);
         if (mask < 0.001) {
             return half4(half3(uDeep * shadow), half(shadow));
@@ -450,10 +452,10 @@ private const val NOVA_DROPLET_AGSL = """
         float glossy = pow(max(dot(n,halfway),0.0),38.0);
         float softLight = pow(max(dot(n,halfway),0.0),8.0);
         float depth = h/radius;
-        float rim = exp(-pow((d+0.65)/0.78,2.0));
+        float rim = exp(-square((d+0.65)/0.78));
         float lower = smoothstep(0.0,0.75,n.y);
         float upper = smoothstep(0.03,0.88,-n.y);
-        float caustic = exp(-pow((d+radius*0.52)/(radius*0.18+0.2),2.0))*lower;
+        float caustic = exp(-square((d+radius*0.52)/(radius*0.18+0.2)))*lower;
         float3 reflected = mix(uDeep,float3(1.0),clamp(0.35+0.52*upper+0.20*softLight,0.0,1.0));
         float3 tint = mix(uTint, uDeep, 0.08+0.22*lower*(1.0-depth));
         tint = mix(tint, reflected, min(0.82, fresnel+0.10*softLight));
