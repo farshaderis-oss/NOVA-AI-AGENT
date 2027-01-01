@@ -1,0 +1,110 @@
+name: NOVA one-time approved test APK cleanup
+
+on:
+  push:
+    branches: [chore/prune-test-apks-20270101]
+    paths: ['.github/workflows/cleanup-approved-artifacts.yml']
+
+permissions:
+  actions: write
+
+concurrency:
+  group: nova-approved-apk-cleanup-20270101
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    if: github.repository == 'farshaderis-oss/NOVA-AI-AGENT' && github.ref == 'refs/heads/chore/prune-test-apks-20270101'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Keep five successful builds and prune approved older test APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          
+          REPO = "farshaderis-oss/NOVA-AI-AGENT"
+          WORKFLOW_ID = 469336204
+          NAMES = ["NOVA-ARM64-APK","NOVA-AI-Agent-debug-apk","NOVA-compact-arm64-test"]
+          APPROVED = {a[0]: (a[1], a[2]) for a in [[18397082075,53127633560,"NOVA-ARM64-APK"],[18396897324,53127709086,"NOVA-ARM64-APK"],[18390954449,53113607712,"NOVA-ARM64-APK"],[18390766404,53111269279,"NOVA-ARM64-APK"],[18390295157,53109472813,"NOVA-ARM64-APK"],[18389490835,53107732231,"NOVA-ARM64-APK"],[18387199489,53103978529,"NOVA-ARM64-APK"],[18386912988,53102363183,"NOVA-ARM64-APK"],[18386888428,53103879971,"NOVA-ARM64-APK"],[18386740994,53100588840,"NOVA-ARM64-APK"],[18385308590,53098894100,"NOVA-ARM64-APK"],[18384397753,53095952475,"NOVA-ARM64-APK"],[18360138489,53040843845,"NOVA-ARM64-APK"],[18359271841,53036438224,"NOVA-ARM64-APK"],[18354385536,53022083330,"NOVA-ARM64-APK"],[18351089126,53018910099,"NOVA-ARM64-APK"],[18349330743,53010503999,"NOVA-ARM64-APK"],[18342924852,52997493256,"NOVA-ARM64-APK"],[18342591108,52994060201,"NOVA-ARM64-APK"],[18336137833,52980867794,"NOVA-ARM64-APK"],[18334206998,52975628273,"NOVA-ARM64-APK"],[18333078225,52972358363,"NOVA-ARM64-APK"],[18324574384,52954952423,"NOVA-ARM64-APK"],[18323981066,52948807123,"NOVA-ARM64-APK"],[18320272683,52941352044,"NOVA-ARM64-APK"],[18320083280,52941573929,"NOVA-ARM64-APK"],[18316904424,52936266847,"NOVA-ARM64-APK"],[18316340259,52930458312,"NOVA-AI-Agent-debug-apk"],[18316113983,52932085572,"NOVA-ARM64-APK"],[18314695416,52926466923,"NOVA-AI-Agent-debug-apk"],[18314389686,52930458312,"NOVA-compact-arm64-test"],[18314254597,52930483434,"NOVA-ARM64-APK"],[18313858642,52927616372,"NOVA-compact-arm64-test"],[18313518427,52927616372,"NOVA-AI-Agent-debug-apk"],[18313016187,52923348333,"NOVA-AI-Agent-debug-apk"],[18307695479,52909706641,"NOVA-AI-Agent-debug-apk"],[18285667579,52858240310,"NOVA-compact-arm64-test"],[18283854275,52858240310,"NOVA-AI-Agent-debug-apk"],[18279350306,52826591049,"NOVA-AI-Agent-debug-apk"],[18279165687,52813306458,"NOVA-AI-Agent-debug-apk"],[18265070351,52807093766,"NOVA-AI-Agent-debug-apk"],[18263704955,52810291482,"NOVA-AI-Agent-debug-apk"],[18260969636,52802725963,"NOVA-AI-Agent-debug-apk"],[18247647722,52767897081,"NOVA-AI-Agent-debug-apk"],[18245211200,52759166921,"NOVA-AI-Agent-debug-apk"],[18244160765,52757002166,"NOVA-AI-Agent-debug-apk"],[18241642622,52752165762,"NOVA-AI-Agent-debug-apk"],[18233676615,52732189931,"NOVA-AI-Agent-debug-apk"],[18232808425,52731034603,"NOVA-AI-Agent-debug-apk"],[18225334313,52715700000,"NOVA-AI-Agent-debug-apk"],[18224801365,52711037021,"NOVA-AI-Agent-debug-apk"],[18224628804,52714369037,"NOVA-AI-Agent-debug-apk"],[18222696874,52707664277,"NOVA-AI-Agent-debug-apk"],[18222264203,52707067140,"NOVA-AI-Agent-debug-apk"],[18221846477,52703965727,"NOVA-AI-Agent-debug-apk"],[18221090888,52702554157,"NOVA-AI-Agent-debug-apk"],[18221082805,52703121458,"NOVA-AI-Agent-debug-apk"],[18220544015,52704590077,"NOVA-AI-Agent-debug-apk"],[18220138683,52701652671,"NOVA-AI-Agent-debug-apk"],[18219915884,52699489279,"NOVA-AI-Agent-debug-apk"],[18219602334,52700722684,"NOVA-AI-Agent-debug-apk"],[18219432492,52698884339,"NOVA-AI-Agent-debug-apk"],[18218205344,52694793717,"NOVA-AI-Agent-debug-apk"],[18217960628,52694236497,"NOVA-AI-Agent-debug-apk"],[18216711811,52692775437,"NOVA-AI-Agent-debug-apk"],[18216638325,52693312936,"NOVA-AI-Agent-debug-apk"],[18215708719,52690482627,"NOVA-AI-Agent-debug-apk"],[18215663036,52690890038,"NOVA-AI-Agent-debug-apk"],[18192081462,52632088964,"NOVA-AI-Agent-debug-apk"],[18191638123,52631357413,"NOVA-AI-Agent-debug-apk"],[18191601538,52631459811,"NOVA-AI-Agent-debug-apk"],[18191106079,52630043950,"NOVA-AI-Agent-debug-apk"],[18190419693,52630808469,"NOVA-AI-Agent-debug-apk"],[18190213042,52628837196,"NOVA-AI-Agent-debug-apk"],[18189889211,52630691899,"NOVA-AI-Agent-debug-apk"],[18189678950,52629770024,"NOVA-AI-Agent-debug-apk"],[18189293266,52628894475,"NOVA-AI-Agent-debug-apk"],[18188837361,52625791195,"NOVA-AI-Agent-debug-apk"],[18187870866,52621593549,"NOVA-AI-Agent-debug-apk"],[18187071026,52620136072,"NOVA-AI-Agent-debug-apk"],[18185811443,52617757953,"NOVA-AI-Agent-debug-apk"],[18185223476,52619063493,"NOVA-AI-Agent-debug-apk"],[18178321622,52598599004,"NOVA-AI-Agent-debug-apk"],[18177335960,52596717405,"NOVA-AI-Agent-debug-apk"],[18168653008,52577319920,"NOVA-AI-Agent-debug-apk"],[18163583837,52566197990,"NOVA-AI-Agent-debug-apk"],[18157865576,52550444245,"NOVA-AI-Agent-debug-apk"],[18157434670,52553794155,"NOVA-AI-Agent-debug-apk"],[18152947469,52542106987,"NOVA-AI-Agent-debug-apk"],[18150481193,52533827806,"NOVA-AI-Agent-debug-apk"],[18147562044,52528964901,"NOVA-AI-Agent-debug-apk"],[18147184242,52530357112,"NOVA-AI-Agent-debug-apk"],[18144920742,52520563273,"NOVA-AI-Agent-debug-apk"],[18143840121,52517001835,"NOVA-AI-Agent-debug-apk"],[18142525627,52514437790,"NOVA-AI-Agent-debug-apk"],[18141650519,52511789604,"NOVA-AI-Agent-debug-apk"],[18139302628,52509236708,"NOVA-AI-Agent-debug-apk"],[18138106062,52503892812,"NOVA-AI-Agent-debug-apk"],[18135079665,52502643565,"NOVA-AI-Agent-debug-apk"],[18132639931,52494221465,"NOVA-AI-Agent-debug-apk"],[18124645576,52471344252,"NOVA-AI-Agent-debug-apk"],[18124131844,52472338922,"NOVA-AI-Agent-debug-apk"],[18121410234,52463422853,"NOVA-AI-Agent-debug-apk"],[18120201513,52462338031,"NOVA-AI-Agent-debug-apk"],[18119628325,52462955870,"NOVA-AI-Agent-debug-apk"],[18112185856,52441449312,"NOVA-AI-Agent-debug-apk"],[18110446561,52438755711,"NOVA-AI-Agent-debug-apk"],[18086140879,52379184341,"NOVA-AI-Agent-debug-apk"],[18084838543,52379312099,"NOVA-AI-Agent-debug-apk"],[18084644709,52382051427,"NOVA-AI-Agent-debug-apk"],[18084452431,52378991597,"NOVA-AI-Agent-debug-apk"],[18081573370,52373146807,"NOVA-AI-Agent-debug-apk"],[18072055379,52344882249,"NOVA-AI-Agent-debug-apk"],[18064552276,52330931920,"NOVA-AI-Agent-debug-apk"],[18056475822,52309253596,"NOVA-AI-Agent-debug-apk"],[18054855256,52304549641,"NOVA-AI-Agent-debug-apk"],[18054511124,52303561072,"NOVA-AI-Agent-debug-apk"],[18054056800,52303612026,"NOVA-AI-Agent-debug-apk"],[18051171256,52296897582,"NOVA-AI-Agent-debug-apk"],[18049170054,52290137700,"NOVA-AI-Agent-debug-apk"],[18048334935,52293192804,"NOVA-AI-Agent-debug-apk"],[18047363721,52292144789,"NOVA-AI-Agent-debug-apk"],[18040843096,52275136287,"NOVA-AI-Agent-debug-apk"],[18031762153,52251109922,"NOVA-AI-Agent-debug-apk"],[18030405722,52245450815,"NOVA-AI-Agent-debug-apk"],[18027962124,52240208301,"NOVA-AI-Agent-debug-apk"],[18027103101,52240196823,"NOVA-AI-Agent-debug-apk"],[18025627956,52236111465,"NOVA-AI-Agent-debug-apk"],[18025317516,52234885418,"NOVA-AI-Agent-debug-apk"],[18023913460,52232749336,"NOVA-AI-Agent-debug-apk"],[18019393753,52219959574,"NOVA-AI-Agent-debug-apk"],[18018873476,52219806492,"NOVA-AI-Agent-debug-apk"],[17995860498,52158493288,"NOVA-AI-Agent-debug-apk"],[17993003498,52152134635,"NOVA-AI-Agent-debug-apk"],[17983358765,52129420021,"NOVA-AI-Agent-debug-apk"],[17968318945,52090683818,"NOVA-AI-Agent-debug-apk"],[17964216559,52079876362,"NOVA-AI-Agent-debug-apk"],[17957234211,52063405118,"NOVA-AI-Agent-debug-apk"],[17954889746,52058655506,"NOVA-AI-Agent-debug-apk"],[17921669730,51975534238,"NOVA-AI-Agent-debug-apk"]]}
+          assert os.environ["GITHUB_REPOSITORY"] == REPO
+          assert os.environ["GITHUB_REF"] == "refs/heads/chore/prune-test-apks-20270101"
+          ROOT = "https://api.github.com/repos/" + REPO
+          TOKEN = os.environ["GH_TOKEN"]
+          
+          def api(path, method="GET"):
+              req = urllib.request.Request(ROOT + path, method=method, headers={
+                  "Authorization": "Bearer " + TOKEN,
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "NOVA-approved-artifact-cleanup",
+              })
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  if method == "DELETE":
+                      if r.status != 204:
+                          raise RuntimeError("Unexpected delete status")
+                      return None
+                  return json.load(r)
+          
+          def pages(path, key):
+              items = {}
+              for page in range(1, 31):
+                  data = api(path + ("&" if "?" in path else "?") + "per_page=100&page=" + str(page))
+                  batch = data[key]
+                  for entry in batch:
+                      items[entry["id"]] = entry
+                  if len(batch) < 100:
+                      return list(items.values())
+              raise RuntimeError("Pagination limit reached: no deletion performed")
+          
+          runs = {r["id"]: r for r in pages("/actions/runs", "workflow_runs")}
+          artifacts = pages("/actions/artifacts", "artifacts")
+          def run_of(a):
+              return runs.get((a.get("workflow_run") or {}).get("id"), {})
+          recognized = [a for a in artifacts if not a["expired"] and a["name"] in NAMES
+                        and run_of(a).get("workflow_id") == WORKFLOW_ID]
+          successful = {run_of(a)["id"]: run_of(a) for a in recognized
+                        if run_of(a).get("status") == "completed" and run_of(a).get("conclusion") == "success"}
+          keep = sorted(successful.values(), key=lambda r: r["run_number"], reverse=True)[:5]
+          if len(keep) != 5:
+              raise RuntimeError("Five successful APK builds not verified; no deletion performed")
+          kept_ids = {r["id"] for r in keep}
+          cutoff = min(r["run_number"] for r in keep)
+          print("KEEP_BUILDS=" + ",".join(str(r["run_number"]) for r in keep), flush=True)
+          candidates = []
+          for a in recognized:
+              r = run_of(a)
+              if (a["id"] in APPROVED and APPROVED[a["id"]] == (r["id"], a["name"])
+                  and r["status"] == "completed" and r["id"] not in kept_ids
+                  and r["run_number"] < cutoff):
+                  candidates.append(a)
+          if len(candidates) > len(APPROVED):
+              raise RuntimeError("Candidate safety limit exceeded")
+          print("PLANNED_ARTIFACTS=" + str(len(candidates)), flush=True)
+          deleted = 0
+          freed = 0
+          try:
+              for a in sorted(candidates, key=lambda x: run_of(x)["run_number"]):
+                  try:
+                      current = api("/actions/artifacts/" + str(a["id"]))
+                  except urllib.error.HTTPError as e:
+                      if e.code == 404:
+                          continue
+                      raise
+                  if (current["name"] != a["name"] or current["expired"]
+                      or (current.get("workflow_run") or {}).get("id") != run_of(a)["id"]):
+                      raise RuntimeError("Artifact changed; stopping cleanup")
+                  api("/actions/artifacts/" + str(a["id"]), "DELETE")
+                  deleted += 1
+                  freed += a["size_in_bytes"]
+          finally:
+              print("DELETED_ARTIFACTS=" + str(deleted), flush=True)
+              print("DELETED_ARCHIVE_BYTES=" + str(freed), flush=True)
+              with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+                  f.write("## Approved NOVA artifact cleanup\n")
+                  f.write("Kept successful builds: " + ", ".join(str(r["run_number"]) for r in keep) + "\n\n")
+                  f.write("Deleted APK archives: " + str(deleted) + "\n\n")
+                  f.write("Deleted archive bytes: " + str(freed) + "\n")
+          PY
