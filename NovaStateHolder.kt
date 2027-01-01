@@ -1068,6 +1068,11 @@ class NovaStateHolder(
     }
 
     fun importLocalModel(uri: Uri, displayName: String) = storageOperation { engine ->
+        if (!com.example.novaaiagent.platform.localai.SharedModelPolicy.isMediaPipeCandidate(displayName)) {
+            val policy = com.example.novaaiagent.platform.localai.SharedModelPolicy
+            storageNotice(policy.formatLabel(displayName, true), policy.formatLabel(displayName, false))
+            return@storageOperation
+        }
         val path = engine.importModel(uri, displayName)
         if (path != null) storageNotice("مدل وارد شد؛ برای آزمایش بارگذاری را بزن.", "Imported. Tap Load to test runtime compatibility.")
         else storageNotice("وارد کردن ناموفق؛ فرمت، سلامت، فضای خالی یا نام تکراری را بررسی کن.", "Import failed; check format, integrity, storage or duplicate name.")

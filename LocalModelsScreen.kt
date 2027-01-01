@@ -556,7 +556,7 @@ fun LocalModelsScreen(
                         val selectedDefault = selectedFolder?.let(NovaDownloadFolder::isDefault) == true
                         if (selectedFolder == null || !NovaDownloadFolder.hasAccess(context)) {
                             Button(onClick = defaultFolderAccess, enabled = !storageBusy && !modelRunning, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (isFa) "فعال‌سازی دسترسی پوشه نوا" else "Enable NOVA folder access")
+                                Text(if (isFa) "مجوز همه فایل‌ها (فقط پوشه نوا)" else "All files access (NOVA folder only)")
                             }
                         }
                         if (selectedFolder != null) {
@@ -602,9 +602,7 @@ fun LocalModelsScreen(
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(candidate.name, fontWeight = FontWeight.Medium)
                             val size = if (candidate.sizeBytes < 0L) "?" else (candidate.sizeBytes / 1_000_000L).toString()
-                            Text("$size MB • " + if (candidate.isMediaPipeCandidate) {
-                                if (isFa) "قابل آزمایش در MediaPipe؛ سازگاری قطعی نیست" else "MediaPipe candidate; compatibility unverified"
-                            } else if (isFa) "نیازمند موتور دیگر؛ فعلاً قابل اجرا نیست" else "Requires another runtime; not runnable here",
+                            Text("$size MB • " + com.example.novaaiagent.platform.localai.SharedModelPolicy.formatLabel(candidate.name, isFa),
                                 style = MaterialTheme.typography.bodySmall)
                             if (candidate.isMediaPipeCandidate) OutlinedButton(
                                 onClick = { stateHolder.importLocalModel(candidate.uri, candidate.name) },
@@ -736,8 +734,7 @@ private fun CompactLocalFileCard(file: LocalModelFile, active: Boolean, isFa: Bo
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(file.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("${file.sizeMb} MB • " + if (file.isMediaPipeCompatible) (if (isFa) "قابل آزمایش" else "Runtime candidate")
-                        else (if (isFa) "موتور خارجی" else "External runtime"), style = MaterialTheme.typography.bodySmall)
+                    Text("${file.sizeMb} MB • " + com.example.novaaiagent.platform.localai.SharedModelPolicy.formatLabel(file.name, isFa), style = MaterialTheme.typography.bodySmall)
                     if (active) Text(if (isFa) "فعال" else "Active", color = NovaGreen, style = MaterialTheme.typography.labelMedium)
                 }
                 OfflineModelMenu(isFa, { details = !details },

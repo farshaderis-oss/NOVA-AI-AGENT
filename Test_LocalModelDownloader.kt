@@ -367,4 +367,38 @@ class Test_LocalModelDownloader {
         assertEquals(com.example.novaaiagent.platform.localai.GemmaTextUnavailable.TEXT_POLICY,
             policy.rejection("pro", "<text>", 7_000_000_000L))
     }
+
+    @Test
+    fun storageScopeRejectsOutsideFilesAndSymlinkAliases() {
+        val policy = com.example.novaaiagent.platform.localai.ModelFileAccessPolicy
+        val root = Files.createTempDirectory("nova-scope-test").toFile()
+        try {
+            val owned = File(root, "owned").apply { mkdir() }
+            val shared = File(root, "shared").apply { mkdir() }
+            val candidate = File(owned, "model.task").apply { writeText("fixture") }
+            val outside = File(root, "outside.task").apply { writeText("outside fixture") }
+            val nested = File(File(shared, "Agents").apply { mkdir() }, "local.task").apply { writeText("fixture") }
+            assertEquals(candidate.canonicalFile, policy.allowedFile(owned, candidate, false))
+            assertEquals(null, policy.allowedFile(owned, outside, true))
+            assertEquals(null, policy.allowedFile(shared, nested, false))
+            assertEquals(nested.canonicalFile, policy.allowedFile(shared, nested, true))
+            val alias = File(owned, "alias.task")
+            Files.createSymbolicLink(alias.toPath(), outside.toPath())
+            assertEquals(null, policy.allowedFile(owned, alias, true))
+            assertEquals(null, policy.allowedFile(owned, File(owned, "../outside.task"), true))
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test
+    fun modelFormatClassificationAndDiagnosticCategoriesNeverClaimUnsupportedRuntime() {
+        val p = com.example.novaaiagent.platform.localai.SharedModelPolicy
+        assertTrue(p.isMediaPipeCandidate("MODEL.TASK"))
+        assertFalse(p.isMediaPipeCandidate("unverified.litertlm"))
+        assertEquals(com.example.novaaiagent.platform.localai.LocalModelFormat.DEDICATED_TRANSLATOR,
+            p.format(com.example.novaaiagent.platform.localai.GemmaTextStoragePolicy.FILE_NAME))
+        assertEquals(com.example.novaaiagent.platform.localai.LocalModelFormat.EXTERNAL_RUNTIME, p.format("unverified.litertlm"))
+        val kind = com.example.novaaiagent.platform.localai.LocalFailurePolicy.kind(java.io.IOException("private test data"))
+        assertEquals("IO", kind.name)
+        assertFalse(kind.name.contains("private test data"))
+    }
 }

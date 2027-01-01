@@ -38,6 +38,39 @@ import java.security.MessageDigest
 import java.io.InputStream
 import java.io.OutputStream
 
+/** Stable diagnostics; only the constant operation and category are recorded, never paths, content or exception messages. */
+internal enum class LocalFailureKind { ACCESS, IO, INVALID_INPUT, MEMORY, NATIVE, RUNTIME }
+internal object LocalFailurePolicy {
+    fun kind(error: Throwable): LocalFailureKind = when (error) {
+        is SecurityException -> LocalFailureKind.ACCESS
+        is java.io.IOException -> LocalFailureKind.IO
+        is IllegalArgumentException -> LocalFailureKind.INVALID_INPUT
+        is OutOfMemoryError -> LocalFailureKind.MEMORY
+        is LinkageError -> LocalFailureKind.NATIVE
+        else -> LocalFailureKind.RUNTIME
+    }
+    fun report(operation: String, error: Throwable): LocalFailureKind {
+        if (error is CancellationException) throw error
+        val kind = kind(error)
+        android.util.Log.w("NovaLocalEngine", "$operation: ${kind.name}")
+        return kind
+    }
+}
+
+/** Shared storage may only contain model files reached through their approved root. */
+internal object ModelFileAccessPolicy {
+    fun allowedFile(root: File, candidate: File, recursive: Boolean): File? {
+        val candidatePath = candidate.absoluteFile.toPath().normalize()
+        val canonicalRoot = root.canonicalFile
+        val rootPath = listOf(root.absoluteFile.toPath().normalize(), canonicalRoot.toPath())
+            .firstOrNull { candidatePath.startsWith(it) && candidatePath != it } ?: return null
+        val relative = rootPath.relativize(candidatePath)
+        if (!recursive && relative.nameCount != 1) return null
+        val expected = File(canonicalRoot, relative.toString())
+        return candidate.canonicalFile.takeIf { it == expected && it.isFile && it.canRead() }
+    }
+}
+
 /** Direct shared storage is opt-in. All access stays within this exact NOVA directory. */
 object NovaDownloadFolder {
     const val NAME = "NOVA AGENT DOWNLOAD"
@@ -59,11 +92,17 @@ object NovaDownloadFolder {
         child.canonicalPath.startsWith(root.canonicalPath + File.separator)
     }.getOrDefault(false)
 
+    fun approvedRoot(context: Context): File? {
+        if (!hasAccess(context)) return null
+        val root = root()
+        val approved = File(Environment.getExternalStorageDirectory().canonicalFile, NAME)
+        return root.takeIf { root.canonicalFile == approved && root.isDirectory && root.canRead() }
+    }
+
     fun prepare(context: Context): File {
         check(hasAccess(context)) { "Storage permission required" }
         val root = root()
-        require(root.canonicalFile.parentFile == Environment.getExternalStorageDirectory().canonicalFile)
-        require(root.canonicalFile.name == NAME)
+        require(root.canonicalFile == File(Environment.getExternalStorageDirectory().canonicalFile, NAME))
         require((root.isDirectory || root.mkdirs()) && root.canRead() && root.canWrite())
         for (name in listOf(AGENTS, TRANSLATION)) {
             val folder = File(root, name)
@@ -144,7 +183,7 @@ object NovaDownloadFolder {
                 java.nio.file.Files.move(temp.toPath(), destination.toPath())
                 ModelBackupResult.SAVED
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { ModelBackupResult.FAILED }
+            catch (error: Exception) { LocalFailurePolicy.report("save", error); ModelBackupResult.FAILED }
             finally { staging?.delete() }
         }
 }
@@ -153,16 +192,28 @@ data class LocalModelFile(
     val name: String,
     val path: String,
     val sizeMb: Long,
-    val isMediaPipeCompatible: Boolean = name.lowercase().endsWith(".task") || name.lowercase().endsWith(".bin"),
+    val isMediaPipeCompatible: Boolean = SharedModelPolicy.isMediaPipeCandidate(name),
     val isManaged: Boolean = true
 )
 
 /** File extensions identify candidates, not proof of runtime compatibility. */
+enum class LocalModelFormat { MEDIAPIPE_CANDIDATE, DEDICATED_TRANSLATOR, EXTERNAL_RUNTIME, UNKNOWN }
+
 object SharedModelPolicy {
-    fun isCandidate(name: String): Boolean =
-        name.substringAfterLast('.', "").lowercase() in setOf("task", "bin", "gguf", "litertlm", "onnx", "safetensors")
-    fun isMediaPipeCandidate(name: String): Boolean =
-        name.substringAfterLast('.', "").lowercase() in setOf("task", "bin")
+    fun format(name: String): LocalModelFormat = when (name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)) {
+        "task", "bin" -> LocalModelFormat.MEDIAPIPE_CANDIDATE
+        "litertlm" -> if (GemmaTextStoragePolicy.matches(name)) LocalModelFormat.DEDICATED_TRANSLATOR else LocalModelFormat.EXTERNAL_RUNTIME
+        "gguf", "onnx", "safetensors" -> LocalModelFormat.EXTERNAL_RUNTIME
+        else -> LocalModelFormat.UNKNOWN
+    }
+    fun isCandidate(name: String): Boolean = format(name) != LocalModelFormat.UNKNOWN
+    fun isMediaPipeCandidate(name: String): Boolean = format(name) == LocalModelFormat.MEDIAPIPE_CANDIDATE
+    fun formatLabel(name: String, isFa: Boolean): String = when (format(name)) {
+        LocalModelFormat.MEDIAPIPE_CANDIDATE -> if (isFa) "قابل آزمایش در MediaPipe؛ سازگاری تأیید نشده" else "MediaPipe candidate; compatibility unverified"
+        LocalModelFormat.DEDICATED_TRANSLATOR -> if (isFa) "فقط مترجم مستقل؛ نیازمند تأیید هش" else "Dedicated translator only; hash verification required"
+        LocalModelFormat.EXTERNAL_RUNTIME -> if (isFa) "نیازمند موتور دیگر؛ قابل اجرا نیست" else "External runtime required; not runnable"
+        LocalModelFormat.UNKNOWN -> if (isFa) "فرمت ناشناخته" else "Unknown format"
+    }
     fun safeName(name: String): String? {
         if (!isCandidate(name) || name.contains('/') || name.contains('\\')) return null
         return name.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.', '_').takeIf { it.isNotBlank() && isCandidate(it) }
@@ -257,7 +308,7 @@ class LocalInferenceEngine(context: Context) {
         val existingPaths = found.map { it.path }.toMutableSet()
         // Broad OS permission is used only for NOVA; other folders are imported with SAF.
         if (NovaDownloadFolder.hasAccess(appContext)) {
-            val candidates = try { NovaDownloadFolder.scan(appContext).files } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { emptyList() }
+            val candidates = try { NovaDownloadFolder.scan(appContext).files } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { val kind = LocalFailurePolicy.report("shared_scan", error); _status.value = _status.value.copy(messageFa = "اسکن پوشه نوا کامل نشد (${kind.name}).", messageEn = "NOVA folder scan incomplete (${kind.name})."); emptyList() }
             candidates.forEach { candidate ->
                 val path = requireNotNull(candidate.uri.path)
                 if (existingPaths.add(path)) found.add(LocalModelFile(candidate.name, path,
@@ -283,12 +334,11 @@ class LocalInferenceEngine(context: Context) {
             ?.filter { it.isFile && isSupportedExtension(it.name) }
             ?.sortedBy { it.name.lowercase() }
             ?.map {
-                val lower = it.name.lowercase()
                 LocalModelFile(
                     name = it.name,
                     path = it.absolutePath,
                     sizeMb = it.length() / (1024L * 1024L),
-                    isMediaPipeCompatible = lower.endsWith(".task") || lower.endsWith(".bin")
+                    isMediaPipeCompatible = SharedModelPolicy.isMediaPipeCandidate(it.name)
                 )
             }
             .orEmpty()
@@ -344,7 +394,7 @@ class LocalInferenceEngine(context: Context) {
             if (previous != defaultUri) _backupResult.value = null
             if (syncTranslation) GemmaTextPack.syncIfNeeded(appContext, defaultUri)
             true
-        } catch (_: Exception) { false }
+        } catch (error: Exception) { LocalFailurePolicy.report("configureDefaultBackupFolder", error); false }
     }
 
     /** Persist access for future downloads; the user must select again after uninstall. */
@@ -360,11 +410,11 @@ class LocalInferenceEngine(context: Context) {
             storagePrefs.edit().putString("tree_uri", tree.toString()).apply()
             _backupFolder.value = tree.toString()
             GemmaTextPack.syncIfNeeded(appContext, tree.toString())
-            if (previous != null && previous != tree.toString()) {
-                runCatching { appContext.contentResolver.releasePersistableUriPermission(Uri.parse(previous), flags) }
+            if (previous != null && previous != tree.toString() && Uri.parse(previous).scheme == "content") {
+                runCatching { appContext.contentResolver.releasePersistableUriPermission(Uri.parse(previous), flags) }.onFailure { LocalFailurePolicy.report("release_old_folder", it) }
             }
             true
-        } catch (_: Exception) { false }
+        } catch (error: Exception) { LocalFailurePolicy.report("configureBackupFolder", error); false }
     }
 
     /** Read the exact selected storage document; do not infer a filesystem path. */
@@ -376,7 +426,7 @@ class LocalInferenceEngine(context: Context) {
         if (NovaDownloadFolder.isDefault(tree)) return@withContext try {
             val path = NovaDownloadFolder.prepare(appContext).absolutePath
             if (isFa) "پوشه ماندگار نوا: $path" else "NOVA persistent folder: $path"
-        } catch (_: Exception) { if (isFa) "دسترسی به پوشه نوا برقرار نیست." else "NOVA folder access is unavailable." }
+        } catch (error: Exception) { LocalFailurePolicy.report("describeBackupFolder", error); if (isFa) "دسترسی به پوشه نوا برقرار نیست." else "NOVA folder access is unavailable." }
         val resolver = appContext.contentResolver
         try {
             val granted = resolver.persistedUriPermissions.any { it.uri == tree && it.isReadPermission && it.isWritePermission }
@@ -389,7 +439,7 @@ class LocalInferenceEngine(context: Context) {
             val label = if (id.startsWith("primary:")) id.removePrefix("primary:") else id
             if (isFa) "پوشه ماندگار انتخاب‌شده: $label\nشناسه واقعی اندروید: $id"
             else "Selected persistent folder: $label\nAndroid document ID: $id"
-        } catch (_: Exception) {
+        } catch (error: Exception) { LocalFailurePolicy.report("describeBackupFolder", error);
             if (isFa) "خواندن مسیر پوشه ممکن نبود؛ دسترسی را دوباره بررسی کن."
             else "Could not read the selected folder; check its permission."
         }
@@ -401,10 +451,10 @@ class LocalInferenceEngine(context: Context) {
         GemmaTextPack.prefs(appContext).edit().remove("saved_folder").apply()
         _backupFolder.value = null
         _backupResult.value = null
-        if (old != null) runCatching {
+        if (old != null && Uri.parse(old).scheme == "content") runCatching {
             appContext.contentResolver.releasePersistableUriPermission(Uri.parse(old),
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-        }
+        }.onFailure { LocalFailurePolicy.report("forget_folder", it) }
         Unit
     }
 
@@ -429,17 +479,21 @@ class LocalInferenceEngine(context: Context) {
         appContext.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
             if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else -1L
         } ?: -1L
-    }.getOrDefault(-1L)
+    }.onFailure { LocalFailurePolicy.report("document_size", it) }.getOrDefault(-1L)
 
     /** Import never overwrites an existing model and does not rename arbitrary files to .task. */
     suspend fun importModel(uri: Uri, displayName: String): String? = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (uri.scheme == "file" && (!NovaDownloadFolder.hasAccess(appContext) ||
-                    !NovaDownloadFolder.contained(NovaDownloadFolder.root(), File(requireNotNull(uri.path))))) return@withLock null
             val targetName = SharedModelPolicy.safeName(displayName) ?: return@withLock null
+            if (!SharedModelPolicy.isMediaPipeCandidate(targetName)) return@withLock null
             val dest = File(modelsDir, targetName)
             var temp: File? = null
             try {
+                if (uri.scheme == "file") {
+                    val root = NovaDownloadFolder.approvedRoot(appContext) ?: return@withLock null
+                    val path = uri.path ?: return@withLock null
+                    if (ModelFileAccessPolicy.allowedFile(root, File(path), recursive = true) == null) return@withLock null
+                } else if (uri.scheme != "content") return@withLock null
                 val expected = documentSize(uri)
                 val catalog = DirectModelCatalog.models.firstOrNull { it.fileName == targetName }
                 if (dest.exists()) {
@@ -460,16 +514,17 @@ class LocalInferenceEngine(context: Context) {
                     return@withLock null
                 }
                 if (dest.exists() || !staging.renameTo(dest)) return@withLock null
-                try { writeModelManifest(dest) } catch (_: Exception) {
-                    // Do not leave an unverified newly imported model listed as ready.
+                try { writeModelManifest(dest) } catch (error: Exception) {
+                    // Only remove the new private copy; never the source. Cancellation still propagates.
                     dest.delete()
                     manifestFile(dest).delete()
+                    LocalFailurePolicy.report("import_manifest", error)
                     return@withLock null
                 }
                 refresh()
                 dest.absolutePath
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { null }
+            catch (error: Exception) { LocalFailurePolicy.report("importModel", error); null }
             finally { temp?.delete() }
         }
     }
@@ -499,9 +554,10 @@ class LocalInferenceEngine(context: Context) {
                 for (entry in candidates) {
                     currentCoroutineContext().ensureActive()
                     found = true
-                    val file = File(entry.path)
-                    if (!entry.isManaged && (root == null || !NovaDownloadFolder.contained(root, file))) continue
-                    if (!file.isFile || file.length() != candidateSpec.sizeBytes) continue
+                    val candidate = File(entry.path)
+                    val file = if (entry.isManaged) ModelFileAccessPolicy.allowedFile(modelsDir, candidate, recursive = false)
+                        else root?.let { ModelFileAccessPolicy.allowedFile(it, candidate, recursive = true) }
+                    if (file == null || file.length() != candidateSpec.sizeBytes) continue
                     val cancellation = currentCoroutineContext()
                     if (!ModelDownloadValidator.sha256File(file) { cancellation.ensureActive() }.equals(candidateSpec.sha256, true)) continue
                     // A legacy copy can be safely restored to Agents, without deleting the original.
@@ -518,7 +574,7 @@ class LocalInferenceEngine(context: Context) {
             }
             if (found || shared.truncated || root == null) ModelRestoreResult.INVALID_OR_UNAVAILABLE else ModelRestoreResult.NOT_FOUND
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { ModelRestoreResult.INVALID_OR_UNAVAILABLE }
+        catch (error: Exception) { LocalFailurePolicy.report("restoreBeforeDownload", error); ModelRestoreResult.INVALID_OR_UNAVAILABLE }
     }
 
     private suspend fun sha256Document(uri: Uri): String? {
@@ -571,7 +627,7 @@ class LocalInferenceEngine(context: Context) {
                 }
                 result
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { ModelBackupResult.FAILED }
+            catch (error: Exception) { LocalFailurePolicy.report("backupLocalModel", error); ModelBackupResult.FAILED }
             finally {
                 if (result != ModelBackupResult.SAVED) created?.let { runCatching { DocumentsContract.deleteDocument(resolver, it) } }
                 _backupResult.value = result
@@ -579,13 +635,15 @@ class LocalInferenceEngine(context: Context) {
         }
     }
 
-    private fun sha256(file: File): String {
+    private suspend fun sha256(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().buffered().use { input ->
             val buffer = ByteArray(1024 * 1024)
             while (true) {
+                currentCoroutineContext().ensureActive()
                 val count = input.read(buffer)
-                if (count <= 0) break
+                if (count < 0) break
+                if (count == 0) continue
                 digest.update(buffer, 0, count)
             }
         }
@@ -594,7 +652,7 @@ class LocalInferenceEngine(context: Context) {
 
     private fun manifestFile(model: File) = File(model.parentFile, model.name + ".nova-manifest")
 
-    private fun writeModelManifest(model: File) {
+    private suspend fun writeModelManifest(model: File) {
         val manifest = manifestFile(model)
         manifest.writeText(
             listOf(
@@ -608,8 +666,9 @@ class LocalInferenceEngine(context: Context) {
         )
     }
 
-    private fun validateOrCreateManifest(model: File): Boolean {
+    private suspend fun validateOrCreateManifest(model: File): Boolean {
         val manifest = manifestFile(model)
+        if (manifest.canonicalFile != File(model.canonicalFile.parentFile, manifest.name)) return false
         if (!manifest.exists()) {
             // Legacy model: establish a local integrity baseline. This verifies future tampering,
             // not vendor authenticity or runtime compatibility.
@@ -618,6 +677,7 @@ class LocalInferenceEngine(context: Context) {
             }
             return true
         }
+        if (!manifest.isFile || manifest.length() > 4096L) return false
         return runCatching {
             val values = manifest.readLines().mapNotNull { line ->
                 val index = line.indexOf('=')
@@ -627,37 +687,41 @@ class LocalInferenceEngine(context: Context) {
             if (values["format"] != model.extension.lowercase() || values["size"] != model.length().toString()) return@runCatching false
             val expected = values["sha256"] ?: return@runCatching false
             expected.equals(sha256(model), ignoreCase = true)
-        }.getOrDefault(false)
+        }.onFailure { LocalFailurePolicy.report("verify_manifest", it) }.getOrDefault(false)
     }
 
     suspend fun loadModel(modelPath: String): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val file = File(modelPath)
-            if (!file.exists()) {
-                _status.value = _status.value.copy(
-                    messageFa = "فایل مدل یافت نشد.",
-                    messageEn = "Model file not found."
-                )
+            val requested = File(modelPath)
+            if (!SharedModelPolicy.isMediaPipeCandidate(requested.name)) {
+                _status.value = _status.value.copy(messageFa = SharedModelPolicy.formatLabel(requested.name, true), messageEn = SharedModelPolicy.formatLabel(requested.name, false))
                 return@withLock false
             }
-            val lower = file.name.lowercase()
-            val catalogSpec = DirectModelCatalog.models.firstOrNull { it.fileName == file.name }
-            if (catalogSpec != null && (file.length() != catalogSpec.sizeBytes || !sha256(file).equals(catalogSpec.sha256, true))) {
-                _status.value = _status.value.copy(messageFa = "فایل مدل با هش رسمی تطبیق ندارد.", messageEn = "Model failed catalog integrity check.")
+            val file = try {
+                ModelFileAccessPolicy.allowedFile(modelsDir, requested, recursive = false)
+                    ?: NovaDownloadFolder.approvedRoot(appContext)?.let { ModelFileAccessPolicy.allowedFile(it, requested, recursive = true) }
+            } catch (error: Exception) {
+                LocalFailurePolicy.report("load_path", error)
+                null
+            }
+            if (file == null) {
+                _status.value = _status.value.copy(messageFa = "فایل مدل پیدا نشد یا خارج از پوشه مجاز نواست.", messageEn = "Model file missing or outside approved NOVA storage.")
                 return@withLock false
             }
-            if (!validateOrCreateManifest(file)) {
-                _status.value = _status.value.copy(
-                    messageFa = "اعتبارسنجی SHA-256 مدل ناموفق بود؛ فایل یا manifest تغییر کرده است.",
-                    messageEn = "Model SHA-256 integrity validation failed; file or manifest changed."
-                )
-                return@withLock false
-            }
-            if (!lower.endsWith(".task") && !lower.endsWith(".bin")) {
-                _status.value = _status.value.copy(
-                    messageFa = "فرمت .${file.extension} توسط MediaPipe Tasks GenAI 0.10.22 اجرا نمی‌شود؛ فقط فایل‌های .task یا .bin پشتیبانی می‌شوند.",
-                    messageEn = "Format .${file.extension} is not runnable by MediaPipe Tasks GenAI 0.10.22; import a .task or .bin bundle."
-                )
+            try {
+                val catalogSpec = DirectModelCatalog.models.firstOrNull { it.fileName == file.name }
+                if (catalogSpec != null && (file.length() != catalogSpec.sizeBytes || !sha256(file).equals(catalogSpec.sha256, true))) {
+                    _status.value = _status.value.copy(messageFa = "فایل مدل با هش رسمی تطبیق ندارد.", messageEn = "Model failed catalog integrity check.")
+                    return@withLock false
+                }
+                if (!validateOrCreateManifest(file)) {
+                    _status.value = _status.value.copy(messageFa = "اعتبارسنجی SHA-256 مدل ناموفق بود.", messageEn = "Model SHA-256 integrity validation failed.")
+                    return@withLock false
+                }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                val category = LocalFailurePolicy.report("load_verify", error)
+                _status.value = _status.value.copy(messageFa = "بررسی فایل مدل ممکن نبود (${category.name}).", messageEn = "Model verification failed (${category.name}).")
                 return@withLock false
             }
             val resourceSnapshot = resourceGovernor.snapshot()
@@ -690,14 +754,14 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
                 llmInference = LlmInference.createFromOptions(appContext, options)
                 refresh()
                 _status.value = _status.value.copy(
-                    loadedModelPath = file.absolutePath,
+                    loadedModelPath = requested.absolutePath,
                     loadedModelName = file.name,
                     isBusy = false,
                     messageFa = "مدل ${file.name} بارگذاری شد.",
                     messageEn = "Loaded ${file.name} into memory."
                 )
                 true
-            } catch (_: OutOfMemoryError) {
+            } catch (error: OutOfMemoryError) { LocalFailurePolicy.report("loadModel", error);
                 unloadModelLocked()
                 _status.value = _status.value.copy(
                     isBusy = false,
@@ -705,20 +769,26 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
                     messageEn = "Insufficient memory to load this model (OutOfMemory)."
                 )
                 false
-            } catch (err: Exception) {
+            } catch (cancelled: CancellationException) {
                 unloadModelLocked()
-                _status.value = _status.value.copy(
-                    isBusy = false,
-                    messageFa = "خطا در بارگذاری مدل آفلاین: ${err.message ?: "نامشخص"}",
-                    messageEn = "Failed to load offline model: ${err.message ?: "unknown"}"
-                )
+                _status.value = _status.value.copy(isBusy = false, messageFa = "بارگذاری متوقف شد.", messageEn = "Model load cancelled.")
+                throw cancelled
+            } catch (error: Exception) {
+                val kind = LocalFailurePolicy.report("load_model", error)
+                unloadModelLocked()
+                _status.value = _status.value.copy(isBusy = false, messageFa = "خطا در بارگذاری مدل آفلاین (${kind.name}).", messageEn = "Failed to load offline model (${kind.name}).")
+                false
+            } catch (error: LinkageError) {
+                LocalFailurePolicy.report("load_model", error)
+                unloadModelLocked()
+                _status.value = _status.value.copy(isBusy = false, messageFa = "موتور بومی مدل در دسترس نیست.", messageEn = "Native model runtime unavailable.")
                 false
             }
         }
     }
 
     private fun unloadModelLocked() {
-        runCatching { llmInference?.close() }
+        runCatching { llmInference?.close() }.onFailure { LocalFailurePolicy.report("close_model", it) }
         llmInference = null
         refreshStatusRam()
     }
@@ -792,7 +862,7 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
             val engine = llmInference ?: return@withLock Result.failure(
                 IllegalStateException("No offline model loaded in memory.")
             )
-            runCatching {
+            try {
                 val options = LlmInferenceSession.LlmInferenceSessionOptions.builder()
                     .setTemperature(0.25f)
                     .setTopK(20)
@@ -801,10 +871,29 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
                 val session = LlmInferenceSession.createFromOptions(engine, options)
                 try {
                     session.addQueryChunk(prompt)
-                    session.generateResponse().trim()
+                    currentCoroutineContext().ensureActive()
+                    val response = session.generateResponse().trim()
+                    currentCoroutineContext().ensureActive()
+                    Result.success(response)
                 } finally {
                     session.close()
                 }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                val kind = LocalFailurePolicy.report("generate_model", error)
+                Result.failure(IllegalStateException("Local inference failed (${kind.name})"))
+            } catch (error: OutOfMemoryError) {
+                LocalFailurePolicy.report("generate_model", error)
+                unloadModelLocked()
+                _status.value = _status.value.copy(loadedModelName = null, loadedModelPath = null, isBusy = false,
+                    messageFa = "حافظه کافی نبود؛ مدل آزاد شد.", messageEn = "Insufficient memory; model unloaded.")
+                Result.failure(IllegalStateException("Local inference failed (MEMORY)"))
+            } catch (error: LinkageError) {
+                LocalFailurePolicy.report("generate_model", error)
+                unloadModelLocked()
+                _status.value = _status.value.copy(loadedModelName = null, loadedModelPath = null, isBusy = false,
+                    messageFa = "موتور بومی در دسترس نیست.", messageEn = "Native model runtime unavailable.")
+                Result.failure(IllegalStateException("Local inference failed (NATIVE)"))
             }
         }
     }
@@ -838,7 +927,7 @@ class MlKitLanguageBridge(context: Context) {
             result == true
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) { LocalFailurePolicy.report("ready", error);
             false
         }
     }
@@ -909,7 +998,7 @@ class MlKitLanguageBridge(context: Context) {
         if (GemmaTextPack.prefs(appContext).getString("mode", "fast") == "fast") 20_000L else 120_000L
 
     suspend fun translate(text: String, toEnglish: Boolean): String {
-        val fallbackReady = try { installed() == true } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { false }
+        val fallbackReady = try { installed() == true } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { LocalFailurePolicy.report("translate", error); false }
         val advanced = GemmaTextRuntime.run(appContext, text, toEnglish, forceAdvanced = !fallbackReady)
         val usage = currentCoroutineContext()[com.example.novaaiagent.core.ai.TranslationUsage]
         if (advanced is GemmaTextAttempt.Translated) {
@@ -991,7 +1080,7 @@ internal object GemmaTextPack {
                         (target == legacyFile(context) && prefs(context).getString("verified", null) == fingerprint(target)) ||
                         target.inputStream().use { GemmaTextStorage.digest(it) } == SHA)
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { false }
+            catch (error: Exception) { LocalFailurePolicy.report("verifyLocal", error); false }
             if (ok) markVerified(context) else {
                 verifiedInProcess = null
                 prefs(context).edit().remove("verified").apply()
@@ -1035,11 +1124,11 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
     } catch (cancelled: CancellationException) {
         GemmaTextPack.activity.value = "دانلود یا بازیابی مترجم متوقف شد؛ فایل موقت محفوظ است"
         throw cancelled
-    } catch (_: SecurityException) {
+    } catch (error: SecurityException) { LocalFailurePolicy.report("doWork", error);
         downloadFailure("دسترسی پوشه مترجم برقرار نیست")
-    } catch (_: java.io.IOException) {
+    } catch (error: java.io.IOException) { LocalFailurePolicy.report("doWork", error);
         downloadFailure("خطای خواندن، نوشتن یا ارتباط دانلود مترجم؛ فایل موقت محفوظ است", retryable = true)
-    } catch (_: IllegalArgumentException) {
+    } catch (error: IllegalArgumentException) { LocalFailurePolicy.report("doWork", error);
         downloadFailure("مسیر یا اطلاعات فایل مترجم نامعتبر است")
     }
 
@@ -1165,7 +1254,7 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
             java.nio.file.Files.move(part.toPath(), target.toPath())
             GemmaTextPack.markVerified(applicationContext)
             finishInstalled(target)
-        } catch (_: java.io.IOException) {
+        } catch (error: java.io.IOException) { LocalFailurePolicy.report("downloadOrRestore", error);
             downloadFailure("دانلود مترجم کامل نشد؛ فایل موقت محفوظ است", retryable = true)
         }
     }
@@ -1255,9 +1344,9 @@ private object GemmaTextStorage {
             try {
                 if (legacy.inputStream().use { copyVerified(it, target) }) return ModelRestoreResult.RESTORED
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { return ModelRestoreResult.INVALID_OR_UNAVAILABLE }
+            catch (error: Exception) { LocalFailurePolicy.report("restore", error); return ModelRestoreResult.INVALID_OR_UNAVAILABLE }
         }
-        val folder = try { tree(context) } catch (_: Exception) { return ModelRestoreResult.INVALID_OR_UNAVAILABLE }
+        val folder = try { tree(context) } catch (error: Exception) { LocalFailurePolicy.report("restore", error); return ModelRestoreResult.INVALID_OR_UNAVAILABLE }
             ?: return if (legacyFound) ModelRestoreResult.INVALID_OR_UNAVAILABLE else ModelRestoreResult.NOT_FOUND
         val resolver = context.contentResolver
         return try {
@@ -1275,11 +1364,11 @@ private object GemmaTextStorage {
             }
             ModelRestoreResult.INVALID_OR_UNAVAILABLE
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { ModelRestoreResult.INVALID_OR_UNAVAILABLE }
+        catch (error: Exception) { LocalFailurePolicy.report("restore", error); ModelRestoreResult.INVALID_OR_UNAVAILABLE }
     }
 
     suspend fun backup(context: Context, source: File): ModelBackupResult {
-        val folder = try { tree(context) } catch (_: Exception) { return ModelBackupResult.FAILED }
+        val folder = try { tree(context) } catch (error: Exception) { LocalFailurePolicy.report("backup", error); return ModelBackupResult.FAILED }
             ?: return ModelBackupResult.NOT_CONFIGURED
         val resolver = context.contentResolver
         var created: Uri? = null
@@ -1321,7 +1410,7 @@ private object GemmaTextStorage {
             saved = true
             return ModelBackupResult.SAVED
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { return ModelBackupResult.FAILED }
+        catch (error: Exception) { LocalFailurePolicy.report("backup", error); return ModelBackupResult.FAILED }
         finally {
             if (saved) GemmaTextPack.prefs(context).edit().putString("saved_folder", folder.toString()).apply()
             else {
@@ -1411,11 +1500,11 @@ private object GemmaTextRuntime {
         } catch (cancelled: CancellationException) {
             GemmaTextPack.activity.value = "ترجمه متوقف شد"
             throw cancelled
-        } catch (_: OutOfMemoryError) {
+        } catch (error: OutOfMemoryError) { LocalFailurePolicy.report("run", error);
             GemmaTextAttempt.Unavailable(GemmaTextUnavailable.LOW_MEMORY)
-        } catch (_: Exception) {
+        } catch (error: Exception) { LocalFailurePolicy.report("run", error);
             GemmaTextAttempt.Unavailable(GemmaTextUnavailable.RUNTIME_ERROR)
-        } catch (_: LinkageError) {
+        } catch (error: LinkageError) { LocalFailurePolicy.report("run", error);
             GemmaTextAttempt.Unavailable(GemmaTextUnavailable.NATIVE_ERROR)
         } finally {
             lock.unlock()
