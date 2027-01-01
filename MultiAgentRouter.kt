@@ -72,6 +72,61 @@ data class AgentTextExecution(
     val review: AgentReview = AgentReview.NOT_REQUESTED
 )
 
+/** Local, bounded runtime signals; deliberately not a measure of factual accuracy.
+ * Each key contains a hash of the configured endpoint/model and a coarse task class.
+ * No prompts, messages, provider credentials or model outputs are recorded.
+ */
+object AgentPerformance {
+    const val MAX_KEYS = 48
+    const val MAX_SAMPLES = 12
+    private val keyPattern = Regex("[a-f0-9]{64}")
+    fun taskClass(prompt: String): String = when {
+        Regex("کدنویسی|اسکریپت|کد بنویس|script|debug|write code", RegexOption.IGNORE_CASE).containsMatchIn(prompt) -> "code"
+        IndependentAnswerReview.shouldReview(prompt) -> "analysis"
+        else -> "chat"
+    }
+    fun key(target: AgentTextTarget, task: String): String {
+        val source = target.id + "\u0000" + target.model + "\u0000" + task
+        return java.security.MessageDigest.getInstance("SHA-256")
+            .digest(source.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+    }
+    fun record(snapshot: Map<String, List<Long>>, key: String, sample: Long): Map<String, List<Long>> {
+        if (!keyPattern.matches(key) || sample !in -1L..180_000L) return snapshot
+        val next = LinkedHashMap(snapshot)
+        val samples = next.remove(key).orEmpty()
+        next[key] = (samples + sample).takeLast(MAX_SAMPLES)
+        while (next.size > MAX_KEYS) next.remove(next.keys.first())
+        return next
+    }
+    fun encode(snapshot: Map<String, List<Long>>): String = snapshot.entries.toList().takeLast(MAX_KEYS)
+        .filter { keyPattern.matches(it.key) }
+        .joinToString(";") { (key, samples) -> key + ":" + samples.filter { it in -1L..180_000L }.takeLast(MAX_SAMPLES).joinToString(",") }
+
+    fun decode(raw: String): Map<String, List<Long>> {
+        if (raw.length > 20_000) return emptyMap()
+        var result = emptyMap<String, List<Long>>()
+        for (entry in raw.split(";").takeLast(MAX_KEYS)) {
+            val key = entry.substringBefore(':')
+            if (!keyPattern.matches(key)) continue
+            for (sample in entry.substringAfter(':', "").split(",").takeLast(MAX_SAMPLES)) {
+                sample.toLongOrNull()?.let { result = record(result, key, it) }
+            }
+        }
+        return result
+    }
+    fun preferAlternative(primary: List<Long>, alternative: List<Long>): Boolean {
+        if (primary.size < 3 || alternative.size < 3) return false
+        val p = primary.filter { it >= 0 }
+        val a = alternative.filter { it >= 0 }
+        val pRate = p.size.toDouble() / primary.size
+        val aRate = a.size.toDouble() / alternative.size
+        // Require a material reliability advantage; only use latency when reliability is equal.
+        if (aRate - pRate >= 0.25) return true
+        if (aRate < pRate || aRate != pRate || p.size < 3 || a.size < 3) return false
+        return p.average() - a.average() >= 2_000 && a.average() * 2 <= p.average()
+    }
+}
+
 /** A second local model can flag potential mistakes, but cannot establish factual truth. */
 object IndependentAnswerReview {
     fun shouldReview(prompt: String): Boolean =
@@ -161,19 +216,31 @@ object IntelligentAgentEngine {
         timeoutMillis: Long = 90_000L,
         reviewComplexAnswers: Boolean = false,
         onReview: (String) -> Unit = {},
-        reviewTimeoutMillis: Long = 20_000L
+        reviewTimeoutMillis: Long = 20_000L,
+        performance: Map<String, List<Long>> = emptyMap(),
+        onObservation: (String, Long) -> Unit = { _, _ -> }
     ): AgentTextExecution {
         val alternate = fallback?.takeIf { it.id != primary.id &&
             (it.onDevice || (primary.onDevice && allowOnlineHandoff && safeForHandoff(request.userPrompt) && request.imageBase64 == null)) }
+        val task = AgentPerformance.taskClass(request.userPrompt)
+        // A new online endpoint may only lead when consent, sanitization and context-free input
+        // all permit it. Existing selected endpoint stays the tie-breaker.
+        val canPromote = alternate != null && request.imageBase64 == null && (alternate.onDevice || request.history.isEmpty())
+        val promote = canPromote && AgentPerformance.preferAlternative(
+            performance[AgentPerformance.key(primary, task)].orEmpty(),
+            performance[AgentPerformance.key(requireNotNull(alternate), task)].orEmpty()
+        )
+        val targets = if (promote) listOf(requireNotNull(alternate), primary) else listOfNotNull(primary, alternate)
         val attempted = mutableListOf<String>()
         var retained: AgentTextExecution? = null
-        for (target in listOfNotNull(primary, alternate)) {
+        for (target in targets) {
             attempted += target.id
             onAttempt(target.id, target.model)
             // Never transfer conversation history or attachments to a new external endpoint.
             val scoped = request.copy(model = target.model).let {
                 if (target.id != primary.id && !target.onDevice) it.copy(history = emptyList(), imageBase64 = null) else it
             }
+            val started = System.nanoTime()
             val raw = try {
                 withTimeoutOrNull(timeoutMillis.coerceAtLeast(1L)) { target.generate(scoped) }
                     ?: AiResult.Failure(504, "مهلت پاسخ ایجنت پایان یافت.", "Agent response timed out.")
@@ -182,16 +249,19 @@ object IntelligentAgentEngine {
             } catch (_: Exception) {
                 AiResult.Failure(500, "اجرای ایجنت ناموفق بود.", "Agent execution failed.")
             }
+            val valid = raw is AiResult.Success && usable(raw.data)
+            val elapsed = ((System.nanoTime() - started) / 1_000_000).coerceIn(0L, 180_000L)
+            onObservation(AgentPerformance.key(target, task), if (valid) elapsed else -1L)
             val result = if (raw is AiResult.Success) {
-                if (usable(raw.data)) {
-                    val reviewer = alternate?.takeIf { it.onDevice && it.id != target.id }
+                if (valid) {
+                    val reviewer = targets.firstOrNull { it.onDevice && it.id != target.id && it.id !in attempted }
                     val review = if (reviewComplexAnswers && !target.onDevice && reviewer != null &&
                         IndependentAnswerReview.shouldReview(request.userPrompt)) {
                         onReview(reviewer.model)
                         IndependentAnswerReview.review(reviewer, request, raw.data, reviewTimeoutMillis)
                     } else AgentReview.NOT_REQUESTED
                     return AgentTextExecution(
-                        AiResult.Success(raw.data.copy(failoverAttempts = raw.data.failoverAttempts + attempted.size - 1)),
+                        AiResult.Success(raw.data.copy(failoverAttempts = raw.data.failoverAttempts + attempted.size - 1 + if (promote && attempted.size == 1) 1 else 0)),
                         target.id, attempted.toList(), review)
                 }
                 if (LocalInferenceProvider.hasSetupNotice(raw.data.text) || abstained(raw.data.text)) raw

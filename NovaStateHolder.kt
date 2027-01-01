@@ -1428,8 +1428,17 @@ class NovaStateHolder(
                         if (codeRequest) "در حال بررسی درخواست کدنویسی…" else "در حال آماده‌سازی پاسخ…",
                         if (codeRequest) "Processing coding request…" else "Preparing response…",
                         requestSettings.selectedModel)
+                    val learnPerformance = !busyAgent && !localDiagnostic && requestSettings.memoryEnabled &&
+                        isAgentToolEnabled(ToolCategory.MEMORY)
+                    val performance = if (learnPerformance) {
+                        try { preferencesStore?.readAgentPerformance().orEmpty() }
+                        catch (_: IOException) { emptyMap() }
+                    } else emptyMap()
+                    val observations = mutableListOf<Pair<String, Long>>()
                     val execution = IntelligentAgentEngine.execute(
                         primary = firstTarget, fallback = backupTarget,
+                        performance = performance,
+                        onObservation = { key, sample -> if (learnPerformance) observations.add(key to sample) },
                         allowOnlineHandoff = onlineConsent,
                         reviewComplexAnswers = !busyAgent && !localDiagnostic,
                         onReview = { model ->
@@ -1448,6 +1457,10 @@ class NovaStateHolder(
                             bridgeSystemInstructionEn = role.systemPromptEn + (style?.second ?: "")
                         )
                     )
+                    if (learnPerformance && _settings.value.memoryEnabled && isAgentToolEnabled(ToolCategory.MEMORY)) {
+                        try { preferencesStore?.recordAgentPerformance(observations) }
+                        catch (_: IOException) { /* Statistics must not block a completed response. */ }
+                    }
                     when (val result = execution.result) {
                         is AiResult.Success -> {
                             ensureActive()

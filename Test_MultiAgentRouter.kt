@@ -5,6 +5,7 @@ import com.example.novaaiagent.agent.MultiAgentRouter
 import com.example.novaaiagent.agent.RouteResult
 import com.example.novaaiagent.agent.AgentTextTarget
 import com.example.novaaiagent.agent.IntelligentAgentEngine
+import com.example.novaaiagent.agent.AgentPerformance
 import com.example.novaaiagent.agent.AgentReview
 import com.example.novaaiagent.agent.IndependentAnswerReview
 import com.example.novaaiagent.core.ai.AiMessage
@@ -146,5 +147,60 @@ class Test_MultiAgentRouter {
         val permitted = IntelligentAgentEngine.execute(local, online, request, allowOnlineHandoff = true)
         assertEquals("online", permitted.providerId)
         assertEquals(1, calls)
+    }
+
+    @Test fun rankingUsesBoundedObservedReliabilityAndSeparatesTaskClasses() {
+        val endpoint = AgentTextTarget("provider", "model", true) { success("model") }
+        val chat = AgentPerformance.key(endpoint, "chat")
+        val code = AgentPerformance.key(endpoint, "code")
+        assertTrue(chat != code)
+        var stats = emptyMap<String, List<Long>>()
+        repeat(30) { stats = AgentPerformance.record(stats, chat, it.toLong()) }
+        assertEquals(12, stats[chat]?.size)
+        assertEquals(stats, AgentPerformance.decode(AgentPerformance.encode(stats)))
+        assertEquals(emptyMap<String, List<Long>>(), AgentPerformance.decode("private prompt:1,2,3"))
+        assertTrue(AgentPerformance.preferAlternative(listOf(-1, -1, 100), listOf(100, 100, 100)))
+        assertTrue(!AgentPerformance.preferAlternative(listOf(-1), listOf(1, 1, 1)))
+        assertTrue(!AgentPerformance.preferAlternative(listOf(1, 1, 1), listOf(-1, 1, 1)))
+    }
+
+    @Test fun provenAvailableLocalAlternativeLeadsWithoutNewCloudCall() = runTest {
+        var cloudCalls = 0
+        val cloud = AgentTextTarget("cloud", "remote", false) { cloudCalls++; success("remote") }
+        val local = AgentTextTarget("local", "loaded", true) { success("loaded") }
+        val task = AgentPerformance.taskClass(request.userPrompt)
+        val performance = mapOf(
+            AgentPerformance.key(cloud, task) to listOf(-1L, -1L, 100L),
+            AgentPerformance.key(local, task) to listOf(100L, 100L, 100L)
+        )
+        val observations = mutableListOf<Pair<String, Long>>()
+        val result = IntelligentAgentEngine.execute(cloud, local, request,
+            performance = performance, onObservation = { key, sample -> observations.add(key to sample) })
+        assertEquals("local", result.providerId)
+        assertEquals(0, cloudCalls)
+        assertEquals(1, observations.size)
+        assertEquals(AgentPerformance.key(local, task), observations.first().first)
+    }
+
+    @Test fun rankingCannotOverrideConsentOrSendHistoryToNewCloud() = runTest {
+        var cloudCalls = 0
+        val cloud = AgentTextTarget("cloud", "remote", false) {
+            cloudCalls++
+            assertTrue(it.history.isEmpty())
+            success("remote")
+        }
+        val local = AgentTextTarget("local", "loaded", true) { success("loaded") }
+        val task = AgentPerformance.taskClass(request.userPrompt)
+        val performance = mapOf(
+            AgentPerformance.key(local, task) to listOf(-1L, -1L, 100L),
+            AgentPerformance.key(cloud, task) to listOf(100L, 100L, 100L)
+        )
+        IntelligentAgentEngine.execute(local, cloud, request, performance = performance)
+        IntelligentAgentEngine.execute(local, cloud, request, allowOnlineHandoff = true, performance = performance)
+        assertEquals(0, cloudCalls)
+        val report = IntelligentAgentEngine.execute(local, cloud, request.copy(history = emptyList()),
+            allowOnlineHandoff = true, performance = performance)
+        assertEquals("cloud", report.providerId)
+        assertEquals(1, cloudCalls)
     }
 }
