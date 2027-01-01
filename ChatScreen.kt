@@ -1,7 +1,11 @@
 package com.example.novaaiagent.feature.chat
 
 import android.app.Activity
-import androidx.compose.ui.semantics.selected
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -2044,8 +2048,8 @@ private fun ReplyQuoteComposerChip(reply: ReplyQuote, isFa: Boolean, onDismiss: 
 
 private fun Modifier.novaWetGlassRim(
     cornerRadiusDp: androidx.compose.ui.unit.Dp,
-    dripPhase: Float,
-    ripplePhase: Float,
+    dripPhaseState: State<Float>,
+    ripplePhaseState: State<Float>,
     isDark: Boolean,
     showSlidingBeads: Boolean = true
 ): Modifier {
@@ -2054,6 +2058,9 @@ private fun Modifier.novaWetGlassRim(
     val dropTint = if (isDark) Color(0xFFB8D8FF) else Color(0xFFDCEBFF)
     return drawWithContent {
         drawContent()
+        // Only invalidate drawing; never recreate interactive menu content on animation frames.
+        val dripPhase = dripPhaseState.value
+        val ripplePhase = ripplePhaseState.value
         val r = cornerRadiusDp.toPx().coerceAtMost(size.minDimension / 2f)
         val strokeW = (1.5f + 0.35f * ripplePhase).dp.toPx()
         if (size.minDimension <= strokeW * 2f) return@drawWithContent
@@ -2112,16 +2119,15 @@ private fun Modifier.novaWetGlassRim(
 
 @Composable
 private fun MessageActionRow(label: String, icon: ImageVector, tint: Color, contentColor: Color, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp))
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = contentColor, maxLines = 2,
-            overflow = TextOverflow.Ellipsis)
-    }
+    // Use the real Material menu item, not a decorative glass row or a hit-testing overlay.
+    androidx.compose.material3.DropdownMenuItem(
+        text = { Text(label, style = MaterialTheme.typography.bodyMedium, color = contentColor,
+            maxLines = 2, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(19.dp)) },
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+    )
 }
 
 @Composable
@@ -2134,90 +2140,91 @@ private fun MessageActionMenuDialog(
     val layoutDir = if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr
     val colors = MaterialTheme.colorScheme
     val isDark = colors.background.luminance() < 0.35f
-    val scrimColor = if (isDark) Color(0xFF060911).copy(alpha = 0.72f) else Color(0xFF141824).copy(alpha = 0.48f)
     val pillSurfaceColor = if (isDark) Color(0xFF1E2332).copy(alpha = 0.94f) else Color(0xFFFDFDFF).copy(alpha = 0.96f)
     val bubbleSurfaceColor = if (message.isUser) colors.primaryContainer.copy(alpha = 0.97f)
         else if (isDark) Color(0xFF1B202E).copy(alpha = 0.95f) else Color.White.copy(alpha = 0.97f)
     val menuSurfaceColor = if (isDark) Color(0xFF1A1F2D).copy(alpha = 0.94f) else Color(0xFFFCFDFF).copy(alpha = 0.96f)
     val dividerColor = if (isDark) Color.White.copy(alpha = 0.11f) else colors.outlineVariant.copy(alpha = 0.65f)
     val transition = rememberInfiniteTransition(label = "wetGlassTransition")
-    val dripPhase by transition.animateFloat(0f, 1f, infiniteRepeatable(
+    val dripPhase = transition.animateFloat(0f, 1f, infiniteRepeatable(
         animation = tween(4800, easing = LinearEasing), repeatMode = RepeatMode.Restart), label = "dripPhase")
-    val ripplePhase by transition.animateFloat(0f, 1f, infiniteRepeatable(
+    val ripplePhase = transition.animateFloat(0f, 1f, infiniteRepeatable(
         animation = tween(3200, easing = LinearEasing), repeatMode = RepeatMode.Reverse), label = "ripplePhase")
     val layerAlign = if (message.isUser) Alignment.End else Alignment.Start
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false)
+    ) {
+        // Let Android own modal dismissal and dimming. There is no full-screen clickable sibling
+        // competing for the same pointer events as the menu. The window wraps the actual content.
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect { dialogWindow?.setDimAmount(if (isDark) 0.80f else 0.65f) }
         CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Box(Modifier.fillMaxSize().background(scrimColor).clickable(
-                    interactionSource = remember { MutableInteractionSource() }, indication = null,
-                    onClickLabel = if (isFa) "بستن منو" else "Close menu", onClick = onDismiss))
-                Box(Modifier.windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 20.dp, vertical = 24.dp),
-                    contentAlignment = Alignment.Center) {
-                    Column(
-                        modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
-                        horizontalAlignment = layerAlign, verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(color = pillSurfaceColor, contentColor = colors.onSurface,
-                            shape = RoundedCornerShape(999.dp), shadowElevation = 10.dp,
-                            modifier = Modifier.novaWetGlassRim(999.dp, dripPhase, ripplePhase, isDark, false)) {
-                            Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                listOf(MessageFeedback.UP, MessageFeedback.DOWN).forEach { feedback ->
-                                    val up = feedback == MessageFeedback.UP
-                                    val label = if (up) { if (isFa) "پسندیدم" else "Thumbs up" }
-                                        else { if (isFa) "نپسندیدم" else "Thumbs down" }
-                                    if (!up) Box(Modifier.width(1.dp).height(18.dp).background(dividerColor))
-                                    Box(
-                                        modifier = Modifier.clip(RoundedCornerShape(999.dp))
-                                            .background(if (activeFeedback == feedback)
-                                                (if (up) colors.primary else NovaRed).copy(alpha = if (isDark) 0.28f else 0.16f)
-                                                else Color.Transparent)
-                                            .semantics { selected = activeFeedback == feedback; contentDescription = label }
-                                            .clickable(role = Role.Button) { onFeedback(feedback) }.size(48.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(if (up) "👍" else "👎", style = MaterialTheme.typography.titleMedium,
-                                            modifier = Modifier.clearAndSetSemantics {})
-                                    }
+            Box(Modifier.padding(horizontal = 20.dp, vertical = 24.dp), contentAlignment = Alignment.Center) {
+                Column(
+                    modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth().verticalScroll(rememberScrollState()),
+                    horizontalAlignment = layerAlign, verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Surface(color = pillSurfaceColor, contentColor = colors.onSurface,
+                        shape = RoundedCornerShape(999.dp), shadowElevation = 10.dp,
+                        modifier = Modifier.novaWetGlassRim(999.dp, dripPhase, ripplePhase, isDark, false)) {
+                        Row(Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(MessageFeedback.UP, MessageFeedback.DOWN).forEach { feedback ->
+                                val up = feedback == MessageFeedback.UP
+                                val label = if (up) { if (isFa) "پسندیدم" else "Thumbs up" }
+                                    else { if (isFa) "نپسندیدم" else "Thumbs down" }
+                                if (!up) Box(Modifier.width(1.dp).height(18.dp).background(dividerColor))
+                                IconToggleButton(
+                                    checked = activeFeedback == feedback,
+                                    onCheckedChange = { onFeedback(feedback) },
+                                    modifier = Modifier.size(48.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(if (activeFeedback == feedback)
+                                            (if (up) colors.primary else NovaRed).copy(alpha = if (isDark) 0.28f else 0.16f)
+                                            else Color.Transparent)
+                                        .semantics { contentDescription = label }
+                                ) {
+                                    Text(if (up) "👍" else "👎", style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.clearAndSetSemantics {})
                                 }
                             }
                         }
-                        Surface(color = bubbleSurfaceColor, contentColor = if (message.isUser) colors.onPrimaryContainer else colors.onSurface,
-                            shape = RoundedCornerShape(22.dp), shadowElevation = 12.dp,
-                            modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp)
-                                .novaWetGlassRim(22.dp, dripPhase, ripplePhase, isDark, false)) {
-                            Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp).verticalScroll(rememberScrollState())) {
-                                if (message.isUser) Text(message.text, style = MaterialTheme.typography.bodyMedium, color = colors.onPrimaryContainer)
-                                else MarkdownMessageText(markdown = message.text, textColor = colors.onSurface)
-                            }
+                    }
+                    Surface(color = bubbleSurfaceColor, contentColor = if (message.isUser) colors.onPrimaryContainer else colors.onSurface,
+                        shape = RoundedCornerShape(22.dp), shadowElevation = 12.dp,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp)
+                            .novaWetGlassRim(22.dp, dripPhase, ripplePhase, isDark, false)) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp).verticalScroll(rememberScrollState())) {
+                            if (message.isUser) Text(message.text, style = MaterialTheme.typography.bodyMedium, color = colors.onPrimaryContainer)
+                            else MarkdownMessageText(markdown = message.text, textColor = colors.onSurface)
                         }
-                        Surface(color = menuSurfaceColor, contentColor = colors.onSurface,
-                            shape = RoundedCornerShape(24.dp), shadowElevation = 14.dp,
-                            modifier = Modifier.widthIn(max = 226.dp).fillMaxWidth()
-                                .novaWetGlassRim(24.dp, dripPhase, ripplePhase, isDark)) {
-                            Column(Modifier.padding(vertical = 6.dp)) {
-                                MessageActionRow(if (isFa) "پاسخ" else "Reply", Icons.AutoMirrored.Rounded.Reply,
-                                    colors.onSurface, colors.onSurface, onReply)
-                                HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
-                                MessageActionRow(if (isFa) "کپی" else "Copy", Icons.Rounded.ContentCopy,
-                                    colors.onSurface, colors.onSurface, onCopy)
-                                HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
-                                MessageActionRow(if (isFa) "اشتراک‌گذاری" else "Share", Icons.Rounded.Share,
-                                    colors.onSurface, colors.onSurface, onShare)
-                                HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
-                                MessageActionRow(if (isFa) "انتخاب متن" else "Select text", Icons.Rounded.SelectAll,
-                                    colors.onSurface, colors.onSurface, onSelectText)
-                                HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
-                                MessageActionRow(
-                                    if (isSpeaking) { if (isFa) "توقف پخش" else "Stop" } else { if (isFa) "شنیدن" else "Listen" },
-                                    if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
-                                    if (isSpeaking) colors.primary else colors.onSurface,
-                                    if (isSpeaking) colors.primary else colors.onSurface, onToggleListen)
-                                HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
-                                MessageActionRow(if (isFa) "گزارش" else "Report", Icons.Rounded.Flag, NovaRed, NovaRed, onReport)
-                            }
+                    }
+                    Surface(color = menuSurfaceColor, contentColor = colors.onSurface,
+                        shape = RoundedCornerShape(24.dp), shadowElevation = 14.dp,
+                        modifier = Modifier.widthIn(max = 226.dp).fillMaxWidth()
+                            .novaWetGlassRim(24.dp, dripPhase, ripplePhase, isDark)) {
+                        Column(Modifier.padding(vertical = 6.dp)) {
+                            MessageActionRow(if (isFa) "پاسخ" else "Reply", Icons.AutoMirrored.Rounded.Reply,
+                                colors.onSurface, colors.onSurface, onReply)
+                            HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
+                            MessageActionRow(if (isFa) "کپی" else "Copy", Icons.Rounded.ContentCopy,
+                                colors.onSurface, colors.onSurface, onCopy)
+                            HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
+                            MessageActionRow(if (isFa) "اشتراک‌گذاری" else "Share", Icons.Rounded.Share,
+                                colors.onSurface, colors.onSurface, onShare)
+                            HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
+                            MessageActionRow(if (isFa) "انتخاب متن" else "Select text", Icons.Rounded.SelectAll,
+                                colors.onSurface, colors.onSurface, onSelectText)
+                            HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
+                            MessageActionRow(
+                                if (isSpeaking) { if (isFa) "توقف پخش" else "Stop" } else { if (isFa) "شنیدن" else "Listen" },
+                                if (isSpeaking) Icons.Rounded.Stop else Icons.Rounded.VolumeUp,
+                                if (isSpeaking) colors.primary else colors.onSurface,
+                                if (isSpeaking) colors.primary else colors.onSurface, onToggleListen)
+                            HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = dividerColor)
+                            MessageActionRow(if (isFa) "گزارش" else "Report", Icons.Rounded.Flag, NovaRed, NovaRed, onReport)
                         }
                     }
                 }
