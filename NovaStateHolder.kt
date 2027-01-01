@@ -11,6 +11,8 @@ import com.example.novaaiagent.agent.AgentEvent
 import com.example.novaaiagent.agent.ToolRegistry
 import com.example.novaaiagent.agent.ChatToolPlan
 import com.example.novaaiagent.agent.ChatToolRouter
+import com.example.novaaiagent.agent.AgentTextTarget
+import com.example.novaaiagent.agent.IntelligentAgentEngine
 import kotlinx.coroutines.withTimeoutOrNull
 import com.example.novaaiagent.core.ai.AiMessage
 import com.example.novaaiagent.core.ai.LanguageBridgeMode
@@ -725,6 +727,31 @@ class NovaStateHolder(
         }
     }
 
+    private fun agentTextTarget(providerId: String, model: String): AgentTextTarget? {
+        val provider = providerRegistry?.get(providerId) ?: return null
+        val key = activeKeyForProvider(providerId)
+        val optionalKey = providerId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
+        if (key.isBlank() && !optionalKey) return null
+        return AgentTextTarget(providerId, model, providerId == "local_mediapipe") { request ->
+            provider.sendMessage(key, request)
+        }
+    }
+
+    private fun readyOnDeviceAgent(): AgentTextTarget? {
+        val status = localInferenceEngine?.status?.value ?: return null
+        val model = status.loadedModelName ?: return null
+        if (status.isBusy) return null
+        return agentTextTarget("local_mediapipe", model)
+    }
+
+    private fun readyConsentedOnlineAgent(snapshot: NovaSettingsState): AgentTextTarget? {
+        if (_providerConnectionStatuses.value["openrouter"] != ProviderConnectionStatus.CONNECTED ||
+            !voiceAvailability.value.internet) return null
+        val model = snapshot.openRouterModel
+        if (model != "openrouter/free" && !model.endsWith(":free")) return null
+        return agentTextTarget("openrouter", model)
+    }
+
     fun updateProvider(providerId: String) {
         voiceEngine?.stopListening()
         voiceEngine?.stopSpeaking()
@@ -1267,14 +1294,7 @@ class NovaStateHolder(
                 }
                 val selectedPlan = when {
                     eligible.size == 1 && candidates.size == 1 -> eligible.single()
-                    eligible.size > 1 && eligible.size == candidates.size && engine != null && !busyAgent -> {
-                        recordChatStep(userEntity, AgentActionKind.THINKING,
-                            "در حال انتخاب ابزار مرتبط…", "Selecting a relevant tool…")
-                        val selection = withTimeoutOrNull(12_000L) {
-                            engine.generate(ChatToolRouter.selectionPrompt(content, eligible)).getOrNull()
-                        }
-                        selection?.let { ChatToolRouter.acceptSelection(eligible, it) }
-                    }
+                    // Ambiguous requests must be clarified, never guessed into a side effect.
                     else -> null
                 }
                 ensureActive()
@@ -1295,10 +1315,24 @@ class NovaStateHolder(
                     return@launch
                 }
 
-                val activeProviderId = requestSettings.aiProvider
-                val apiKey = activeKeyForProvider(activeProviderId)
+                val onlineConsent = replyQuote == null && IntelligentAgentEngine.permitsOnlineHandoff(content)
+                val cleanPrompt = if (onlineConsent) IntelligentAgentEngine.handoffPrompt(content) else providerPrompt
+                val coreIntent = com.example.novaaiagent.core.ai.NovaCoreEngine.classify(content).intent
+                val localDiagnostic = coreIntent in setOf(
+                    com.example.novaaiagent.core.ai.NovaCoreEngine.OfflineIntent.BATTERY,
+                    com.example.novaaiagent.core.ai.NovaCoreEngine.OfflineIntent.DEVICE,
+                    com.example.novaaiagent.core.ai.NovaCoreEngine.OfflineIntent.NETWORK,
+                    com.example.novaaiagent.core.ai.NovaCoreEngine.OfflineIntent.MEMORY
+                )
+                val activeProviderId = if (localDiagnostic) "local_mediapipe" else requestSettings.aiProvider
                 val provider = providerRegistry?.get(activeProviderId)
-                val canCallWithoutKey = activeProviderId in setOf("local_openai", "ollama", "lm_studio", "freellmapi", "custom", "local_mediapipe")
+                val primaryTarget = agentTextTarget(activeProviderId, requestSettings.selectedModel)
+                val alternateTarget = if (busyAgent || localDiagnostic) null else if (activeProviderId == "local_mediapipe") {
+                    if (onlineConsent) readyConsentedOnlineAgent(requestSettings) else null
+                } else readyOnDeviceAgent()
+                // A missing local endpoint must not silently become an external request.
+                val firstTarget = primaryTarget ?: alternateTarget?.takeIf { it.onDevice }
+                val backupTarget = alternateTarget?.takeIf { primaryTarget != null }
                 val rememberStyle = activeProviderId == "local_mediapipe" && isAgentToolEnabled(ToolCategory.MEMORY)
                 val style = if (rememberStyle) com.example.novaaiagent.core.ai.NovaCoreEngine.confirmedStyle(historySnapshot) else null
                 val replyText: String
@@ -1347,7 +1381,7 @@ class NovaStateHolder(
                     } else "ممنون از بازخوردت."
                     answeredModel = "nova-core-basic"
                     usedTokens = 0
-                } else if (provider != null && (apiKey.isNotBlank() || canCallWithoutKey)) {
+                } else if (firstTarget != null) {
                     val role = requestSettings.activeRole
                     val sysPrompt = if (isFa) "${role.systemPromptFa} پاسخ باید صددرصد به زبان فارسی معیار و روان باشد." else role.systemPromptEn
                     val codeRequest = Regex("اسکریپت|کدنویسی|کد بنویس|script|write code", RegexOption.IGNORE_CASE).containsMatchIn(content)
@@ -1355,31 +1389,37 @@ class NovaStateHolder(
                         if (codeRequest) "در حال بررسی درخواست کدنویسی…" else "در حال آماده‌سازی پاسخ…",
                         if (codeRequest) "Processing coding request…" else "Preparing response…",
                         requestSettings.selectedModel)
-                    when (val result = provider.sendMessage(
-                        apiKey = apiKey,
+                    val execution = IntelligentAgentEngine.execute(
+                        primary = firstTarget, fallback = backupTarget,
+                        allowOnlineHandoff = onlineConsent,
+                        onAttempt = { id, model ->
+                            recordChatStep(userEntity, AgentActionKind.THINKING,
+                                "در حال بررسی پاسخ ایجنت…", "Checking agent response…", "$id / $model")
+                        },
                         request = AiRequest(
                             model = requestSettings.selectedModel,
                             systemInstruction = sysPrompt + (style?.first ?: ""),
                             history = historySnapshot,
-                            userPrompt = providerPrompt,
+                            userPrompt = if (localDiagnostic) content else cleanPrompt,
                             bridgeSystemInstructionEn = role.systemPromptEn + (style?.second ?: "")
                         )
-                    )) {
+                    )
+                    when (val result = execution.result) {
                         is AiResult.Success -> {
                             ensureActive()
                             replyText = result.data.text
                             usedTokens = result.data.usage.totalTokens
                             answeredModel = result.data.model
-                            failoverCount = result.data.failoverAttempts
+                            failoverCount = result.data.failoverAttempts + if (primaryTarget == null) 1 else 0
                             _connectionStatus.value = ConnectionStatus.CONNECTED
                             _connectionMessage.value = ""
-                            if (failoverCount > 0) {
-                                _lastFailoverPath.value = "${requestSettings.selectedModel} -> $answeredModel"
+                            if (failoverCount > 0 || execution.attemptedProviders.size > 1) {
+                                _lastFailoverPath.value = "${requestSettings.selectedModel} -> ${execution.providerId}/$answeredModel"
                             }
                             _voiceState.update { it.copy(lastReply = replyText.take(280)) }
                             if (speakReplyOverride || _settings.value.voiceAutoSpeak) {
                                 if (speakReplyOverride) {
-                                    if (activeConversationId == userEntity.conversationId && _settings.value.aiProvider == activeProviderId && chatCapabilities().liveVoice) voiceEngine?.speak(replyText, _voiceState.value.selectedLanguage)
+                                    if (activeConversationId == userEntity.conversationId && _settings.value.aiProvider == execution.providerId && chatCapabilities().liveVoice) voiceEngine?.speak(replyText, _voiceState.value.selectedLanguage)
                                 }
                             }
                         }

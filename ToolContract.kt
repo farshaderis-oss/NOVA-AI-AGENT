@@ -55,8 +55,29 @@ object ResultValidator {
                 errorCode = "EMPTY_OUTPUT"
             )
         }
+        if (output.success && (output.errorCode != null || tool.outputSchema.any { (key, type) ->
+                val value = output.data[key]
+                value == null || !validField(type, value)
+            } || (tool.id == "sys_battery_status" && tool.outputSchema.containsKey("percent") &&
+                (output.data["percent"]?.toIntOrNull() ?: -1) !in 0..100))) {
+            return ToolOutput(tool.id, false, "خروجی ابزار با قرارداد معتبر مطابقت ندارد.",
+                "Tool output violates its registered contract.", errorCode = "INVALID_TOOL_EVIDENCE")
+        }
         val safeSummaryFa = output.summaryFa.take(1500)
         val safeSummaryEn = output.summaryEn.take(1500)
         return output.copy(summaryFa = safeSummaryFa, summaryEn = safeSummaryEn)
+    }
+
+    private fun validField(type: String, value: String): Boolean = when (type) {
+        "String" -> value.isNotBlank()
+        "Int" -> value.toIntOrNull() != null
+        "Long" -> value.toLongOrNull() != null
+        "Boolean" -> value == "true" || value == "false"
+        "RamPair" -> value.split('/').let { parts ->
+            val free = parts.getOrNull(0)?.toLongOrNull()
+            val total = parts.getOrNull(1)?.toLongOrNull()
+            parts.size == 2 && free != null && total != null && free >= 0 && total > 0 && free <= total
+        }
+        else -> false
     }
 }

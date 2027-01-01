@@ -352,4 +352,33 @@ class Test_ChatToolRouter {
         assertEquals(1, actualCalls)
         assertEquals(AgentLifecycleState.FAILED, orchestrator.state.value.lifecycle)
     }
+
+    @Test fun unknownMissionNeverRunsUnrelatedToolsOrReportsSuccess() = runTest {
+        val battery = FakeTool("sys_battery_status", ToolCategory.SYSTEM, RiskLevel.LOW)
+        val agent = AgentOrchestrator(this, ToolRegistry(listOf(battery)))
+        agent.startTask("write a poem", AppLanguage.EN, "offline")
+        advanceUntilIdle()
+        assertEquals(0, battery.calls)
+        assertEquals(AgentLifecycleState.FAILED, agent.state.value.lifecycle)
+    }
+
+    @Test fun structuredEvidenceRejectsMissingOrInvalidMeasurements() {
+        val tool = object : ToolContract {
+            override val id = "sys_battery_status"
+            override val name = id
+            override val description = id
+            override val category = ToolCategory.SYSTEM
+            override val inputSchema = emptyMap<String, String>()
+            override val outputSchema = mapOf("percent" to "Int", "charging" to "Boolean")
+            override val requiredPermissions = emptyList<String>()
+            override val riskLevel = RiskLevel.LOW
+            override val timeoutMs = 1000L
+            override val supportsCancel = true
+            override suspend fun execute(input: ToolInput) = error("not executed")
+        }
+        val fake = ToolOutput(tool.id, true, "باتری", "Battery", mapOf("percent" to "999", "charging" to "true"))
+        assertFalse(ResultValidator.validate(tool, fake).success)
+        assertFalse(ResultValidator.validate(tool, fake.copy(data = mapOf("percent" to "42"))).success)
+        assertTrue(ResultValidator.validate(tool, fake.copy(data = mapOf("percent" to "42", "charging" to "false"))).success)
+    }
 }
