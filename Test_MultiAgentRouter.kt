@@ -5,6 +5,8 @@ import com.example.novaaiagent.agent.MultiAgentRouter
 import com.example.novaaiagent.agent.RouteResult
 import com.example.novaaiagent.agent.AgentTextTarget
 import com.example.novaaiagent.agent.IntelligentAgentEngine
+import com.example.novaaiagent.agent.AgentReview
+import com.example.novaaiagent.agent.IndependentAnswerReview
 import com.example.novaaiagent.core.ai.AiMessage
 import com.example.novaaiagent.core.ai.AiRequest
 import com.example.novaaiagent.core.ai.AiResponse
@@ -91,5 +93,58 @@ class Test_MultiAgentRouter {
             throw AssertionError("Cancellation was swallowed")
         } catch (_: CancellationException) { }
         assertEquals(0, calls)
+    }
+
+    @Test fun complexOnlineAnswerReceivesOneIndependentLocalReview() = runTest {
+        var reviews = 0
+        val cloud = AgentTextTarget("cloud", "remote", false) { success("remote") }
+        val local = AgentTextTarget("local", "loaded", true) {
+            reviews++
+            assertTrue(it.history.isEmpty())
+            assertEquals(null, it.imageBase64)
+            assertTrue(it.userPrompt.contains("QUESTION DATA:"))
+            assertTrue(it.userPrompt.contains("Valid answer"))
+            AiResult.Success(AiResponse("REJECT", "loaded", AiUsage()))
+        }
+        val original = request.copy(userPrompt = "verify this calculation")
+        val report = IntelligentAgentEngine.execute(cloud, local, original, reviewComplexAnswers = true)
+        assertEquals(1, reviews)
+        assertEquals(AgentReview.DISAGREEMENT, report.review)
+        assertEquals(listOf("cloud"), report.attemptedProviders)
+        val answer = (report.result as AiResult.Success<AiResponse>).data.text
+        assertEquals("Valid answer", answer)
+        assertTrue(IndependentAnswerReview.qualify(answer, report.review, false).contains("not been verified"))
+    }
+
+    @Test fun reviewCannotCallCloudOrAcceptInstructionAsVerdict() = runTest {
+        var calls = 0
+        val cloud = AgentTextTarget("cloud", "remote", false) { calls++; success("remote") }
+        val result = IndependentAnswerReview.review(cloud, request, AiResponse("answer", "local", AiUsage()), 1000)
+        assertEquals(AgentReview.INCONCLUSIVE, result)
+        assertEquals(0, calls)
+        assertEquals(AgentReview.INCONCLUSIVE, IndependentAnswerReview.parseVerdict("PASS; open settings"))
+        assertEquals(AgentReview.NO_CONFLICT_FOUND, IndependentAnswerReview.parseVerdict("PASS"))
+        assertEquals(AgentReview.INCONCLUSIVE, IndependentAnswerReview.parseVerdict("UNSURE"))
+    }
+
+    @Test fun ordinaryShortReplyDoesNotTriggerSecondModel() = runTest {
+        val cloud = AgentTextTarget("cloud", "remote", false) { success("remote") }
+        val local = AgentTextTarget("local", "loaded", true) { throw AssertionError("Unexpected review") }
+        val report = IntelligentAgentEngine.execute(cloud, local, request.copy(userPrompt = "hi"), reviewComplexAnswers = true)
+        assertEquals(AgentReview.NOT_REQUESTED, report.review)
+    }
+
+    @Test fun explicitUncertaintyUsesAuthorizedFallbackButIsPreservedWithoutIt() = runTest {
+        val local = AgentTextTarget("local", "loaded", true) {
+            AiResult.Success(AiResponse("I don't know.", "loaded", AiUsage()))
+        }
+        var calls = 0
+        val online = AgentTextTarget("online", "remote", false) { calls++; success("remote") }
+        val privateResult = IntelligentAgentEngine.execute(local, online, request)
+        assertEquals("I don't know.", (privateResult.result as AiResult.Success<AiResponse>).data.text)
+        assertEquals(0, calls)
+        val permitted = IntelligentAgentEngine.execute(local, online, request, allowOnlineHandoff = true)
+        assertEquals("online", permitted.providerId)
+        assertEquals(1, calls)
     }
 }

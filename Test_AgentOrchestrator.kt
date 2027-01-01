@@ -393,4 +393,50 @@ class Test_ChatToolRouter {
         assertFalse(policy.validIds(listOf("sys_launch_intent")))
         assertFalse(policy.validIds(listOf("sys_battery_status", "sys_battery_status")))
     }
+
+    @Test fun invalidBatteryEvidenceCanBeReadAgainOnceWhenStillAuthorized() = runTest {
+        var calls = 0
+        val tool = object : ToolContract {
+            override val id = "sys_battery_status"
+            override val name = id
+            override val description = id
+            override val category = ToolCategory.SYSTEM
+            override val inputSchema = emptyMap<String, String>()
+            override val outputSchema = mapOf("percent" to "Int", "charging" to "Boolean")
+            override val requiredPermissions = emptyList<String>()
+            override val riskLevel = RiskLevel.LOW
+            override val timeoutMs = 1000L
+            override val supportsCancel = true
+            override suspend fun execute(input: ToolInput): ToolOutput {
+                calls++
+                return ToolOutput(id, true, "باتری ۹۹", "Battery 99%", mapOf("percent" to "42", "charging" to "true"))
+            }
+        }
+        val initial = ToolOutput(tool.id, true, "باتری", "Battery", mapOf("percent" to "999", "charging" to "true"))
+        val denied = com.example.novaaiagent.agent.VerifiedToolRecovery.recover(tool, ToolInput(), initial, { false })
+        assertFalse(denied.success)
+        assertEquals(0, calls)
+        val result = com.example.novaaiagent.agent.VerifiedToolRecovery.recover(tool, ToolInput(), initial, { true })
+        assertTrue(result.success)
+        assertEquals(1, calls)
+        assertEquals("Battery level: 42% (charging)", result.summaryEn)
+    }
+
+    @Test fun recoveryNeverReplaysStateChangingTool() = runTest {
+        val tool = object : ToolContract {
+            override val id = "sys_open_settings"
+            override val name = id
+            override val description = id
+            override val category = ToolCategory.SYSTEM
+            override val inputSchema = emptyMap<String, String>()
+            override val outputSchema = mapOf("opened" to "String")
+            override val requiredPermissions = emptyList<String>()
+            override val riskLevel = RiskLevel.MEDIUM
+            override val timeoutMs = 1000L
+            override val supportsCancel = true
+            override suspend fun execute(input: ToolInput): ToolOutput = throw AssertionError("State-changing operation replayed")
+        }
+        val failure = ToolOutput(tool.id, false, "خطا", "Timeout", errorCode = "TIMEOUT")
+        assertFalse(com.example.novaaiagent.agent.VerifiedToolRecovery.recover(tool, ToolInput(), failure, { true }).success)
+    }
 }

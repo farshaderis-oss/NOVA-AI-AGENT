@@ -13,6 +13,7 @@ import com.example.novaaiagent.agent.ChatToolPlan
 import com.example.novaaiagent.agent.ChatToolRouter
 import com.example.novaaiagent.agent.AgentTextTarget
 import com.example.novaaiagent.agent.IntelligentAgentEngine
+import com.example.novaaiagent.agent.IndependentAnswerReview
 import com.example.novaaiagent.agent.BackgroundAgentPolicy
 import com.example.novaaiagent.worker.BackgroundTaskScheduler
 import kotlinx.coroutines.withTimeoutOrNull
@@ -1430,6 +1431,11 @@ class NovaStateHolder(
                     val execution = IntelligentAgentEngine.execute(
                         primary = firstTarget, fallback = backupTarget,
                         allowOnlineHandoff = onlineConsent,
+                        reviewComplexAnswers = !busyAgent && !localDiagnostic,
+                        onReview = { model ->
+                            recordChatStep(userEntity, AgentActionKind.THINKING,
+                                "در حال بازبینی مستقل آفلاین…", "Independent offline review…", model)
+                        },
                         onAttempt = { id, model ->
                             recordChatStep(userEntity, AgentActionKind.THINKING,
                                 "در حال بررسی پاسخ ایجنت…", "Checking agent response…", "$id / $model")
@@ -1445,7 +1451,7 @@ class NovaStateHolder(
                     when (val result = execution.result) {
                         is AiResult.Success -> {
                             ensureActive()
-                            replyText = result.data.text
+                            replyText = IndependentAnswerReview.qualify(result.data.text, execution.review, isFa)
                             usedTokens = result.data.usage.totalTokens
                             answeredModel = result.data.model
                             failoverCount = result.data.failoverAttempts + if (primaryTarget == null) 1 else 0

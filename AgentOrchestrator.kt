@@ -283,8 +283,20 @@ class AgentOrchestrator(
                     ToolOutput(tool.id, false, "اجرای ابزار با خطا مواجه شد.", "Tool execution failed.", errorCode = "TOOL_EXECUTION_FAILED")
                 }
 
+                val validated = if (disabled || denied || circuitOpen) ResultValidator.validate(tool, rawOutput)
+                else VerifiedToolRecovery.recover(tool, toolInput, rawOutput, stillAuthorized = {
+                    waitIfPaused()
+                    isToolEnabled(tool) && !securityGuard.isEmergencyStopped() &&
+                        securityGuard.evaluateAction(tool.id, requireApprovalForRisky = true) == GuardDecision.ALLOW
+                }, onRetry = {
+                    _state.update { it.copy(statusNoteFa = "در حال بررسی مجدد نتیجه نامعتبر…",
+                        statusNoteEn = "Rechecking invalid diagnostic evidence…") }
+                    pushMonitorEvent(kind = AgentActionKind.TOOL_CALL,
+                        statusFa = "بازخوانی ایمن ابزار", statusEn = "Safe diagnostic retry",
+                        titleFa = "بررسی مجدد نتیجه", titleEn = "Recheck diagnostic evidence",
+                        toolName = tool.id, isTyping = true)
+                })
                 val stepDurationMs = (System.currentTimeMillis() - stepStartMs).coerceAtLeast(1L)
-                val validated = ResultValidator.validate(tool, rawOutput)
                 if (!disabled && !denied && !circuitOpen) {
                     if (validated.success) breaker.recordSuccess() else breaker.recordFailure()
                 }

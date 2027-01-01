@@ -16,6 +16,7 @@ import androidx.room.withTransaction
 import com.example.novaaiagent.NovaApp
 import com.example.novaaiagent.agent.BackgroundAgentPolicy
 import com.example.novaaiagent.agent.ResultValidator
+import com.example.novaaiagent.agent.VerifiedToolRecovery
 import com.example.novaaiagent.agent.ToolInput
 import com.example.novaaiagent.agent.ToolOutput
 import com.example.novaaiagent.core.security.GuardDecision
@@ -78,7 +79,12 @@ class NovaBackgroundWorker(
                 } else try {
                     val raw = withTimeoutOrNull(tool.timeoutMs.coerceAtMost(15_000L)) { tool.execute(ToolInput()) }
                         ?: ToolOutput(id, false, "مهلت بررسی پایان یافت.", "Diagnostic timed out.", errorCode = "TIMEOUT")
-                    ResultValidator.validate(tool, raw)
+                    VerifiedToolRecovery.recover(tool, ToolInput(), raw, stillAuthorized = {
+                        db.messageDao().belongsToConversation(requestId, conversationId) &&
+                            app.preferencesStore.settingsFlow.first().backgroundTasksEnabled &&
+                            "sys" in app.preferencesStore.enabledToolsFlow.first() &&
+                            app.securityGuard.evaluateAction(id, requireApprovalForRisky = true) == GuardDecision.ALLOW
+                    })
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
