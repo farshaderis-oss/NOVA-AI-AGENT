@@ -176,6 +176,15 @@ data class HistoryRecord(
     val timestamp: String
 )
 
+enum class NovaAppearanceStyle(val id: String, val labelFa: String, val labelEn: String) {
+    LIVING_WATER("living_water", "آب زنده", "Living Water"),
+    CLASSIC_GLASS("classic_glass", "گلس کلاسیک (سبک)", "Classic Glass (lightweight)");
+
+    companion object {
+        fun fromId(id: String?): NovaAppearanceStyle = entries.firstOrNull { it.id == id } ?: LIVING_WATER
+    }
+}
+
 data class NovaSettingsState(
     val isDarkTheme: Boolean = false,
     val language: AppLanguage = AppLanguage.FA,
@@ -194,7 +203,8 @@ data class NovaSettingsState(
     val privacyRedactionEnabled: Boolean = true,
     val activeRole: AgentRolePreset = AgentRolePreset.ALL_MODELS,
     val followSystemTheme: Boolean = false,
-    val openAgentOnStart: Boolean = false
+    val openAgentOnStart: Boolean = false,
+    val appearanceStyle: NovaAppearanceStyle = NovaAppearanceStyle.LIVING_WATER
 )
 
 enum class SettingsSection(
@@ -209,7 +219,7 @@ enum class SettingsSection(
     MODEL_SELECTION("model", "انتخاب مدل و Failover", "Model & Failover Queue", "صف خودکار OpenRouter و مدل‌های رایگان", "OpenRouter auto-failover & free models"),
     VOICE_SETTINGS("voice", "تنظیمات صدا", "Voice Settings", "TTS و زبان تشخیص گفتار", "TTS and STT preferences"),
     LANGUAGE("language", "زبان و جهت صفحه", "Language & Direction", "فارسی (RTL) / انگلیسی (LTR)", "Persian (RTL) / English (LTR)"),
-    THEME("theme", "پوسته ظاهری", "Theme", "حالت تیره یا روشن Material 3", "Dark or Light Material 3"),
+    THEME("theme", "پوسته ظاهری", "Theme", "آب زنده / گلس سبک و حالت روشن یا تیره", "Living Water / Classic Glass and light or dark mode"),
     PERMISSIONS("permissions", "مجوزهای اندروید", "Permissions", "بررسی واقعی دسترسی‌های دستگاه", "Live Android permission checks"),
     PRIVACY("privacy", "حریم خصوصی", "Privacy", "ماسک‌کردن داده‌های حساس", "Sensitive data redaction"),
     MEMORY("memory", "حافظه", "Memory", "سیاست نگهداری حافظه محلی", "Local memory retention policy"),

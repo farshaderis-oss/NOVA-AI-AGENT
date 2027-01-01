@@ -1,6 +1,7 @@
 package com.example.novaaiagent
 
 import com.example.novaaiagent.data.NovaStateHolder
+import com.example.novaaiagent.domain.model.NovaAppearanceStyle
 import com.example.novaaiagent.domain.model.AppLanguage
 import com.example.novaaiagent.domain.model.HistoryLoadState
 import com.example.novaaiagent.domain.model.MemoryScope
@@ -47,6 +48,31 @@ class NovaStateUnitTest {
         assertTrue(holder.settings.value.openAgentOnStart)
         holder.setOpenAgentOnStart(false)
         assertFalse(holder.settings.value.openAgentOnStart)
+    }
+
+    @Test
+    fun appearanceStyleIsIndependentOfColorAndLanguage() {
+        val holder = NovaStateHolder()
+        assertEquals(NovaAppearanceStyle.LIVING_WATER, holder.settings.value.appearanceStyle)
+        holder.setThemeMode("dark")
+        holder.setLanguage(AppLanguage.EN)
+        holder.setAppearanceStyle(NovaAppearanceStyle.CLASSIC_GLASS)
+        assertEquals(NovaAppearanceStyle.CLASSIC_GLASS, holder.settings.value.appearanceStyle)
+        assertTrue(holder.settings.value.isDarkTheme)
+        assertEquals(AppLanguage.EN, holder.settings.value.language)
+        holder.setThemeMode("system")
+        assertEquals(NovaAppearanceStyle.CLASSIC_GLASS, holder.settings.value.appearanceStyle)
+        holder.setAppearanceStyle(NovaAppearanceStyle.LIVING_WATER)
+        assertTrue(holder.settings.value.followSystemTheme)
+    }
+
+    @Test
+    fun appearanceStyleIdsHaveSafeFallback() {
+        NovaAppearanceStyle.entries.forEach { style ->
+            assertEquals(style, NovaAppearanceStyle.fromId(style.id))
+        }
+        assertEquals(NovaAppearanceStyle.LIVING_WATER, NovaAppearanceStyle.fromId(null))
+        assertEquals(NovaAppearanceStyle.LIVING_WATER, NovaAppearanceStyle.fromId("unknown"))
     }
 
     @Test

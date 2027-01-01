@@ -46,7 +46,10 @@ class MainActivity : ComponentActivity() {
             } else {
                 LayoutDirection.Ltr
             }
-            NovaTheme(darkTheme = if (settings.followSystemTheme) isSystemInDarkTheme() else settings.isDarkTheme) {
+            NovaTheme(
+                darkTheme = if (settings.followSystemTheme) isSystemInDarkTheme() else settings.isDarkTheme,
+                appearanceStyle = settings.appearanceStyle
+            ) {
                 CompositionLocalProvider(LocalLayoutDirection provides layoutDirection) {
                     NovaNavHost(stateHolder = stateHolder)
                 }

@@ -6,11 +6,16 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import com.example.novaaiagent.domain.model.NovaAppearanceStyle
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+val LocalNovaAppearanceStyle = compositionLocalOf { NovaAppearanceStyle.LIVING_WATER }
 
 val NovaBlue = Color(0xFF4F7DFF)
 val NovaViolet = Color(0xFF7A68F6)
@@ -113,14 +118,17 @@ private val NovaTypography = Typography(
 @Composable
 fun NovaTheme(
     darkTheme: Boolean,
+    appearanceStyle: NovaAppearanceStyle = NovaAppearanceStyle.LIVING_WATER,
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) NovaDarkColors else NovaLightColors,
-        typography = NovaTypography,
-        shapes = NovaShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalNovaAppearanceStyle provides appearanceStyle) {
+        MaterialTheme(
+            colorScheme = if (darkTheme) NovaDarkColors else NovaLightColors,
+            typography = NovaTypography,
+            shapes = NovaShapes,
+            content = content
+        )
+    }
 }
 
 object NovaSpacing {
