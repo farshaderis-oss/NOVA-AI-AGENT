@@ -242,7 +242,7 @@ data class LocalEngineStatus(
     val messageEn: String = "No offline model loaded in memory."
 )
 
-class LocalInferenceEngine(context: Context) {
+class LocalInferenceEngine(context: Context, private val isEnabled: () -> Boolean = { true }) {
     private val appContext = context.applicationContext
     private val modelsDir = File(appContext.filesDir, "local_models").apply { mkdirs() }
     private val storagePrefs = appContext.getSharedPreferences("nova_model_storage", Context.MODE_PRIVATE)
@@ -539,6 +539,7 @@ class LocalInferenceEngine(context: Context) {
      * Legacy root/private copies remain untouched; invalid or unavailable files never cause
      * an automatic replacement download. */
     suspend fun restoreBeforeDownload(spec: DirectModelSpec, allowOtherCatalog: Boolean = false): ModelRestoreResult = withContext(Dispatchers.IO) {
+        if (!isEnabled()) return@withContext ModelRestoreResult.INVALID_OR_UNAVAILABLE
         try {
             val root = if (hasDefaultStorageAccess()) NovaDownloadFolder.prepare(appContext) else null
             val shared = if (root != null) NovaDownloadFolder.scan(appContext) else SharedModelScan(emptyList(), false)
@@ -694,8 +695,33 @@ class LocalInferenceEngine(context: Context) {
         }.onFailure { LocalFailurePolicy.report("verify_manifest", it) }.getOrDefault(false)
     }
 
-    suspend fun loadModel(modelPath: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun loadModel(modelPath: String): Boolean = loadModelInternal(modelPath, false)
+
+    /** A background worker can restore only the exact already-authorized local model.
+     * It never replaces a different loaded model, scans unrelated files, or downloads.
+     */
+    suspend fun resumeBackgroundModel(modelName: String, modelPath: String): Boolean = withContext(Dispatchers.IO) {
+        if (!isEnabled()) return@withContext false
+        if (modelName.length !in 1..200 || modelPath.length !in 1..600) return@withContext false
+        val current = _status.value
+        if (current.loadedModelName != null) return@withContext current.loadedModelName == modelName &&
+            current.loadedModelPath == modelPath
+        if (current.isBusy) return@withContext false
+        val file = File(modelPath)
+        val canonical = file.canonicalFile
+        if (canonical.name != modelName || !canonical.isFile || !SharedModelPolicy.isMediaPipeCandidate(modelName)) return@withContext false
+        val managed = canonical.parentFile == modelsDir.canonicalFile && manifestFile(canonical).isFile
+        val knownShared = NovaDownloadFolder.hasAccess(appContext) &&
+            canonical.parentFile == File(NovaDownloadFolder.root(), NovaDownloadFolder.AGENTS).canonicalFile &&
+            DirectModelCatalog.models.any { it.fileName == modelName }
+        if (!managed && !knownShared) return@withContext false
+        loadModelInternal(modelPath, true)
+    }
+
+    private suspend fun loadModelInternal(modelPath: String, onlyWhenUnloaded: Boolean): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
+            if (!isEnabled()) return@withLock false
+            if (onlyWhenUnloaded && (llmInference != null || _status.value.isBusy)) return@withLock false
             val requested = File(modelPath)
             if (!SharedModelPolicy.isMediaPipeCandidate(requested.name)) {
                 _status.value = _status.value.copy(messageFa = SharedModelPolicy.formatLabel(requested.name, true), messageEn = SharedModelPolicy.formatLabel(requested.name, false))
@@ -731,6 +757,13 @@ class LocalInferenceEngine(context: Context) {
             val resourceSnapshot = resourceGovernor.snapshot()
 val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
             val modelSizeMb = file.length() / (1024L * 1024L)
+            if (onlyWhenUnloaded) {
+                val memory = ActivityManager.MemoryInfo()
+                (appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
+                val power = appContext.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                if (resourceSnapshot.availableRamMb < modelSizeMb + 1024L ||
+                    !SupplementalInferencePolicy.allowed(resourceSnapshot, memory.lowMemory, power.isPowerSaveMode)) return@withLock false
+            }
             if (modelSizeMb >= 1024L && !resourceBudget.allowHeavyOfflineModel) {
                 _status.value = _status.value.copy(
                     availableRamMb = resourceSnapshot.availableRamMb,
@@ -756,6 +789,12 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
                     .setPreferredBackend(LlmInference.Backend.CPU)
                     .build()
                 llmInference = LlmInference.createFromOptions(appContext, options)
+                if (!isEnabled()) {
+                    unloadModelLocked()
+                    _status.value = _status.value.copy(isBusy = false, loadedModelName = null, loadedModelPath = null,
+                        messageFa = "ایجنت آفلاین غیرفعال است.", messageEn = "Offline agent is disabled.")
+                    return@withLock false
+                }
                 refresh()
                 _status.value = _status.value.copy(
                     loadedModelPath = requested.absolutePath,
@@ -797,8 +836,9 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
         refreshStatusRam()
     }
 
-    suspend fun unloadModel() = withContext(Dispatchers.IO) {
+    suspend fun unloadModel(onlyIfDisabled: Boolean = false) = withContext(Dispatchers.IO) {
         mutex.withLock {
+            if (onlyIfDisabled && isEnabled()) return@withLock
             unloadModelLocked()
             _status.value = _status.value.copy(
                 loadedModelPath = null,
@@ -863,45 +903,74 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
 
     suspend fun generate(prompt: String): Result<String> = withContext(Dispatchers.IO) {
         mutex.withLock {
+            if (!isEnabled()) return@withLock Result.failure(IllegalStateException("Offline agent is disabled."))
             val engine = llmInference ?: return@withLock Result.failure(
                 IllegalStateException("No offline model loaded in memory.")
             )
-            try {
-                val options = LlmInferenceSession.LlmInferenceSessionOptions.builder()
-                    .setTemperature(0.25f)
-                    .setTopK(20)
-                    .setTopP(0.85f)
-                    .build()
-                val session = LlmInferenceSession.createFromOptions(engine, options)
-                try {
-                    session.addQueryChunk(prompt)
-                    currentCoroutineContext().ensureActive()
-                    val response = session.generateResponse().trim()
-                    currentCoroutineContext().ensureActive()
-                    Result.success(response)
-                } finally {
-                    session.close()
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (error: Exception) {
-                val kind = LocalFailurePolicy.report("generate_model", error)
-                Result.failure(IllegalStateException("Local inference failed (${kind.name})"))
-            } catch (error: OutOfMemoryError) {
-                LocalFailurePolicy.report("generate_model", error)
-                unloadModelLocked()
-                _status.value = _status.value.copy(loadedModelName = null, loadedModelPath = null, isBusy = false,
-                    messageFa = "حافظه کافی نبود؛ مدل آزاد شد.", messageEn = "Insufficient memory; model unloaded.")
-                Result.failure(IllegalStateException("Local inference failed (MEMORY)"))
-            } catch (error: LinkageError) {
-                LocalFailurePolicy.report("generate_model", error)
-                unloadModelLocked()
-                _status.value = _status.value.copy(loadedModelName = null, loadedModelPath = null, isBusy = false,
-                    messageFa = "موتور بومی در دسترس نیست.", messageEn = "Native model runtime unavailable.")
-                Result.failure(IllegalStateException("Local inference failed (NATIVE)"))
-            }
+            runSession(engine, prompt)
         }
     }
+
+    /** Only a loaded model, no tool calls, no implicit download or queued native sessions. */
+    suspend fun generateSupplemental(expectedModel: String, prompt: String, expectedPath: String? = null): Result<String> = withContext(Dispatchers.IO) {
+        if (!isEnabled() || prompt.length !in 1..5000 || !mutex.tryLock()) return@withContext Result.failure(
+            IllegalStateException("Supplemental inference unavailable.")
+        )
+        try {
+            val engine = llmInference
+            val memory = ActivityManager.MemoryInfo()
+            (appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
+            val resource = resourceGovernor.snapshot()
+            val power = appContext.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+            if (!isEnabled() || engine == null || _status.value.loadedModelName != expectedModel || _status.value.isBusy ||
+                (expectedPath != null && _status.value.loadedModelPath != expectedPath) ||
+                !SupplementalInferencePolicy.allowed(resource, memory.lowMemory, power.isPowerSaveMode)) {
+                return@withContext Result.failure(IllegalStateException("Supplemental inference deferred."))
+            }
+            currentCoroutineContext().ensureActive()
+            val result = runSession(engine, prompt)
+            currentCoroutineContext().ensureActive()
+            result
+        } finally {
+            mutex.unlock()
+        }
+    }
+
+    private suspend fun runSession(engine: LlmInference, prompt: String): Result<String> = try {
+        val options = LlmInferenceSession.LlmInferenceSessionOptions.builder()
+            .setTemperature(0.25f)
+            .setTopK(20)
+            .setTopP(0.85f)
+            .build()
+        val session = LlmInferenceSession.createFromOptions(engine, options)
+        try {
+            session.addQueryChunk(prompt)
+            currentCoroutineContext().ensureActive()
+            val response = session.generateResponse().trim()
+            currentCoroutineContext().ensureActive()
+            Result.success(response)
+        } finally {
+            session.close()
+        }
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (error: Exception) {
+        val kind = LocalFailurePolicy.report("generate_model", error)
+        Result.failure(IllegalStateException("Local inference failed (${kind.name})"))
+    } catch (error: OutOfMemoryError) {
+        LocalFailurePolicy.report("generate_model", error)
+        unloadModelLocked()
+        _status.value = _status.value.copy(loadedModelName = null, loadedModelPath = null, isBusy = false,
+            messageFa = "حافظه کافی نبود؛ مدل آزاد شد.", messageEn = "Insufficient memory; model unloaded.")
+        Result.failure(IllegalStateException("Local inference failed (MEMORY)"))
+    } catch (error: LinkageError) {
+        LocalFailurePolicy.report("generate_model", error)
+        unloadModelLocked()
+        _status.value = _status.value.copy(loadedModelName = null, loadedModelPath = null, isBusy = false,
+            messageFa = "موتور بومی در دسترس نیست.", messageEn = "Native model runtime unavailable.")
+        Result.failure(IllegalStateException("Local inference failed (NATIVE)"))
+    }
 }
+
 
 /** ML Kit uses a downloaded Persian language pack; English is the built-in pivot. */
 class MlKitLanguageBridge(context: Context) {

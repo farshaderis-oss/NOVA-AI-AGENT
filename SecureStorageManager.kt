@@ -131,6 +131,21 @@ class SecureStorageManager(context: Context) {
     fun hasOpenRouterKey(): Boolean = hasSecret(KEY_OPENROUTER_API)
     fun clearOpenRouterKey() = removeSecret(KEY_OPENROUTER_API)
 
+    // Three user-provided standby keys; no automatic creation, export, or plaintext storage.
+    @Synchronized
+    fun saveOpenRouterBackupKey(slot: Int, key: String): Boolean {
+        if (slot !in 1..3 || key.trim().length !in 12..512 || key.any { it.isWhitespace() }) return false
+        val clean = key.trim()
+        if (clean == getOpenRouterKey() || (1..3).any { it != slot && getOpenRouterBackupKey(it) == clean }) return false
+        return saveSecret("openrouter_backup_$slot", clean)
+    }
+    private fun getOpenRouterBackupKey(slot: Int): String? = if (slot in 1..3) getSecret("openrouter_backup_$slot") else null
+    fun openRouterBackupSlots(): Set<Int> = (1..3).filter { !getOpenRouterBackupKey(it).isNullOrBlank() }.toSet()
+    @Synchronized
+    fun removeOpenRouterBackupKey(slot: Int): Boolean = slot in 1..3 && prefs.edit().remove("openrouter_backup_$slot").commit()
+    fun authorizedOpenRouterBackupKeys(primary: String): List<String> = if (primary.isNotBlank() && primary == getOpenRouterKey())
+        (1..3).mapNotNull(::getOpenRouterBackupKey).filter { it.isNotBlank() && it != primary }.distinct() else emptyList()
+
     fun saveLocalServerKey(apiKey: String): Boolean = saveSecret(KEY_LOCAL_SERVER_API, apiKey.trim())
     fun getLocalServerKey(): String? = getSecret(KEY_LOCAL_SERVER_API)
     fun hasLocalServerKey(): Boolean = hasSecret(KEY_LOCAL_SERVER_API)

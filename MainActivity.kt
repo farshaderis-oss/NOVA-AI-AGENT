@@ -34,6 +34,7 @@ class MainActivity : ComponentActivity() {
                     localModelDownloader = novaApp.localModelDownloader,
                     languageBridge = novaApp.languageBridge,
                     downloadCoordinator = novaApp.downloadCoordinator,
+                    backgroundTaskScheduler = novaApp.backgroundTaskScheduler,
                     voiceEngine = novaApp.voiceEngine,
                     securityGuard = novaApp.securityGuard,
                     onLocalServerBaseUrlChanged = { novaApp.currentLocalServerBaseUrl = it },
