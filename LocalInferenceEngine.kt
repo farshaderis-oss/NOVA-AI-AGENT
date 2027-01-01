@@ -629,8 +629,31 @@ class LocalInferenceEngine(context: Context) {
         }.getOrDefault(false)
     }
 
-    suspend fun loadModel(modelPath: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun loadModel(modelPath: String): Boolean = loadModelInternal(modelPath, false)
+
+    /** A background worker can restore only the exact already-authorized local model.
+     * It never replaces a different loaded model, scans unrelated files, or downloads.
+     */
+    suspend fun resumeBackgroundModel(modelName: String, modelPath: String): Boolean = withContext(Dispatchers.IO) {
+        if (modelName.length !in 1..200 || modelPath.length !in 1..600) return@withContext false
+        val current = _status.value
+        if (current.loadedModelName != null) return@withContext current.loadedModelName == modelName &&
+            current.loadedModelPath == modelPath
+        if (current.isBusy) return@withContext false
+        val file = File(modelPath)
+        val canonical = file.canonicalFile
+        if (canonical.name != modelName || !canonical.isFile || !SharedModelPolicy.isMediaPipeCandidate(modelName)) return@withContext false
+        val managed = canonical.parentFile == modelsDir.canonicalFile && manifestFile(canonical).isFile
+        val knownShared = NovaDownloadFolder.hasAccess(appContext) &&
+            canonical.parentFile == File(NovaDownloadFolder.root(), NovaDownloadFolder.AGENTS).canonicalFile &&
+            DirectModelCatalog.models.any { it.fileName == modelName }
+        if (!managed && !knownShared) return@withContext false
+        loadModelInternal(modelPath, true)
+    }
+
+    private suspend fun loadModelInternal(modelPath: String, onlyWhenUnloaded: Boolean): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
+            if (onlyWhenUnloaded && (llmInference != null || _status.value.isBusy)) return@withLock false
             val file = File(modelPath)
             if (!file.exists()) {
                 _status.value = _status.value.copy(
@@ -662,6 +685,15 @@ class LocalInferenceEngine(context: Context) {
             val resourceSnapshot = resourceGovernor.snapshot()
 val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
             val modelSizeMb = file.length() / (1024L * 1024L)
+            if (onlyWhenUnloaded) {
+                val memory = ActivityManager.MemoryInfo()
+                (appContext.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).getMemoryInfo(memory)
+                val power = appContext.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
+                if (resourceSnapshot.availableRamMb < modelSizeMb + 1024L ||
+                    !SupplementalInferencePolicy.allowed(resourceSnapshot.availableRamMb,
+                        resourceSnapshot.batteryPercent, resourceSnapshot.isCharging, resourceSnapshot.thermalStatusLabel,
+                        memory.lowMemory, power.isPowerSaveMode)) return@withLock false
+            }
             if (modelSizeMb >= 1024L && !resourceBudget.allowHeavyOfflineModel) {
                 _status.value = _status.value.copy(
                     availableRamMb = resourceSnapshot.availableRamMb,
@@ -796,7 +828,7 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
     }
 
     /** Only a loaded model, no tool calls, no implicit download or queued native sessions. */
-    suspend fun generateSupplemental(expectedModel: String, prompt: String): Result<String> = withContext(Dispatchers.IO) {
+    suspend fun generateSupplemental(expectedModel: String, prompt: String, expectedPath: String? = null): Result<String> = withContext(Dispatchers.IO) {
         if (prompt.length !in 1..5000 || !mutex.tryLock()) return@withContext Result.failure(
             IllegalStateException("Supplemental inference unavailable.")
         )
@@ -807,6 +839,7 @@ val resourceBudget = AdaptiveResourcePolicy.evaluate(resourceSnapshot)
             val resource = resourceGovernor.snapshot()
             val power = appContext.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
             if (engine == null || _status.value.loadedModelName != expectedModel || _status.value.isBusy ||
+                (expectedPath != null && _status.value.loadedModelPath != expectedPath) ||
                 !SupplementalInferencePolicy.allowed(resource.availableRamMb, resource.batteryPercent,
                     resource.isCharging, resource.thermalStatusLabel, memory.lowMemory, power.isPowerSaveMode)) {
                 return@withContext Result.failure(IllegalStateException("Supplemental inference deferred."))

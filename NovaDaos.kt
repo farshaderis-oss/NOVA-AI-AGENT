@@ -47,6 +47,9 @@ interface MessageDao {
     @Query("UPDATE messages SET feedback = :feedback WHERE id = :messageId")
     suspend fun updateFeedback(messageId: String, feedback: String?)
 
+    @Query("SELECT * FROM messages WHERE id = :messageId AND conversationId = :conversationId AND isUser = 1 LIMIT 1")
+    suspend fun findInitiatingMessage(messageId: String, conversationId: String): MessageEntity?
+
     @Query("SELECT EXISTS(SELECT 1 FROM messages WHERE id = :messageId AND conversationId = :conversationId)")
     suspend fun belongsToConversation(messageId: String, conversationId: String): Boolean
 

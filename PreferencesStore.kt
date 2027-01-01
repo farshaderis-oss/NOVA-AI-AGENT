@@ -169,6 +169,19 @@ class PreferencesStore(context: Context) {
         }
     }
 
+    suspend fun replaceAgentProbeSamples(samples: Map<String, List<Long>>) {
+        if (samples.isEmpty()) return
+        dataStore.edit { prefs ->
+            if (prefs[KEY_MEMORY_ENABLED] == false || "mem" !in (prefs[KEY_ENABLED_TOOLS] ?: setOf("sys", "web", "file", "mem"))) return@edit
+            var state = AgentPerformance.decode(prefs[KEY_AGENT_PERFORMANCE].orEmpty())
+            for ((key, values) in samples) {
+                if (values.size != 3 || values.any { it != -1L && it != 0L }) continue
+                state = values.fold(state - key) { current, value -> AgentPerformance.record(current, key, value) }
+            }
+            prefs[KEY_AGENT_PERFORMANCE] = AgentPerformance.encode(state)
+        }
+    }
+
     companion object {
         private val KEY_AGENT_PERFORMANCE = stringPreferencesKey("agent_performance_v1")
         private val KEY_PROVIDER_CONFIGS = stringPreferencesKey("provider_configs_json")

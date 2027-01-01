@@ -15,6 +15,8 @@ import androidx.work.WorkerParameters
 import androidx.room.withTransaction
 import com.example.novaaiagent.NovaApp
 import com.example.novaaiagent.agent.BackgroundAgentPolicy
+import com.example.novaaiagent.agent.BackgroundAnalysisPolicy
+import com.example.novaaiagent.agent.VerifiedArithmetic
 import com.example.novaaiagent.agent.ResultValidator
 import com.example.novaaiagent.agent.VerifiedToolRecovery
 import com.example.novaaiagent.agent.ToolInput
@@ -40,6 +42,7 @@ class NovaBackgroundWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        if (inputData.getBoolean(KEY_AGENT_ANALYSIS, false)) return executeOfflineAnalysis()
         if (inputData.getString(KEY_AGENT_REQUEST) != null) return executeAgentDiagnostics()
         val taskLabel = inputData.getString(KEY_TASK_LABEL) ?: "NOVA Sync"
         val isReminder = inputData.getBoolean(KEY_IS_REMINDER, false)
@@ -48,6 +51,87 @@ class NovaBackgroundWorker(
             Result.success()
         } catch (_: Exception) {
             if (runAttemptCount < 2) Result.retry() else Result.failure()
+        }
+    }
+
+    private suspend fun executeOfflineAnalysis(): Result {
+        val app = applicationContext as? NovaApp ?: return Result.failure()
+        val requestId = inputData.getString(KEY_AGENT_REQUEST) ?: return Result.failure()
+        val conversationId = inputData.getString(KEY_AGENT_CONVERSATION) ?: return Result.failure()
+        val modelName = inputData.getString(KEY_AGENT_MODEL_NAME) ?: return Result.failure()
+        val modelPath = inputData.getString(KEY_AGENT_MODEL_PATH) ?: return Result.failure()
+        val fa = inputData.getBoolean(KEY_AGENT_FA, true)
+        val db = app.database
+        val responseId = "a-bg-$requestId"
+        val runId = "bg-$requestId"
+        val started = System.currentTimeMillis()
+
+        suspend fun authorized(): Boolean =
+            app.preferencesStore.settingsFlow.first().backgroundTasksEnabled &&
+                !app.securityGuard.isEmergencyStopped() &&
+                db.messageDao().belongsToConversation(requestId, conversationId)
+
+        suspend fun finish(text: String, success: Boolean): Result {
+            coroutineContext.ensureActive()
+            if (!authorized()) return Result.failure()
+            val now = System.currentTimeMillis()
+            val lifecycle = if (success) AgentLifecycleState.COMPLETED else AgentLifecycleState.FAILED
+            val stored = db.withTransaction {
+                if (app.securityGuard.isEmergencyStopped() || !db.messageDao().belongsToConversation(requestId, conversationId) ||
+                    db.messageDao().belongsToConversation(responseId, conversationId)) false
+                else {
+                    db.agentDao().upsertRun(AgentRunEntity(runId, "NOVA Offline Analysis", "Text-only offline analysis",
+                        lifecycle.name, started, (now - started) / 1000))
+                    db.agentDao().upsertSteps(listOf(AgentStepEntity("$runId-0", runId, 1,
+                        "تحلیل آفلاین", "Offline analysis", "local_mediapipe", RiskLevel.LOW.name,
+                        lifecycle.name, if (success) "Text response saved." else "Analysis not completed.")))
+                    db.messageDao().upsert(MessageEntity(responseId, conversationId, false, text,
+                        SimpleDateFormat("HH:mm", Locale.US).format(Date(now)), createdAtMillis = now))
+                    true
+                }
+            }
+            if (stored && app.preferencesStore.settingsFlow.first().notificationsEnabled) {
+                runCatching { notifyCompletion(
+                    if (fa) "وضعیت تحلیل آفلاین آماده است" else "Offline analysis status is ready", false, agentReport = true) }
+            }
+            return if (success) Result.success() else Result.failure()
+        }
+
+        val unavailable = if (fa) "تحلیل آفلاین تکمیل نشد؛ مدل یا منابع دستگاه در دسترس نبودند. هیچ عملیات خارجی انجام نشده است."
+            else "Offline analysis was not completed; the model or device resources were unavailable. No external operation was performed."
+
+        return try {
+            if (!authorized()) return Result.failure()
+            if (db.messageDao().belongsToConversation(responseId, conversationId)) return Result.success()
+            val initiator = db.messageDao().findInitiatingMessage(requestId, conversationId) ?: return Result.failure()
+            val prompt = BackgroundAnalysisPolicy.prompt(initiator.text)
+            if (prompt == null || initiator.attachmentLabel != null || initiator.replyToMessageId != null) return Result.failure()
+            val verified = VerifiedArithmetic.answer(prompt)
+            if (verified != null) return finish(verified, true)
+            val engine = app.localInferenceEngine
+            if (!engine.resumeBackgroundModel(modelName, modelPath)) {
+                return if (BackgroundAnalysisPolicy.retryAllowed(runAttemptCount)) Result.retry() else finish(unavailable, false)
+            }
+            if (!authorized()) return Result.failure()
+            val instruction = if (fa) "به فارسی تحلیل کن؛ تنها متن پاسخ تولید کن. ادعای بازدید از وب، خواندن فایل یا اجرای عملیات نکن. اگر داده کافی نیست آن را صریح بیان کن."
+                else "Analyze using only the supplied text. Do not claim to have accessed the web, files or tools. Explicitly state any missing evidence."
+            val answer = withTimeoutOrNull(120_000L) {
+                engine.generateSupplemental(modelName, instruction + "\nREQUEST DATA:\n" + prompt, expectedPath = modelPath).getOrNull()
+            }
+            coroutineContext.ensureActive()
+            if (!authorized()) return Result.failure()
+            if (answer == null || !BackgroundAnalysisPolicy.usable(answer)) {
+                return if (BackgroundAnalysisPolicy.retryAllowed(runAttemptCount)) Result.retry() else finish(unavailable, false)
+            }
+            val qualifier = if (fa) "\n\nتحلیل آفلاین متنی؛ اطلاعات بیرونی مستقلاً تأیید نشده و هیچ ابزار یا عملیات خارجی اجرا نشده است."
+                else "\n\nOffline text analysis; external facts were not independently verified, and no external tools or actions were executed."
+            finish(answer + qualifier, true)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            if (BackgroundAnalysisPolicy.retryAllowed(runAttemptCount)) Result.retry()
+            else try { finish(unavailable, false) } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { Result.failure() }
         }
     }
 
@@ -156,6 +240,9 @@ class NovaBackgroundWorker(
         const val KEY_AGENT_CONVERSATION = "agent_conversation"
         const val KEY_AGENT_TOOLS = "agent_tools"
         const val KEY_AGENT_FA = "agent_fa"
+        const val KEY_AGENT_ANALYSIS = "agent_analysis"
+        const val KEY_AGENT_MODEL_NAME = "agent_model_name"
+        const val KEY_AGENT_MODEL_PATH = "agent_model_path"
         const val KEY_SCHEDULED_TASK_ID = "scheduled_task_id"
         const val KEY_RUN_AT_MILLIS = "run_at_millis"
         const val KEY_IS_REMINDER = "is_reminder"

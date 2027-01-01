@@ -116,7 +116,14 @@ object AgentPerformance {
         }
         return result
     }
-    fun preferAlternative(primary: List<Long>, alternative: List<Long>): Boolean {
+    fun preferAlternative(primary: List<Long>, alternative: List<Long>, primaryProbe: List<Long> = emptyList(), alternativeProbe: List<Long> = emptyList()): Boolean {
+        // Standardized exact-match checks are a narrow quality signal, not a general benchmark.
+        if (primaryProbe.size >= 3 && alternativeProbe.size >= 3) {
+            val delta = alternativeProbe.count { it >= 0 }.toDouble() / alternativeProbe.size -
+                primaryProbe.count { it >= 0 }.toDouble() / primaryProbe.size
+            if (delta >= 0.34) return true
+            if (delta <= -0.34) return false
+        }
         if (primary.size < 3 || alternative.size < 3) return false
         val p = primary.filter { it >= 0 }
         val a = alternative.filter { it >= 0 }
@@ -328,7 +335,9 @@ object IntelligentAgentEngine {
         val canPromote = alternate != null && request.imageBase64 == null && (alternate.onDevice || request.history.isEmpty())
         val promote = canPromote && AgentPerformance.preferAlternative(
             performance[AgentPerformance.key(primary, task)].orEmpty(),
-            performance[AgentPerformance.key(requireNotNull(alternate), task)].orEmpty()
+            performance[AgentPerformance.key(requireNotNull(alternate), task)].orEmpty(),
+            performance[AgentPerformance.key(primary, "probe")].orEmpty(),
+            performance[AgentPerformance.key(requireNotNull(alternate), "probe")].orEmpty()
         )
         val targets = if (promote) listOf(requireNotNull(alternate), primary) else listOfNotNull(primary, alternate)
         val attempted = mutableListOf<String>()
@@ -338,7 +347,10 @@ object IntelligentAgentEngine {
             onAttempt(target.id, target.model)
             // Never transfer conversation history or attachments to a new external endpoint.
             val scoped = request.copy(model = target.model).let {
-                if (target.id != primary.id && !target.onDevice) it.copy(history = emptyList(), imageBase64 = null) else it
+                if (target.id != primary.id && !target.onDevice) it.copy(
+                    history = emptyList(), imageBase64 = null, bridgeSystemInstructionEn = null,
+                    systemInstruction = "Respond in the language of the current request. Answer only the supplied text. State uncertainty; do not claim external actions were completed."
+                ) else it
             }
             val started = System.nanoTime()
             val raw = try {
@@ -370,5 +382,57 @@ object IntelligentAgentEngine {
             if (retained == null || result is AiResult.Success) retained = AgentTextExecution(result, target.id, attempted.toList())
         }
         return requireNotNull(retained).copy(attemptedProviders = attempted.toList())
+    }
+}
+
+/** Explicit text-only background requests; the worker never interprets text as a tool plan. */
+object BackgroundAnalysisPolicy {
+    private val prefix = Regex("^(?:تحلیل در پس[‌ ]زمینه|در پس[‌ ]زمینه تحلیل کن|background analysis)\\s*:\\s*", RegexOption.IGNORE_CASE)
+    fun isExplicit(raw: String): Boolean = prefix.containsMatchIn(raw.trim())
+    fun prompt(raw: String): String? {
+        val trimmed = raw.trim()
+        if (!isExplicit(trimmed)) return null
+        val text = trimmed.replaceFirst(prefix, "").trim()
+        return text.takeIf { it.length in 3..1200 && !RiskPolicyEngine.containsPolicyOverrideAttempt(it) }
+    }
+    fun retryAllowed(attempt: Int): Boolean = attempt in 0..2
+    fun usable(text: String): Boolean {
+        if (text.isBlank() || text.length > 12_000 || LocalInferenceProvider.hasSetupNotice(text)) return false
+        val sentences = text.split(Regex("[.!?؟\\n]+")).map { it.trim() }.filter { it.length >= 12 }
+        return sentences.groupingBy { it }.eachCount().values.none { it >= 3 }
+    }
+}
+
+data class AgentAccuracyReport(val completed: Boolean, val samples: List<Long>, val totalTokens: Int = 0) {
+    val passed: Int get() = samples.count { it >= 0 }
+}
+
+/** User-requested fixed, private-data-free smoke checks; never claims general intelligence. */
+object AgentAccuracyProbe {
+    private val tasks = listOf(
+        "Return exactly the integer result: (17 + 8) * 4" to "100",
+        "A red box contains a blue card. Return exactly the color of the card in English." to "blue",
+        "Return exactly the integer produced by the Kotlin expression 7 % 3." to "1"
+    )
+    fun isRequested(raw: String): Boolean =
+        IntelligentAgentEngine.handoffPrompt(raw).trim().lowercase() in
+            setOf("آزمایش دقت ایجنت", "تست دقت ایجنت", "test agent accuracy")
+    suspend fun run(target: AgentTextTarget, allowOnline: Boolean = false, timeoutMillis: Long = 20_000L): AgentAccuracyReport {
+        if (!target.onDevice && !allowOnline) return AgentAccuracyReport(false, emptyList())
+        val call = if (target.onDevice) target.reviewGenerate ?: return AgentAccuracyReport(false, emptyList()) else target.generate
+        val samples = mutableListOf<Long>()
+        var tokens = 0
+        for ((question, expected) in tasks) {
+            val request = AiRequest(target.model, "Answer exactly as requested. Do not perform actions.", emptyList(), question)
+            val raw = try {
+                withTimeoutOrNull(timeoutMillis.coerceAtLeast(1L)) { call(request) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
+            if (raw !is AiResult.Success) return AgentAccuracyReport(false, samples.toList(), tokens)
+            tokens = (tokens.toLong() + raw.data.usage.totalTokens.coerceAtLeast(0)).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            val normalized = raw.data.text.trim().lowercase()
+            samples += if (normalized == expected) 0L else -1L
+        }
+        return AgentAccuracyReport(true, samples.toList(), tokens)
     }
 }

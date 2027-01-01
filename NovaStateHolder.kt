@@ -16,6 +16,9 @@ import com.example.novaaiagent.agent.IntelligentAgentEngine
 import com.example.novaaiagent.agent.IndependentAnswerReview
 import com.example.novaaiagent.agent.VerifiedArithmetic
 import com.example.novaaiagent.agent.BackgroundAgentPolicy
+import com.example.novaaiagent.agent.BackgroundAnalysisPolicy
+import com.example.novaaiagent.agent.AgentAccuracyProbe
+import com.example.novaaiagent.agent.AgentPerformance
 import com.example.novaaiagent.worker.BackgroundTaskScheduler
 import kotlinx.coroutines.withTimeoutOrNull
 import com.example.novaaiagent.core.ai.AiMessage
@@ -763,8 +766,11 @@ class NovaStateHolder(
         if (_providerConnectionStatuses.value["openrouter"] != ProviderConnectionStatus.CONNECTED ||
             !voiceAvailability.value.internet) return null
         val model = snapshot.openRouterModel
-        if (model != "openrouter/free" && !model.endsWith(":free")) return null
-        return agentTextTarget("openrouter", model)
+        if (!OpenRouterProvider.isFreeTextRoute(model)) return null
+        val provider = openRouterProvider ?: return null
+        val key = activeKeyForProvider("openrouter")
+        if (key.isBlank()) return null
+        return AgentTextTarget("openrouter", model, false) { request -> provider.sendSingleFreeText(key, request) }
     }
 
     fun updateProvider(providerId: String) {
@@ -1297,6 +1303,37 @@ class NovaStateHolder(
                 )
                 database.messageDao().upsert(userEntity)
 
+                if (BackgroundAnalysisPolicy.isExplicit(content)) {
+                    val scheduler = backgroundTaskScheduler
+                    val localStatus = localInferenceEngine?.status?.value
+                    val modelName = localStatus?.loadedModelName
+                    val modelPath = localStatus?.loadedModelPath
+                    val permitted = BackgroundAnalysisPolicy.prompt(content) != null &&
+                        replyQuote == null && attachmentLabel == null &&
+                        requestSettings.backgroundTasksEnabled && securityGuard?.isEmergencyStopped() != true &&
+                        scheduler != null && !modelName.isNullOrBlank() && !modelPath.isNullOrBlank()
+                    val queuedId = "a-bg-queued-${userEntity.id}"
+                    val queuedAt = System.currentTimeMillis()
+                    val status = if (permitted) {
+                        try {
+                            requireNotNull(scheduler).enqueueOfflineAnalysis(userEntity.id, userEntity.conversationId,
+                                requireNotNull(modelName), requireNotNull(modelPath), isFa)
+                            if (isFa) "تحلیل آفلاین در صف پس‌زمینه قرار گرفت؛ نتیجه در همین گفتگو ذخیره می‌شود."
+                            else "Offline analysis queued; its result will appear in this conversation."
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            if (isFa) "ثبت تحلیل ناموفق بود؛ کاری اجرا نشده است." else "Analysis could not be queued; no work was performed."
+                        }
+                    } else {
+                        if (isFa) "برای تحلیل پس‌زمینه، مدل آفلاین را بارگذاری و وظایف پس‌زمینه را فعال کنید. درخواست باید متن مستقل و حداکثر ۱۲۰۰ نویسه باشد."
+                        else "Load an offline model and enable background tasks. The request must be self-contained text of at most 1,200 characters."
+                    }
+                    database.messageDao().upsert(replyForRequest(userEntity, queuedId, status, currentTimeLabel(), 0, queuedAt))
+                    _chatActivity.value = null
+                    return@launch
+                }
+
                 val backgroundIds = BackgroundAgentPolicy.plan(content)
                 val backgroundExplicit = BackgroundAgentPolicy.isExplicit(content)
                 val scheduler = backgroundTaskScheduler
@@ -1342,7 +1379,9 @@ class NovaStateHolder(
                 val engine = localInferenceEngine?.takeIf {
                     requestSettings.aiProvider == "local_mediapipe" && it.status.value.loadedModelName != null
                 }
+                val specialText = replyQuote == null && (AgentAccuracyProbe.isRequested(content) || VerifiedArithmetic.answer(content) != null)
                 val selectedPlan = when {
+                    specialText -> null
                     eligible.size == 1 && candidates.size == 1 -> eligible.single()
                     // Ambiguous requests must be clarified, never guessed into a side effect.
                     else -> null
@@ -1391,7 +1430,35 @@ class NovaStateHolder(
                 var failoverCount = 0
 
                 val verifiedMath = if (replyQuote == null) VerifiedArithmetic.answer(content) else null
-                if (verifiedMath != null && webCommand == null && candidates.isEmpty() && !unsupportedWebAction) {
+                if (replyQuote == null && AgentAccuracyProbe.isRequested(content)) {
+                    val targets = if (busyAgent) emptyList() else listOfNotNull(readyOnDeviceAgent(),
+                        if (onlineConsent) readyConsentedOnlineAgent(requestSettings) else null)
+                    val reports = mutableListOf<String>()
+                    val samples = mutableMapOf<String, List<Long>>()
+                    var probeTokens = 0
+                    for (target in targets) {
+                        recordChatStep(userEntity, AgentActionKind.THINKING, "در حال آزمون دقت پایه…", "Running basic accuracy checks…", target.model)
+                        val report = AgentAccuracyProbe.run(target, allowOnline = onlineConsent)
+                        probeTokens = (probeTokens.toLong() + report.totalTokens).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                        if (report.completed) {
+                            reports += "${target.model}: ${report.passed}/3"
+                            if (requestSettings.memoryEnabled && isAgentToolEnabled(ToolCategory.MEMORY)) {
+                                val key = AgentPerformance.key(target, "probe")
+                                samples[key] = report.samples
+                            }
+                        } else reports += "${target.model}: " + if (isFa) "آزمون کامل نشد" else "test incomplete"
+                    }
+                    if (_settings.value.memoryEnabled && isAgentToolEnabled(ToolCategory.MEMORY)) {
+                        try { preferencesStore?.replaceAgentProbeSamples(samples) } catch (_: IOException) { }
+                    }
+                    replyText = if (reports.isEmpty()) {
+                        if (isFa) "ایجنت آماده برای آزمون پیدا نشد. مدل آفلاین را بارگذاری کنید؛ آزمون آنلاین فقط با اجازه صریح و سرویس رایگان آماده انجام می‌شود."
+                        else "No ready agent found. Load an offline model; online testing requires explicit permission and a ready free service."
+                    } else reports.joinToString("\n") + if (isFa) "\nاین سه سؤال ثابت تنها دقت پایه را می‌سنجند؛ معیار جامع هوش یا صحت اطلاعات نیستند."
+                        else "\nThese three fixed questions measure only basic exact-match accuracy, not general intelligence or factual accuracy."
+                    usedTokens = probeTokens
+                    answeredModel = "nova-core-basic"
+                } else if (verifiedMath != null && webCommand == null && candidates.isEmpty() && !unsupportedWebAction) {
                     replyText = verifiedMath
                     answeredModel = "nova-core-verified-math"
                     usedTokens = 0

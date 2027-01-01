@@ -125,6 +125,24 @@ class OpenRouterProvider(
         )
     }
 
+    /** Isolated handoff/probe route: one free text request, no paid or configured failover. */
+    suspend fun sendSingleFreeText(apiKey: String, request: AiRequest): AiResult<AiResponse> = withContext(Dispatchers.IO) {
+        val cleanKey = apiKey.trim()
+        val model = request.model
+        val configured = fallbackManager.entries.value.firstOrNull { it.id == model }
+        if (cleanKey.isBlank() || !isFreeTextRoute(model) || request.history.isNotEmpty() ||
+            request.imageBase64 != null || configured?.enabled == false ||
+            (configured?.cooldownUntilMillis ?: 0L) > System.currentTimeMillis()) {
+            return@withContext AiResult.Failure(400, "مسیر رایگان تک‌مدلی مجاز یا آماده نیست.", "Single free text route unavailable or not authorized.")
+        }
+        val result = callSingleModel(cleanKey, model, request)
+        when (result) {
+            is AiResult.Success -> fallbackManager.markSuccess(model)
+            is AiResult.Failure -> if (shouldRotateToNextModel(result.code)) fallbackManager.markFailed(model, result.code, result.messageEn)
+        }
+        result
+    }
+
     private fun callSingleModel(
         cleanKey: String,
         modelId: String,
@@ -276,6 +294,8 @@ class OpenRouterProvider(
     }
 
     companion object {
+        fun isFreeTextRoute(modelId: String): Boolean = modelId == "openrouter/free" ||
+            (modelId.length in 8..180 && Regex("[A-Za-z0-9._-]+/[A-Za-z0-9._-]+:free").matches(modelId))
         private const val BASE_URL = "https://openrouter.ai/api/v1"
         private const val CHAT_COMPLETIONS_URL = "$BASE_URL/chat/completions"
         private const val MODELS_URL = "$BASE_URL/models"
