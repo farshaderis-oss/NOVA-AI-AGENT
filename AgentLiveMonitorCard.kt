@@ -589,6 +589,11 @@ fun NovaFloatingActivityPanel(
     backdrop: NovaGlassBackdrop? = null
 ) {
     val page = verifiedPreviewUrl(monitor)
+    val visualPreview = monitor.previewImage != null || !monitor.previewHtml.isNullOrBlank()
+    val compactStatus = !visualPreview && monitor.events.isEmpty()
+    // Capsule for status, broad rounded drop for event text, wider glass frame for visuals.
+    val contour = if (visualPreview) 25.dp else if (compactStatus) 42.dp else 36.dp
+    val monitorWidth = if (compactStatus) 208.dp else 236.dp
     val latestOnDetails by rememberUpdatedState(onDetails)
     // The mini monitor samples only the chat lane beneath it, never itself.
     val base = MaterialTheme.colorScheme.background
@@ -604,7 +609,7 @@ fun NovaFloatingActivityPanel(
     // Only the actual preview and its small arrow have a surface/input target.
     // The rest of the overlay is transparent to the scrollable chat underneath.
     Column(
-        modifier = modifier.widthIn(max = 236.dp).fillMaxWidth(),
+        modifier = modifier.widthIn(max = monitorWidth).fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         AnimatedVisibility(
@@ -614,10 +619,10 @@ fun NovaFloatingActivityPanel(
             exit = fadeOut(tween(180)) + shrinkVertically(animationSpec = tween(240), shrinkTowards = Alignment.Top) +
                 scaleOut(targetScale = 0.92f, transformOrigin = TransformOrigin(0.5f, 0f), animationSpec = tween(240))
         ) {
-            val lens = if (backdrop != null) Modifier.novaGlassLens(backdrop, 26.dp, previewExpanded, backdropBase = lensBase)
-                else Modifier.background(lensBase.copy(alpha = 0.72f), RoundedCornerShape(26.dp))
+            val lens = if (backdrop != null) Modifier.novaGlassLens(backdrop, contour, previewExpanded, backdropBase = lensBase)
+                else Modifier.background(lensBase.copy(alpha = 0.72f), RoundedCornerShape(contour))
             Surface(
-                modifier = Modifier.fillMaxWidth().then(lens).novaLiquidGlass(26.dp, panel = true).clickable(enabled = page != null,
+                modifier = Modifier.fillMaxWidth().then(lens).novaLiquidGlass(contour, panel = true).clickable(enabled = page != null,
                     onClickLabel = if (isFa) "باز کردن صفحه دریافت‌شده" else "Open retrieved page"
                 ) { page?.let(onOpenPage) }.pointerInput(page) {
                     var distance = 0f
@@ -634,12 +639,12 @@ fun NovaFloatingActivityPanel(
                         }
                     )
                 },
-                shape = RoundedCornerShape(26.dp),
+                shape = RoundedCornerShape(contour),
                 color = Color.Transparent,
                 contentColor = MaterialTheme.colorScheme.onSurface
             ) {
                 Column(
-                    Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    Modifier.padding(horizontal = if (visualPreview) 10.dp else 15.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
