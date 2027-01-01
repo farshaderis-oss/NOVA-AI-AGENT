@@ -62,6 +62,9 @@ jobs:
           mkdir -p app/src/main/res/drawable
           mkdir -p app/src/main/res/xml
           mkdir -p app/src/test/java/com/example/novaaiagent
+          # Room needs committed schema history as its input; generated files stay in app/.
+          mkdir -p app/schemas
+          cp -a schemas/. app/schemas/
 
           [ -f root_build.gradle.kts ] && cp root_build.gradle.kts build.gradle.kts
           [ -f app_build.gradle.kts ] && cp app_build.gradle.kts app/build.gradle.kts
@@ -214,14 +217,26 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          schema=app/schemas/com.example.novaaiagent.data.local.NovaDatabase/4.json
-          test -s "$schema"
-          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["database"]["version"] == 4 and len(d["database"]["entities"]) == 7' "$schema"
-          # This is generated schema metadata, not user database contents.
-          echo "NOVA_ROOM_SCHEMA_START"
-          cat "$schema"
-          echo
-          echo "NOVA_ROOM_SCHEMA_END"
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def schemas(root):
+              return {str(p.relative_to(root)): json.loads(p.read_text(encoding="utf-8"))
+                      for p in root.rglob("*.json")}
+
+          baseline = schemas(Path("schemas"))
+          generated = schemas(Path("app/schemas"))
+          if not baseline:
+              raise SystemExit("No committed Room schema baseline.")
+          if baseline != generated:
+              changed = [p for p in sorted(set(baseline) | set(generated))
+                         if baseline.get(p) != generated.get(p)]
+              raise SystemExit("Room schema drift: " + ", ".join(changed) +
+                               ". Review migration and commit compiler-generated schema.")
+          print("Room schema matches committed baseline:", ", ".join(sorted(generated)))
+          PY
+          find app/schemas -name '*.json' -type f -exec sha256sum {} +
       - name: Upload generated Room schema
         uses: actions/upload-artifact@v4
         with:
