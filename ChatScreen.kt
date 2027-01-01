@@ -992,7 +992,9 @@ fun ChatScreen(
                                 LocalInferenceProvider.hasSetupNotice(message.text)
                             ) {
                                 Column(
-                                    modifier = Modifier.fillMaxWidth().padding(start = 44.dp),
+                                    modifier = Modifier.fillMaxWidth().absolutePadding(
+                                        left = if (isFa) 44.dp else 0.dp,
+                                        right = if (isFa) 0.dp else 44.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     DirectModelControls(
@@ -1670,6 +1672,9 @@ fun ChatScreen(
     )
 }
 
+/** Physical bubble side follows the app language, independent of the system layout direction. */
+internal fun novaChatMessageOnRight(isFa: Boolean, isUser: Boolean): Boolean = isFa == isUser
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatBubble(
@@ -1681,70 +1686,77 @@ private fun ChatBubble(
 ) {
     val seed = message.id.hashCode()
     val colors = MaterialTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start,
-        verticalAlignment = Alignment.Top
-    ) {
-        if (!message.isUser) {
-            Surface(color = colors.primaryContainer, shape = RoundedCornerShape(12.dp)) {
-                Icon(Icons.Rounded.AutoAwesome, contentDescription = "NOVA", tint = colors.primary,
-                    modifier = Modifier.padding(7.dp).size(18.dp))
-            }
-            Spacer(Modifier.width(10.dp))
-        }
-        // Message and metadata each measure their actual contents, not the entire chat width.
-        Column(
-            modifier = Modifier.widthIn(max = 720.dp)
-                .combinedClickable(onClick = {}, onLongClick = onLongClick),
-            horizontalAlignment = if (message.isUser) Alignment.End else Alignment.Start,
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+    val onRight = novaChatMessageOnRight(isFa, message.isUser)
+    val messageDirection = if (isFa) LayoutDirection.Rtl else LayoutDirection.Ltr
+    // Reverse only row placement; the text and metadata retain their normal writing direction.
+    CompositionLocalProvider(LocalLayoutDirection provides if (isFa) LayoutDirection.Ltr else LayoutDirection.Rtl) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = if (message.isUser) Arrangement.End else Arrangement.Start,
+            verticalAlignment = Alignment.Top
         ) {
-            Column(
-                Modifier.novaLivingWater(waterMotion, seed = seed, accent = message.isUser)
-                    .padding(horizontal = 17.dp, vertical = 13.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                message.replyToPreview?.takeIf { it.isNotBlank() }?.let { preview ->
-                    Row(
-                        Modifier.novaLivingWater(waterMotion, seed = seed + 17, contrast = true)
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+            if (!message.isUser) {
+                Surface(color = colors.primaryContainer, shape = RoundedCornerShape(12.dp)) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = "NOVA", tint = colors.primary,
+                        modifier = Modifier.padding(7.dp).size(18.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+            }
+            // Message and metadata each measure their actual contents, not the entire chat width.
+            CompositionLocalProvider(LocalLayoutDirection provides messageDirection) {
+                Column(
+                    modifier = Modifier.widthIn(max = 720.dp)
+                        .combinedClickable(onClick = {}, onLongClick = onLongClick),
+                    horizontalAlignment = if (onRight) AbsoluteAlignment.Right else AbsoluteAlignment.Left,
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Column(
+                        Modifier.novaLivingWater(waterMotion, seed = seed, accent = message.isUser)
+                            .padding(horizontal = 17.dp, vertical = 13.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.Reply, if (isFa) "پاسخ به" else "Replying to",
+                        message.replyToPreview?.takeIf { it.isNotBlank() }?.let { preview ->
+                            Row(
+                                Modifier.novaLivingWater(waterMotion, seed = seed + 17, contrast = true)
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.Reply, if (isFa) "پاسخ به" else "Replying to",
+                                    tint = colors.primary, modifier = Modifier.size(14.dp))
+                                Text(preview, style = MaterialTheme.typography.labelSmall,
+                                    color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        message.attachmentLabel?.let {
+                            Text(it, style = MaterialTheme.typography.labelMedium, color = colors.primary)
+                        }
+                        if (message.isUser) {
+                            Text(message.text, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
+                        } else {
+                            MarkdownMessageText(markdown = message.text, textColor = colors.onSurface)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.novaLivingWater(waterMotion, seed = seed + 41)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!message.isUser && !message.modelUsed.isNullOrBlank()) {
+                            val failoverTag = if (message.failoverAttempts > 0) " • ↻${message.failoverAttempts}" else ""
+                            Text("${message.modelUsed}$failoverTag",
+                                style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 145.dp))
+                        }
+                        if (isSpeaking) Icon(Icons.Rounded.VolumeUp, if (isFa) "در حال پخش" else "Speaking",
                             tint = colors.primary, modifier = Modifier.size(14.dp))
-                        Text(preview, style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        MessageFeedback.fromStorage(message.feedback)?.let { fb ->
+                            Text(if (fb == MessageFeedback.UP) "👍" else "👎", style = MaterialTheme.typography.labelSmall)
+                        }
+                        Text(message.timestampLabel, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                     }
                 }
-                message.attachmentLabel?.let {
-                    Text(it, style = MaterialTheme.typography.labelMedium, color = colors.primary)
-                }
-                if (message.isUser) {
-                    Text(message.text, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
-                } else {
-                    MarkdownMessageText(markdown = message.text, textColor = colors.onSurface)
-                }
-            }
-            Row(
-                modifier = Modifier.novaLivingWater(waterMotion, seed = seed + 41)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (!message.isUser && !message.modelUsed.isNullOrBlank()) {
-                    val failoverTag = if (message.failoverAttempts > 0) " • ↻${message.failoverAttempts}" else ""
-                    Text("${message.modelUsed}$failoverTag",
-                        style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 145.dp))
-                }
-                if (isSpeaking) Icon(Icons.Rounded.VolumeUp, if (isFa) "در حال پخش" else "Speaking",
-                    tint = colors.primary, modifier = Modifier.size(14.dp))
-                MessageFeedback.fromStorage(message.feedback)?.let { fb ->
-                    Text(if (fb == MessageFeedback.UP) "👍" else "👎", style = MaterialTheme.typography.labelSmall)
-                }
-                Text(message.timestampLabel, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
         }
     }

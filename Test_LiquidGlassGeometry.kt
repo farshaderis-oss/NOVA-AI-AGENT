@@ -9,6 +9,7 @@ import com.example.novaaiagent.feature.chat.NovaConversationFilter
 import com.example.novaaiagent.domain.model.ConversationSummary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import com.example.novaaiagent.feature.chat.novaChatMessageOnRight
 import org.junit.Test
 
 class Test_LiquidGlassGeometry {
@@ -75,5 +76,11 @@ class Test_LiquidGlassGeometry {
         assertEquals(emptyList<String>(), novaDrawerFilterConversations(
             records, "ناموجود", NovaConversationFilter.RECENT
         ).map { it.id })
+    }
+    @Test fun chatBubblesReversePhysicalSidesWithAppLanguage() {
+        assertEquals(true, novaChatMessageOnRight(isFa = true, isUser = true))
+        assertEquals(false, novaChatMessageOnRight(isFa = true, isUser = false))
+        assertEquals(false, novaChatMessageOnRight(isFa = false, isUser = true))
+        assertEquals(true, novaChatMessageOnRight(isFa = false, isUser = false))
     }
 }
