@@ -586,7 +586,8 @@ fun NovaFloatingActivityPanel(
     previewHeight: Dp = 118.dp,
     processingMessage: Boolean = false,
     onOpenPage: (String) -> Unit = {},
-    backdrop: NovaGlassBackdrop? = null
+    backdrop: NovaGlassBackdrop? = null,
+    statusWaterSurface: Modifier? = null
 ) {
     val page = verifiedPreviewUrl(monitor)
     val visualPreview = monitor.previewImage != null || !monitor.previewHtml.isNullOrBlank()
@@ -621,8 +622,13 @@ fun NovaFloatingActivityPanel(
         ) {
             val lens = if (backdrop != null) Modifier.novaGlassLens(backdrop, contour, previewExpanded, backdropBase = lensBase)
                 else Modifier.background(lensBase.copy(alpha = 0.72f), RoundedCornerShape(contour))
+            // Only the text/activity monitor uses the water material; web/image previews
+            // retain their existing glass lens and image clipping.
+            val statusWater = statusWaterSurface != null && !visualPreview
+            val material = if (statusWater) requireNotNull(statusWaterSurface)
+                else lens.novaLiquidGlass(contour, panel = true)
             Surface(
-                modifier = Modifier.fillMaxWidth().then(lens).novaLiquidGlass(contour, panel = true).clickable(enabled = page != null,
+                modifier = Modifier.fillMaxWidth().then(material).clickable(enabled = page != null,
                     onClickLabel = if (isFa) "باز کردن صفحه دریافت‌شده" else "Open retrieved page"
                 ) { page?.let(onOpenPage) }.pointerInput(page) {
                     var distance = 0f
@@ -717,7 +723,8 @@ fun NovaFloatingActivityPanel(
                                     if (isFa) "آماده‌ام. با شروع گفتگو یا کار، مراحل را اینجا می‌بینی."
                                     else "Ready. Chat and task progress will appear here."
                                 },
-                                modifier = Modifier.fillMaxWidth().novaLiquidGlass(14.dp)
+                                modifier = Modifier.fillMaxWidth()
+                                    .then(if (statusWater) Modifier else Modifier.novaLiquidGlass(14.dp))
                                     .padding(horizontal = 8.dp, vertical = 5.dp),
                                 style = MaterialTheme.typography.bodySmall,
                                 maxLines = if (previewHeight < 110.dp) 2 else 4,

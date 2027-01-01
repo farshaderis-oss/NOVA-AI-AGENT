@@ -764,7 +764,8 @@ fun DirectModelControls(
     spec: DirectModelSpec,
     isFa: Boolean,
     allowDelete: Boolean,
-    compact: Boolean = false
+    compact: Boolean = false,
+    downloadWaterSurface: Modifier? = null
 ) {
     val download by stateHolder.modelDownloadState.collectAsStateWithLifecycle()
     val running by stateHolder.modelDownloadRunning.collectAsStateWithLifecycle()
@@ -839,18 +840,31 @@ fun DirectModelControls(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            Button(
-                onClick = downloadWithStorage,
-                enabled = !running && !storageBusy && !status.isBusy && status.isArm64Supported,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(if (savedBytes > 0L) {
-                    if (isFa) "ادامهٔ دانلود" else "Resume download"
-                } else {
-                    if (backupFolder != null) {
-                        if (isFa) "بازیابی یا دانلود ${spec.name}" else "Restore or download ${spec.name}"
-                    } else if (isFa) "دانلود ${spec.name} • ${spec.sizeLabel}" else "Download ${spec.name} • ${spec.sizeLabel}"
-                })
+            val downloadEnabled = !running && !storageBusy && !status.isBusy && status.isArm64Supported
+            val downloadLabel = if (savedBytes > 0L) {
+                if (isFa) "ادامهٔ دانلود" else "Resume download"
+            } else if (backupFolder != null) {
+                if (isFa) "بازیابی یا دانلود ${spec.name}" else "Restore or download ${spec.name}"
+            } else if (isFa) "دانلود ${spec.name} • ${spec.sizeLabel}" else "Download ${spec.name} • ${spec.sizeLabel}"
+            if (downloadWaterSurface != null) {
+                // Chat-only skin. Keep the native button, semantics and original permission/download action.
+                androidx.compose.material3.Button(
+                    onClick = downloadWithStorage,
+                    enabled = downloadEnabled,
+                    modifier = Modifier.fillMaxWidth().then(downloadWaterSurface),
+                    shape = RoundedCornerShape(26.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = androidx.compose.ui.graphics.Color.Transparent,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        disabledContainerColor = androidx.compose.ui.graphics.Color.Transparent,
+                        disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                    ),
+                    elevation = null,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 24.dp, vertical = 16.dp)
+                ) { Text(downloadLabel) }
+            } else {
+                Button(onClick = downloadWithStorage, enabled = downloadEnabled,
+                    modifier = Modifier.fillMaxWidth()) { Text(downloadLabel) }
             }
             if (backupFolder == null && !running && !compact) Text(
                 if (isFa) "با اولین دانلود، مجوز پوشه پیش‌فرض نوا درخواست می‌شود." else "First download requests access to the default NOVA folder.",

@@ -950,7 +950,8 @@ fun ChatScreen(
                                         stateHolder = stateHolder,
                                         spec = requireNotNull(DirectModelCatalog.find(DirectModelCatalog.RECOMMENDED_ID)),
                                         isFa = isFa,
-                                        allowDelete = false
+                                        allowDelete = false,
+                                        downloadWaterSurface = Modifier.novaLivingWater(waterMotion, seed = 307)
                                     )
                                     TextButton(onClick = onOpenLocalModels, modifier = Modifier.fillMaxWidth()) {
                                         Text(if (isFa) "مدل‌های آفلاین دیگر" else "Other offline models")
@@ -974,6 +975,7 @@ fun ChatScreen(
                         processingMessage = isSending && !showAgent,
                         onOpenPage = onOpenReportWeb,
                         backdrop = monitorGlassBackdrop,
+                        statusWaterSurface = Modifier.novaLivingWater(waterMotion, seed = 311),
                         onToggle = {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             showLivePreview = !showLivePreview
@@ -1142,12 +1144,17 @@ fun ChatScreen(
                 NovaGlassDropTrail((reveal / NOVA_DRAWER_COMPACT).coerceIn(0f, 1f), Modifier.align(Alignment.TopStart)
                     .padding(start = 16.dp, top = (topGap - 18.dp).coerceAtLeast(0.dp)))
                 if (width > 0.dp && panelHeight > 0.dp) {
+                    // The marked compact rail gets the same water material as chat.
+                    // The expanded navigation drawer retains its original optical lens.
+                    val compactRail = labelAlpha < 0.9f
+                    val drawerMaterial = if (compactRail) Modifier.novaLivingWater(waterMotion, seed = 317)
+                        else Modifier.novaGlassLens(glassBackdrop, radius, drawerMoving,
+                            settled = drawerDrag == null && kotlin.math.abs(reveal - drawerTarget) < 0.005f)
+                            .novaLiquidGlass(radius, panel = true)
                     Column(
                         modifier = Modifier.align(Alignment.TopStart).padding(start = 10.dp, top = topGap)
                             .width(width).height(panelHeight)
-                            .novaGlassLens(glassBackdrop, radius, drawerMoving,
-                                settled = drawerDrag == null && kotlin.math.abs(reveal - drawerTarget) < 0.005f)
-                            .novaLiquidGlass(radius, panel = true)
+                            .then(drawerMaterial)
                             .semantics {
                                 paneTitle = panelTitle
                                 customActions = listOf(
@@ -1226,7 +1233,8 @@ fun ChatScreen(
                             }
                         } else {
                             IconButton(onClick = { openDrawerPage("main"); drawerSearch = true }) {
-                                Icon(Icons.Rounded.Search, if (isFa) "جستجوی گفتگوها" else "Search chats")
+                                Icon(Icons.Rounded.Search, if (isFa) "جستجوی گفتگوها" else "Search chats",
+                                    tint = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                         Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll)) {
@@ -1411,10 +1419,12 @@ fun ChatScreen(
                             }
                         } else {
                             IconButton(onClick = { closeDrawer(); onOpenSettings() }) {
-                                Icon(Icons.Rounded.Settings, if (isFa) "تنظیمات" else "Settings")
+                                Icon(Icons.Rounded.Settings, if (isFa) "تنظیمات" else "Settings",
+                                    tint = MaterialTheme.colorScheme.onSurface)
                             }
                             IconButton(onClick = { stateHolder.startNewConversation(); closeDrawer() }) {
-                                Icon(Icons.Rounded.Add, if (isFa) "چت جدید" else "New chat")
+                                Icon(Icons.Rounded.Add, if (isFa) "چت جدید" else "New chat",
+                                    tint = MaterialTheme.colorScheme.onSurface)
                             }
                         }
                     }
