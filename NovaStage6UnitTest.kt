@@ -11,6 +11,8 @@ import com.example.novaaiagent.agent.PolicyDecision
 import com.example.novaaiagent.agent.RiskPolicyEngine
 import com.example.novaaiagent.domain.model.RiskLevel
 import org.junit.Assert.*
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import org.junit.Test
 import com.example.novaaiagent.feature.localmodels.matchesBundle
 
@@ -281,5 +283,27 @@ class AdaptiveFailoverRegressionTest {
         assertEquals("First verified result.\nSecond result.", result.data.text)
         assertEquals(7, result.data.usage.totalTokens)
         assertFalse(result.data.incomplete)
+    }
+}
+
+
+class ProviderGlassPaletteTest {
+    private fun contrast(a: Color, b: Color): Float {
+        val x = a.luminance()
+        val y = b.luminance()
+        return (maxOf(x, y) + 0.05f) / (minOf(x, y) + 0.05f)
+    }
+
+    @Test fun lightAndDarkProviderGlassTextColorsMeetContrastTarget() {
+        listOf(false, true).forEach { dark ->
+            val p = com.example.novaaiagent.feature.providers.providerGlassPalette(dark)
+            listOf(p.base, p.field).forEach { surface ->
+                listOf(p.ink, p.muted, p.accent, p.success).forEach { text ->
+                    assertTrue("Provider sheet text contrast", contrast(text, surface) >= 4.5f)
+                }
+                assertTrue("Provider field outline contrast", contrast(p.outline, surface) >= 3f)
+            }
+            assertTrue("Blue-tinted, not white", p.base.blue > p.base.red)
+        }
     }
 }

@@ -2,9 +2,11 @@ package com.example.novaaiagent.feature.providers
 
 import com.example.novaaiagent.ui.components.novaWaterPanel
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,6 +35,7 @@ import androidx.compose.material3.Icon
 import com.example.novaaiagent.ui.components.NovaGlassIconButton as IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
 import com.example.novaaiagent.ui.components.NovaGlassOutlinedButton as OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import com.example.novaaiagent.ui.components.NovaGlassScaffold as Scaffold
@@ -49,9 +52,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.novaaiagent.core.ai.ProviderAuthKind
 import com.example.novaaiagent.core.ai.OpenRouterModelCatalog
@@ -254,22 +261,7 @@ fun ProvidersScreen(
         val openRouterRouteAllowed = modelInput.trim() !in disabledOpenRouterModels &&
             (modelInput.trim() != "openrouter/free" || disabledOpenRouterModels.none { it != "openrouter/free" })
 
-        ModalBottomSheet(
-            modifier = Modifier.novaWaterPanel(seed = 32, contrast = true),
-            containerColor = if (isOpenRouter) MaterialTheme.colorScheme.surface else androidx.compose.ui.graphics.Color.Transparent,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = if (isOpenRouter) 0.38f else 0.12f),
-            onDismissRequest = { selectedEntry = null },
-            sheetState = sheetState
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .then(if (isOpenRouter) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+        ProviderGlassSheet(onDismissRequest = { selectedEntry = null }, sheetState = sheetState) {
                 Text(
                     text = entry.displayName,
                     style = MaterialTheme.typography.headlineSmall,
@@ -337,7 +329,7 @@ fun ProvidersScreen(
                                 val routeAllowed = enabled && (model != "openrouter/free" || disabledOpenRouterModels.none { it != "openrouter/free" })
                                 Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f).clickable(enabled = providerEnabled && routeAllowed) { modelInput = model }.padding(vertical = 6.dp)) {
-                                        Text(if (model == modelInput) "✓  $model" else model, style = MaterialTheme.typography.bodyMedium, color = if (model == modelInput) NovaGreen else MaterialTheme.colorScheme.onSurface)
+                                        Text(if (model == modelInput) "✓  $model" else model, style = MaterialTheme.typography.bodyMedium, color = if (model == modelInput) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface)
                                         Text(when {
                                             !enabled -> if (isFa) "غیرفعال" else "Disabled"
                                             !routeAllowed -> if (isFa) "محدود با توجه به مدل‌های مستثنا" else "Restricted by exclusions"
@@ -373,7 +365,7 @@ fun ProvidersScreen(
                             ) {
                                 Text(
                                     text = if (model == modelInput) "✓  $model" else model,
-                                    color = if (model == modelInput) NovaGreen else MaterialTheme.colorScheme.onSurface
+                                    color = if (model == modelInput) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
@@ -447,7 +439,7 @@ fun ProvidersScreen(
                 Text(
                     text = if (isOpenRouter && !providerEnabled) { if (isFa) "سرویس غیرفعال است" else "Provider disabled" } else liveStatusLabel,
                     style = MaterialTheme.typography.labelLarge,
-                    color = if (liveStatus == ProviderConnectionStatus.CONNECTED) NovaGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (liveStatus == ProviderConnectionStatus.CONNECTED) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (connectionMessage.isNotBlank() && (showFeedback || settings.aiProvider == entry.id)) {
                     Text(
@@ -459,7 +451,8 @@ fun ProvidersScreen(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     OutlinedButton(
                         onClick = {
@@ -476,9 +469,9 @@ fun ProvidersScreen(
                             }
                         },
                         enabled = !isOpenRouter || (providerEnabled && modelFetchInProgress == null),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).heightIn(min = 56.dp)
                     ) {
-                        Text(if (isFa) "تست اتصال" else "Test", color = if (isOpenRouter) MaterialTheme.colorScheme.onSurface else androidx.compose.material3.LocalContentColor.current)
+                        ProviderActionLabel(if (isFa) "تست اتصال" else "Test")
                     }
                     Button(
                         onClick = {
@@ -491,12 +484,11 @@ fun ProvidersScreen(
                             )) selectedEntry = null
                         },
                         enabled = !isOpenRouter || (providerEnabled && openRouterRouteAllowed && modelInput.isNotBlank() && modelFetchInProgress == null),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).heightIn(min = 56.dp)
                     ) {
-                        Text(if (isFa) "ذخیره و فعال‌سازی" else "Save & Use", color = if (isOpenRouter) MaterialTheme.colorScheme.onSurface else androidx.compose.material3.LocalContentColor.current)
+                        ProviderActionLabel(if (isFa) "ذخیره و فعال‌سازی" else "Save & Use")
                     }
                 }
-            }
         }
     }
 
@@ -508,20 +500,7 @@ fun ProvidersScreen(
         var showCustomFeedback by remember { mutableStateOf(false) }
         var customModelSearch by remember { mutableStateOf("") }
 
-        ModalBottomSheet(
-            modifier = Modifier.novaWaterPanel(seed = 32, contrast = true),
-            containerColor = androidx.compose.ui.graphics.Color.Transparent,
-            scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.12f),
-            onDismissRequest = { showAddCustom = false },
-            sheetState = sheetState
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+        ProviderGlassSheet(onDismissRequest = { showAddCustom = false }, sheetState = sheetState) {
                 Text(
                     text = if (isFa) "افزودن ارائه‌دهنده سفارشی" else "Add Custom Provider",
                     style = MaterialTheme.typography.headlineSmall,
@@ -570,7 +549,7 @@ fun ProvidersScreen(
                     ) {
                         matchingModels.forEach { model ->
                             TextButton(onClick = { customModel = model }, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (model == customModel) "✓  $model" else model)
+                                Text(if (model == customModel) "✓  $model" else model, color = if (model == customModel) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface)
                             }
                         }
                         if (matchingModels.isEmpty()) {
@@ -607,10 +586,77 @@ fun ProvidersScreen(
                             apiKey = customKey.trim()
                         )) showAddCustom = false
                     }) {
-                        Text(if (isFa) "ذخیره و فعال‌سازی" else "Save & Use")
+                        ProviderActionLabel(if (isFa) "ذخیره و فعال‌سازی" else "Save & Use")
                     }
                 }
-            }
         }
     }
+}
+
+
+/** A scoped palette: other NOVA screens and appearance settings stay unchanged. */
+internal data class ProviderGlassPalette(
+    val base: Color, val field: Color, val ink: Color, val muted: Color,
+    val accent: Color, val outline: Color, val success: Color
+)
+internal fun providerGlassPalette(dark: Boolean): ProviderGlassPalette = if (dark) {
+    ProviderGlassPalette(Color(0xFF25364C), Color(0xFF314760), Color(0xFFEAF1FC),
+        Color(0xFFC1D1E4), Color(0xFFC2C8FF), Color(0xFF869EBB), Color(0xFFA1E7C1))
+} else {
+    ProviderGlassPalette(Color(0xFFD6E5F7), Color(0xFFC7DBF2), Color(0xFF20334D),
+        Color(0xFF43556D), Color(0xFF5147A0), Color(0xFF607999), Color(0xFF135B3C))
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProviderGlassSheet(
+    onDismissRequest: () -> Unit,
+    sheetState: SheetState,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val parent = MaterialTheme.colorScheme
+    val type = MaterialTheme.typography
+    val dark = parent.background.luminance() < 0.35f
+    val palette = providerGlassPalette(dark)
+    val sheetColors = parent.copy(
+        surface = palette.base, surfaceVariant = palette.field,
+        onSurface = palette.ink, onSurfaceVariant = palette.muted,
+        primary = palette.accent, tertiary = palette.success,
+        outline = palette.outline, outlineVariant = palette.outline.copy(alpha = 0.55f)
+    )
+    val sheetType = type.copy(
+        headlineSmall = type.headlineSmall.copy(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.SemiBold),
+        bodySmall = type.bodySmall.copy(fontSize = 13.sp, lineHeight = 19.sp),
+        labelLarge = type.labelLarge.copy(fontSize = 13.sp, lineHeight = 19.sp, fontWeight = FontWeight.Medium)
+    )
+    val shape = RoundedCornerShape(28.dp)
+    MaterialTheme(colorScheme = sheetColors, typography = sheetType) {
+        // Put the tinted frost UNDER the existing optical renderer, not a solid white
+        // Material Surface over it. A nearly opaque backing suppresses page-text ghosting.
+        ModalBottomSheet(
+            modifier = Modifier.background(palette.base.copy(alpha = 0.98f), shape)
+                .novaWaterPanel(seed = 32, contrast = true),
+            shape = shape,
+            containerColor = Color.Transparent,
+            contentColor = palette.ink,
+            tonalElevation = 0.dp,
+            scrimColor = parent.scrim.copy(alpha = 0.34f),
+            onDismissRequest = onDismissRequest,
+            sheetState = sheetState
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProviderActionLabel(label: String) {
+    Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
 }
