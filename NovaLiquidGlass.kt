@@ -42,7 +42,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -74,13 +73,13 @@ fun Modifier.novaLiquidGlass(radius: Dp = 24.dp, panel: Boolean = false, accent:
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < 0.35f
     // A clear body with a specular meniscus, not stacked white bands.
-    val fill = colors.surface.copy(alpha = if (panel) (if (dark) 0.22f else 0.10f) else 0.075f)
+    val fill = colors.surface.copy(alpha = if (panel) (if (dark) 0.18f else 0.13f) else 0.075f)
     val gleam = Color.White.copy(alpha = if (dark) 0.83f else 0.98f)
     val rim = if (dark) Color(0xFF92B6F0) else Color(0xFF789BC7)
     val tint = colors.primary.copy(alpha = if (accent) 0.11f else 0.018f)
     val shape = RoundedCornerShape(radius)
     return this
-        .then(if (panel) Modifier.shadow(7.dp, shape, clip = false) else Modifier)
+        .then(if (panel) Modifier.novaGlassHalo(radius, dark) else Modifier)
         .clip(shape)
         .drawWithCache {
             val r = radius.toPx().coerceAtMost(size.minDimension / 2f)
@@ -91,10 +90,10 @@ fun Modifier.novaLiquidGlass(radius: Dp = 24.dp, panel: Boolean = false, accent:
                 0.78f to rim.copy(alpha = 0.52f), 1f to gleam.copy(alpha = 0.91f)
             )
             val softTint = Brush.linearGradient(listOf(tint, Color.Transparent, tint.copy(alpha = 0.035f)))
-            val thickness = (if (panel) 1.4.dp else 1.05.dp).toPx()
+            val thickness = (if (panel) 1.1.dp else 0.85.dp).toPx()
             val inset = thickness * 0.5f
             val inner = Brush.linearGradient(listOf(gleam.copy(alpha = 0.64f), Color.Transparent, rim.copy(alpha = 0.48f)))
-            val depth = Brush.verticalGradient(listOf(gleam.copy(alpha = 0.55f), Color.Transparent, Color.Transparent, rim.copy(alpha = 0.32f)))
+            val depth = Brush.verticalGradient(listOf(gleam.copy(alpha = 0.38f), Color.Transparent, Color.Transparent, rim.copy(alpha = 0.19f)))
             val specular = Brush.radialGradient(
                 colors = listOf(gleam.copy(alpha = if (panel) 0.22f else 0.12f), Color.Transparent),
                 center = Offset(size.width * 0.14f, 0f), radius = (size.minDimension * 0.45f).coerceAtLeast(1f)
@@ -112,7 +111,7 @@ fun Modifier.novaLiquidGlass(radius: Dp = 24.dp, panel: Boolean = false, accent:
                 // A broad, soft optical bevel at the edge; never paint across the labels.
                 val innerInset = thickness + 0.8.dp.toPx()
                 if (panel && size.minDimension > innerInset * 2f) {
-                    val depthWidth = 5.dp.toPx()
+                    val depthWidth = 2.0.dp.toPx()
                     if (size.minDimension > depthWidth * 2f) {
                         drawRoundRect(depth, topLeft = Offset(depthWidth * 0.5f, depthWidth * 0.5f),
                             size = Size(size.width - depthWidth, size.height - depthWidth),
@@ -121,10 +120,37 @@ fun Modifier.novaLiquidGlass(radius: Dp = 24.dp, panel: Boolean = false, accent:
                     }
                     drawRoundRect(inner, topLeft = Offset(innerInset, innerInset),
                         size = Size(size.width - innerInset * 2f, size.height - innerInset * 2f),
-                        cornerRadius = CornerRadius((r - innerInset).coerceAtLeast(0f)), style = Stroke(0.75.dp.toPx()))
+                        cornerRadius = CornerRadius((r - innerInset).coerceAtLeast(0f)), style = Stroke(0.55.dp.toPx()))
                 }
             }
         }
+}
+
+/**
+ * A soft, outside-only-looking colored halo instead of an Android elevation shadow.
+ * Elevation shadows show through semi-transparent panels and the nested lens,
+ * making a thick gray frame around the unoccluded center on some devices.
+ * Thin expanded rounded contours keep the center clear without an offscreen layer.
+ */
+private fun Modifier.novaGlassHalo(radius: Dp, dark: Boolean): Modifier = drawWithCache {
+    val tint = if (dark) Color(0xFF10182C) else Color(0xFF597CAA)
+    val r = radius.toPx().coerceAtMost(size.minDimension / 2f)
+    val unit = 1.dp.toPx()
+    onDrawWithContent {
+        if (size.minDimension > 0f) {
+            for (i in 3 downTo 1) {
+                val spread = i * unit
+                drawRoundRect(
+                    color = tint.copy(alpha = (if (dark) 0.04f else 0.025f) * (4 - i)),
+                    topLeft = Offset(-spread, -spread + 1.3f * unit),
+                    size = Size(size.width + spread * 2f, size.height + spread * 2f),
+                    cornerRadius = CornerRadius(r + spread),
+                    style = Stroke(unit * 1.4f)
+                )
+            }
+        }
+        drawContent()
+    }
 }
 
 /** Regular navigation rows have no individual frame; the pressed row becomes a small glass lens. */
@@ -336,15 +362,15 @@ fun Modifier.novaGlassLens(
     val fallback = backdropBase ?: MaterialTheme.colorScheme.surface
     if (!active || Build.VERSION.SDK_INT < 31) {
         // Prefer a readable glass-like surface to ghosted text on unsupported GPUs.
-        return shadow(7.dp, RoundedCornerShape(radius), clip = false).clip(RoundedCornerShape(radius)).background(fallback.copy(alpha = 0.82f))
+        return clip(RoundedCornerShape(radius)).background(fallback.copy(alpha = 0.88f))
     }
     val lens = rememberGraphicsLayer()
     var origin by remember { mutableStateOf(Offset.Zero) }
-    return shadow(7.dp, RoundedCornerShape(radius), clip = false).clip(RoundedCornerShape(radius)).onGloballyPositioned {
+    return clip(RoundedCornerShape(radius)).onGloballyPositioned {
         origin = it.positionInRoot()
     }.drawWithCache {
         val effect = runCatching {
-            novaOpticalEffect(size.width, size.height, 8.dp.toPx(), 24.dp.toPx(), radius.toPx(), settled)
+            novaOpticalEffect(size.width, size.height, 9.dp.toPx(), 3.dp.toPx(), radius.toPx(), settled)
         }.getOrNull()
         onDrawWithContent {
             // Opaque fallback prevents an unfiltered copy of the chat showing through
@@ -354,12 +380,15 @@ fun Modifier.novaGlassLens(
             if (captured) {
                 val relative = origin - source.origin
                 lens.record {
+                    // Give the optical effect a uniform scene even outside the captured
+                    // chat lane. Transparent pixels must not become a rectangular seam.
+                    drawRect(fallback)
                     translate(-relative.x, -relative.y) { drawLayer(source.layer) }
                 }
                 lens.renderEffect = effect
                 drawLayer(lens)
                 // Veil behind labels only; optical edge still shows the scene refraction.
-                drawRect(fallback.copy(alpha = 0.20f))
+                drawRect(fallback.copy(alpha = 0.30f))
             }
             drawContent()
         }
@@ -399,8 +428,8 @@ private fun novaWaterRefraction(width: Float, height: Float, edge: Float, corner
             float2 pos = clamp(p - bend * 0.78, float2(0.0), limit);
             half4 base = scene.eval(pos);
             if (rim <= 0.01) return base;
-            half4 red = scene.eval(clamp(pos + normal * rim * 1.4, float2(0.0), limit));
-            half4 blue = scene.eval(clamp(pos - normal * rim * 1.4, float2(0.0), limit));
+            half4 red = scene.eval(clamp(pos + normal * rim * 0.35, float2(0.0), limit));
+            half4 blue = scene.eval(clamp(pos - normal * rim * 0.35, float2(0.0), limit));
             return half4(red.r, base.g, blue.b, base.a);
         }
     """.trimIndent())
