@@ -184,6 +184,30 @@ object BridgeProbePolicy {
         if (mode == "pro" || (mode == "auto" && verifiedAdvanced))
             BridgeProbeEngine.TRANSLATE_GEMMA else BridgeProbeEngine.ML_KIT
 
+    /** Short localized diagnostic for explicit on-device test; no private paths or exception text. */
+    fun feedback(result: BridgeProbeResult, fa: Boolean): String {
+        val engine = if (result.engine == BridgeProbeEngine.TRANSLATE_GEMMA) "TranslateGemma" else "ML Kit"
+        val reason = when (result.status) {
+            BridgeProbeStatus.PASSED -> if (fa) "آزمایش هر دو جهت موفق" else "Both directions passed"
+            BridgeProbeStatus.TIMEOUT -> if (fa) "مهلت آزمایش تمام شد" else "Test timed out"
+            BridgeProbeStatus.INVALID_OUTPUT -> if (fa) "خروجی نامعتبر" else "Invalid output"
+            BridgeProbeStatus.ERROR -> when (result.diagnosticCode) {
+                "LOW_MEMORY" -> if (fa) "رم آزاد ناکافی" else "Insufficient free RAM"
+                "MODEL_MISSING", "PACK_MISSING" -> if (fa) "بسته نصب نیست" else "Pack missing"
+                "MODEL_NOT_READY" -> if (fa) "فایل قابل تأیید نیست" else "File not verified"
+                "PACK_CHECK_TIMEOUT" -> if (fa) "مهلت بررسی بسته تمام شد" else "Pack check timed out"
+                "BUSY" -> if (fa) "مترجم مشغول است" else "Translator busy"
+                "UNSUPPORTED" -> if (fa) "دستگاه ناسازگار" else "Unsupported device"
+                "INITIALIZATION_ERROR" -> if (fa) "خطای راه‌اندازی LiteRT-LM" else "LiteRT-LM initialization failed"
+                "NATIVE_ERROR" -> if (fa) "کتابخانه اجرایی در دسترس نیست" else "Native runtime unavailable"
+                else -> if (fa) "خطای اجرا" else "Execution failed"
+            }
+            else -> if (fa) "آزمایش پایان یافت" else "Test ended"
+        }
+        val memory = result.availableMemoryMb?.let { " ($it / 6000 MB)" }.orEmpty()
+        return "$engine: $reason$memory"
+    }
+
     // A test must invoke exactly one engine. Errors never trigger a fallback test.
     suspend fun runSelected(engine: BridgeProbeEngine,
         advanced: suspend () -> BridgeProbeResult,

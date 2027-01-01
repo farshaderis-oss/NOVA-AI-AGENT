@@ -1002,11 +1002,11 @@ class MlKitLanguageBridge(context: Context) {
         if (GemmaTextPack.prefs(appContext).getString("mode", "fast") == "fast") 20_000L else 120_000L
 
     /** The independent test uses only the chosen engine and never downloads. */
-    suspend fun probe(onEngine: (BridgeProbeEngine) -> Unit): BridgeProbeResult {
+    suspend fun probe(fa: Boolean, onEngine: (BridgeProbeEngine) -> Unit): BridgeProbeResult {
         val mode = GemmaTextPack.prefs(appContext).getString("mode", "fast") ?: "fast"
         val engine = BridgeProbePolicy.selectedEngine(mode, GemmaTextPack.available.value)
         onEngine(engine)
-        return try {
+        val result = try {
             BridgeProbePolicy.runSelected(engine, advanced = { GemmaTextRuntime.probe(appContext) },
                 lightweight = {
                     when (installed()) {
@@ -1020,6 +1020,16 @@ class MlKitLanguageBridge(context: Context) {
             BridgeProbeResult(BridgeProbeStatus.ERROR, engine = engine,
                 errorCode = (error as? MlKitException)?.errorCode, diagnosticCode = "RUNTIME_ERROR")
         }
+        // Use a scoped Android message for the explicit test; no storage permission is needed.
+        val feedback = BridgeProbePolicy.feedback(result, fa)
+        GemmaTextPack.activity.value = feedback
+        try {
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(appContext, feedback, android.widget.Toast.LENGTH_LONG).show()
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (error: Exception) { LocalFailurePolicy.report("translator_probe_feedback", error) }
+        return result
     }
 
     private suspend fun fallbackInstalled(): Boolean =

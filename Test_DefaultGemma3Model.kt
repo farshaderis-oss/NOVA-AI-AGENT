@@ -306,3 +306,17 @@ class IndependentTranslatorProbeTest {
         assertEquals(com.example.novaaiagent.core.ai.BridgeProbeEngine.ML_KIT, policy.selectedEngine("auto", false))
     }
 }
+
+class TranslatorProbeFeedbackTest {
+    @Test fun lowMemoryFeedbackNamesActualEngineAndAvailableRam() {
+        val result = com.example.novaaiagent.core.ai.BridgeProbeResult(
+            com.example.novaaiagent.core.ai.BridgeProbeStatus.ERROR,
+            engine = com.example.novaaiagent.core.ai.BridgeProbeEngine.TRANSLATE_GEMMA,
+            diagnosticCode = "LOW_MEMORY", availableMemoryMb = 3500)
+        val message = com.example.novaaiagent.core.ai.BridgeProbePolicy.feedback(result, true)
+        assertTrue(message.contains("TranslateGemma"))
+        assertTrue(message.contains("3500 / 6000 MB"))
+        assertTrue(message.contains("رم آزاد ناکافی"))
+        assertFalse(message.contains("ML Kit"))
+    }
+}

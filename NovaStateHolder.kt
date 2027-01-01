@@ -290,7 +290,7 @@ class NovaStateHolder(
         bridgeDownloadJob = viewModelScope.launch {
             _bridgeProbe.value = BridgeProbeResult(BridgeProbeStatus.RUNNING)
             try {
-                _bridgeProbe.value = bridge.probe { engine ->
+                _bridgeProbe.value = bridge.probe(_settings.value.language == AppLanguage.FA) { engine ->
                     _bridgeProbe.value = BridgeProbeResult(BridgeProbeStatus.RUNNING, engine = engine)
                 }
             } catch (cancelled: CancellationException) {
