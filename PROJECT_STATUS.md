@@ -3,7 +3,7 @@
 - **Package:** `com.example.novaaiagent`
 - **Version:** `0.8.0-Pro` (`versionCode = 10`)
 - **Repository:** `farshaderis-oss/NOVA-AI-AGENT`
-- **Toolchain:** JDK 17, Gradle 8.10.2 (provided by GitHub Actions), AGP 8.8.2, Kotlin 2.1.0, KSP 2.1.0-1.0.29, `compileSdk` / `targetSdk` 35, `minSdk` 26.
+- **Toolchain:** JDK 17, Gradle 8.10.2 (provided by GitHub Actions), AGP 8.8.2, Kotlin 2.2.21, KSP 2.2.21-2.0.4, `compileSdk` / `targetSdk` 35, `minSdk` 26.
 - **Archive layout:** Root-flat source files are intentional. `.github/workflows/android.yml` copies each file into its package/resource path before building the `:app` module.
 
 ## Implemented code paths
@@ -72,3 +72,13 @@
 - Gradle compilation, unit-test execution, lint, APK assembly and SHA-256 generation have **not** been run in this review environment because Gradle and the Android SDK are not installed here.
 - No physical-device test has been performed. RTL/LTR switching is implemented in `MainActivity`; visual regression, TalkBack, font scaling, tablet layouts and HyperOS validation remain device QA tasks.
 - Notification capture UI wiring, resource governor integration, broader provider conformance tests, Room migration tests and architectural decomposition of `NovaStateHolder` remain follow-up work.
+
+
+## Integrated pre-release validation
+
+- PR 60 combines the multi-agent development and audit branches. Build 231 verified unit tests, Android Lint, committed Room v4 schema, and signed ARM64 compact APK (52,494,643 bytes). Those checks are CI, not a physical-device test.
+- The compact package remains `com.example.novaaiagent.compact` with its existing test signing path. Never advertise that test signer as a production certificate.
+- Production package is `com.example.novaaiagent`. Release build has R8/resource shrinking and ARM64 filtering. For an explicit local signing operation, set all four environment variables: `NOVA_RELEASE_STORE_FILE`, `NOVA_RELEASE_STORE_PASSWORD`, `NOVA_RELEASE_KEY_ALIAS`, `NOVA_RELEASE_KEY_PASSWORD`. Keep the keystore and secret values outside the repository and logs. A partially supplied configuration fails; no debug-signing fallback for release.
+- CI validates unsigned release APK/AAB, R8 mapping, package, non-debuggable state, native libraries and size. Unsigned outputs are not installable/release-distributable artifacts.
+- Backup policy excludes app files/preferences/databases and device-protected domains for automatic backup and transfer; user-directed model copies and explicit exports are not deleted or changed.
+- Release blockers: physical-device regression (4/8 GB RAM, Persian/English, TranslateGemma and ML Kit, offline downloads/resume and URI access, provider failover, background activity, UI), real production signing certificate and signed artifact verification, and scoped-storage migration if Play distribution is intended. Existing all-files access is not a new permission and is not approved by this checklist for Play distribution. No Play publishing is implied.

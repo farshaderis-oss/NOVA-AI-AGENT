@@ -1,7 +1,10 @@
 package com.example.novaaiagent.core.ai
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlin.random.Random
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -21,8 +24,53 @@ class OpenRouterProvider(
         .readTimeout(45, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .build(),
-    private val modelsEndpoint: String = "https://openrouter.ai/api/v1/models"
+    private val modelsEndpoint: String = "https://openrouter.ai/api/v1/models",
+    private val isEnabled: () -> Boolean = { true },
+    private val backupKeys: (String) -> List<String> = { emptyList() },
+    initialPlatformBlockedUntil: Long = 0L,
+    private val persistPlatformBlockedUntil: (Long) -> Unit = {}
 ) : AiProvider {
+
+    private val profileState = MutableStateFlow<Map<String, AdaptiveModelProfile>>(emptyMap())
+    val modelProfiles = profileState.asStateFlow()
+    private val routeHealth = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val badKeys = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    @Volatile private var platformBlockedUntil = initialPlatformBlockedUntil
+    @Volatile private var nextCatalogRefresh = 0L
+
+    private fun keyFingerprint(key: String): String = java.security.MessageDigest.getInstance("SHA-256")
+        .digest(key.toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it.toInt() and 255) }
+
+    private fun eligibleKeys(primary: String): List<String> = (listOf(primary) + backupKeys(primary))
+        .map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(4)
+
+    private fun blocked(): AiResult.Failure? {
+        val remaining = platformBlockedUntil - System.currentTimeMillis()
+        if (remaining <= 0L) return null
+        return AiResult.Failure(429, "محدودیت عمومی OpenRouter فعال است؛ تا زمان بازیابی از مسیر آفلاین استفاده کنید.",
+            "OpenRouter platform limit is active; use an offline route until reset.", remaining, OpenRouterFailureScope.PLATFORM)
+    }
+
+    @Synchronized private fun pausePlatform(failure: AiResult.Failure) {
+        val until = System.currentTimeMillis() + (failure.retryAfterMillis ?: if (failure.code == 429) 90_000L else 300_000L).coerceAtLeast(1_000L)
+        if (until > platformBlockedUntil) {
+            platformBlockedUntil = until
+            runCatching { persistPlatformBlockedUntil(until) }
+        }
+    }
+
+    private fun parseProfiles(data: JSONArray): Map<String, AdaptiveModelProfile> = buildMap {
+        fun strings(array: JSONArray?): Set<String> = if (array == null) emptySet() else (0 until array.length()).map { array.optString(it) }.filter { it.isNotBlank() }.toSet()
+        for (i in 0 until data.length()) {
+            val item = data.optJSONObject(i) ?: continue
+            val id = item.optString("id").trim()
+            if (id.isEmpty()) continue
+            val context = item.optInt("context_length", 0)
+            val modalities = strings(item.optJSONObject("architecture")?.optJSONArray("input_modalities"))
+            val parameters = strings(item.optJSONArray("supported_parameters"))
+            put(id, AdaptiveModelProfile(id, context, modalities, parameters, AdaptiveFailoverPolicy.tier(id, parameters)))
+        }
+    }
 
     override val id: String = "openrouter"
     override val displayName: String = "OpenRouter (Auto-Failover)"
@@ -30,6 +78,7 @@ class OpenRouterProvider(
         get() = fallbackManager.entries.value.map { it.id }
 
     override suspend fun fetchModels(apiKey: String): AiResult<List<String>> = withContext(Dispatchers.IO) {
+        if (!isEnabled()) return@withContext disabledAgent()
         val key = apiKey.trim()
         if (key.isBlank()) return@withContext AiResult.Failure(401, "کلید API اوپن‌روتر وارد نشده است.", "OpenRouter API key is missing.")
         val request = Request.Builder()
@@ -47,6 +96,8 @@ class OpenRouterProvider(
                     retryAfterMillis = ProviderRetryPolicy.parseRetryAfterMillis(response.header("Retry-After"))
                 )
                 val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
+                profileState.value = parseProfiles(data)
+                if (profileState.value.isNotEmpty()) nextCatalogRefresh = System.currentTimeMillis() + 60 * 60 * 1000L
                 val models = buildList {
                     for (index in 0 until data.length()) {
                         val id = data.optJSONObject(index)?.optString("id").orEmpty().trim()
@@ -78,58 +129,138 @@ class OpenRouterProvider(
             )
         }
 
-        val candidates = fallbackManager.getAvailableCandidates(request.model)
-        if (candidates.isEmpty()) {
-            return@withContext AiResult.Failure(
-                code = 400,
-                messageFa = "همه مدل‌های زنجیره غیرفعال هستند؛ دست‌کم یک مدل را در تنظیمات فعال کنید.",
-                messageEn = "All models in the failover chain are disabled; enable at least one model in Settings."
-            )
+        if (!isEnabled()) return@withContext disabledAgent()
+        blocked()?.let { return@withContext it }
+        // Discovery has no generation charge. Refresh at most once per interval, including on failure.
+        if (System.currentTimeMillis() >= nextCatalogRefresh) {
+            nextCatalogRefresh = System.currentTimeMillis() + 300_000L
+            fetchModels(cleanKey)
         }
+        currentCoroutineContext().ensureActive()
+        val candidates = AdaptiveFailoverPolicy.candidates(
+            request, fallbackManager.entries.value.map { it.id }, profileState.value,
+            permitted = { fallbackManager.canRouteModel(it) && !fallbackManager.isCoolingDown(it) },
+            reliability = { routeHealth[it] ?: 0 }
+        )
+        if (candidates.isEmpty()) return@withContext AiResult.Failure(400,
+            "مدل مجاز، سازگار و آماده پیدا نشد؛ تنظیمات مدل یا زمان بازیابی را بررسی کنید.",
+            "No eligible, compatible, ready model. Check model settings or cooldown.")
         var lastFailure: AiResult.Failure? = null
         var attempts = 0
+        var activeRequest = request
+        var partial: AiResponse? = null
+        var lastKey: String? = null
+
+        fun partialResult(): AiResult<AiResponse>? = partial?.let { previous ->
+            AiResult.Success(previous.copy(text = previous.text + "\n\n[پاسخ ناتمام / Response incomplete]",
+                incomplete = true, failoverAttempts = (attempts - 1).coerceAtLeast(0)))
+        }
 
         for (candidateModel in candidates) {
-            attempts += 1
-            val attemptResult = callSingleModel(cleanKey, candidateModel, request)
-            when (attemptResult) {
-                is AiResult.Success -> {
-                    fallbackManager.markSuccess(candidateModel)
-                    return@withContext AiResult.Success(
-                        attemptResult.data.copy(
-                            model = candidateModel,
-                            failoverAttempts = attempts - 1
-                        )
-                    )
-                }
-                is AiResult.Failure -> {
-                    lastFailure = attemptResult
-                    if (shouldRotateToNextModel(attemptResult.code)) {
-                        fallbackManager.markFailed(
-                            modelId = candidateModel,
-                            httpCode = attemptResult.code,
-                            reason = attemptResult.messageEn
-                        )
-                        continue
-                    } else {
-                        // Fatal auth error (e.g. 401 invalid key) — no point rotating
-                        return@withContext attemptResult
+            if (attempts >= AdaptiveFailoverPolicy.MAX_ATTEMPTS) break
+            currentCoroutineContext().ensureActive()
+            if (!isEnabled()) return@withContext disabledAgent()
+            blocked()?.let { return@withContext partialResult() ?: it }
+            if (!fallbackManager.canRouteModel(candidateModel) || fallbackManager.isCoolingDown(candidateModel)) continue
+            // Automatic backup credentials are limited to explicitly free routes. Paid requests use the primary key only.
+            val keys = if (isFreeTextRoute(candidateModel)) eligibleKeys(cleanKey) else listOf(cleanKey)
+            val orderedKeys = if (lastKey != null && lastKey in keys) listOfNotNull(lastKey) + keys.filter { it != lastKey } else keys
+            for (key in orderedKeys) {
+                if (attempts >= AdaptiveFailoverPolicy.MAX_ATTEMPTS) break
+                currentCoroutineContext().ensureActive()
+                if (!isEnabled() || !fallbackManager.canRouteModel(candidateModel)) return@withContext disabledAgent()
+                blocked()?.let { return@withContext partialResult() ?: it }
+                if (key != cleanKey && key !in eligibleKeys(cleanKey)) continue
+                if ((badKeys[keyFingerprint(key)] ?: 0L) > System.currentTimeMillis()) continue
+                if (partial != null && !isFreeTextRoute(candidateModel)) continue
+                if (profileState.value[candidateModel]?.supports(activeRequest, AdaptiveFailoverPolicy.requiredContext(activeRequest)) == false) continue
+                attempts++
+                val result = callSingleModel(key, candidateModel, activeRequest)
+                currentCoroutineContext().ensureActive()
+                if (!isEnabled() || !fallbackManager.canRouteModel(candidateModel)) return@withContext disabledAgent()
+                when (result) {
+                    is AiResult.Success -> {
+                        if (!fallbackManager.isModelEnabled(result.data.model)) return@withContext disabledAgent()
+                        fallbackManager.markSuccess(candidateModel)
+                        routeHealth.compute(candidateModel) { _, score -> ((score ?: 0) + 1).coerceAtMost(20) }
+                        lastKey = key
+                        val previous = partial
+                        val value = if (previous == null) result.data else result.data.copy(
+                            text = AdaptiveFailoverPolicy.mergeContinuation(previous.text, result.data.text),
+                            usage = AiUsage(previous.usage.promptTokens + result.data.usage.promptTokens,
+                                previous.usage.candidateTokens + result.data.usage.candidateTokens,
+                                previous.usage.totalTokens + result.data.usage.totalTokens))
+                        if (!value.incomplete) return@withContext AiResult.Success(value.copy(failoverAttempts = attempts - 1))
+                        partial = value
+                        // One continuation only; never replay tools, images or a paid completion.
+                        if (previous != null || !isFreeTextRoute(candidateModel) || !request.imageBase64.isNullOrBlank())
+                            return@withContext partialResult()!!
+                        activeRequest = request.copy(history = request.history.takeLast(10) + listOf(
+                            AiMessage(true, request.userPrompt), AiMessage(false, value.text)),
+                            userPrompt = "Continue the immediately preceding incomplete answer from where it stopped. Do not repeat finished content. Keep the original language and task.")
+                        break
+                    }
+                    is AiResult.Failure -> {
+                        lastFailure = result
+                        when (result.openRouterScope ?: AdaptiveFailoverPolicy.failureScope(result.code ?: 0, null, null, null)) {
+                            OpenRouterFailureScope.KEY -> {
+                                badKeys[keyFingerprint(key)] = System.currentTimeMillis() + (result.retryAfterMillis ?: 300_000L).coerceAtLeast(1_000L)
+                                // A key-specific credit cap is not permission to bypass spending limits on a paid model.
+                                if (!isFreeTextRoute(candidateModel)) return@withContext partialResult() ?: result
+                                continue
+                            }
+                            OpenRouterFailureScope.PLATFORM -> {
+                                pausePlatform(result)
+                                return@withContext partialResult() ?: result
+                            }
+                            OpenRouterFailureScope.REQUEST -> return@withContext partialResult() ?: result
+                            OpenRouterFailureScope.MODEL -> {
+                                fallbackManager.markFailed(candidateModel, result.code, result.messageEn, retryAfterMillis = result.retryAfterMillis)
+                                routeHealth.compute(candidateModel) { _, score -> ((score ?: 0) - 2).coerceAtLeast(-20) }
+                                break
+                            }
+                        }
                     }
                 }
             }
         }
-
-        lastFailure ?: AiResult.Failure(
-            messageFa = "همه مدل‌های زنجیره OpenRouter موقتاً در دسترس نبودند.",
-            messageEn = "All models in the OpenRouter failover chain were temporarily unavailable."
-        )
+        partialResult() ?: lastFailure ?: AiResult.Failure(503,
+            "مسیر مجاز آماده نیست؛ به‌روزرسانی کلید یا بازیابی سرویس را بررسی کنید.",
+            "No ready authorized route; check credentials or service recovery.")
     }
+
+    /** Isolated handoff/probe route: one free text request, no paid or configured failover. */
+    suspend fun sendSingleFreeText(apiKey: String, request: AiRequest): AiResult<AiResponse> = withContext(Dispatchers.IO) {
+        blocked()?.let { return@withContext it }
+        val cleanKey = apiKey.trim()
+        val model = request.model
+        if (cleanKey.isBlank() || !isFreeTextRoute(model) || request.history.isNotEmpty() ||
+            request.imageBase64 != null || !isEnabled() || !fallbackManager.canRouteModel(model) ||
+            fallbackManager.isCoolingDown(model)) {
+            return@withContext AiResult.Failure(400, "مسیر رایگان تک‌مدلی مجاز یا آماده نیست.", "Single free text route unavailable or not authorized.")
+        }
+        if ((badKeys[keyFingerprint(cleanKey)] ?: 0L) > System.currentTimeMillis()) return@withContext AiResult.Failure(401, "کلید در دوره بازیابی است.", "Key is in recovery.")
+        val result = callSingleModel(cleanKey, model, request)
+        if (!isEnabled() || !fallbackManager.canRouteModel(model)) return@withContext disabledAgent()
+        when (result) {
+            is AiResult.Success -> fallbackManager.markSuccess(model)
+            is AiResult.Failure -> when (result.openRouterScope ?: AdaptiveFailoverPolicy.failureScope(result.code ?: 0, null, null, null)) {
+                OpenRouterFailureScope.PLATFORM -> pausePlatform(result)
+                OpenRouterFailureScope.MODEL -> fallbackManager.markFailed(model, result.code, result.messageEn, retryAfterMillis = result.retryAfterMillis)
+                else -> Unit
+            }
+        }
+        if (result is AiResult.Success && result.data.incomplete) AiResult.Success(result.data.copy(text = result.data.text + "\n\n[پاسخ ناتمام / Response incomplete]")) else result
+    }
+
+    private fun disabledAgent() = AiResult.Failure(403, "این ایجنت غیرفعال است.", "This agent is disabled.")
 
     private fun callSingleModel(
         cleanKey: String,
         modelId: String,
         request: AiRequest
     ): AiResult<AiResponse> {
+        if (!isEnabled() || !fallbackManager.canRouteModel(modelId)) return disabledAgent()
         val messages = JSONArray()
         if (request.systemInstruction.isNotBlank()) {
             messages.put(JSONObject().put("role", "system").put("content", request.systemInstruction))
@@ -173,10 +304,15 @@ class OpenRouterProvider(
             client.newCall(httpRequest).execute().use { response ->
                 val rawBody = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    return mapOpenRouterError(response.code, modelId)
+                    return classifyResponseError(response.code, modelId, rawBody, response.header("Retry-After"), response.header("X-RateLimit-Reset"), response.header("X-Should-Retry"))
                 }
                 val json = JSONObject(rawBody)
+                if (json.optJSONObject("error") != null) {
+                    val code = json.optJSONObject("error")?.optInt("code", 502) ?: 502
+                    return classifyResponseError(code, modelId, rawBody, response.header("Retry-After"), response.header("X-RateLimit-Reset"), response.header("X-Should-Retry"))
+                }
                 val returnedModel = json.optString("model").ifBlank { modelId }
+                val finishReason = json.optJSONArray("choices")?.optJSONObject(0)?.optString("finish_reason").orEmpty()
                 val text = json
                     .optJSONArray("choices")
                     ?.optJSONObject(0)
@@ -200,7 +336,8 @@ class OpenRouterProvider(
                     totalTokens = usageJson?.optInt("total_tokens")
                         ?: (GeminiApiProvider.estimateTokens(request.userPrompt) + GeminiApiProvider.estimateTokens(text))
                 )
-                AiResult.Success(AiResponse(text = text, model = returnedModel, usage = usage))
+                if (finishReason == "error") pausePlatform(AiResult.Failure(429, "پاسخ به‌علت خطای نامشخص متوقف شد.", "Response stopped with an unclassified error.", openRouterScope = OpenRouterFailureScope.PLATFORM))
+                AiResult.Success(AiResponse(text = text, model = returnedModel, usage = usage, incomplete = finishReason == "length" || finishReason == "error"))
             }
         } catch (_: SocketTimeoutException) {
             AiResult.Failure(
@@ -244,6 +381,7 @@ class OpenRouterProvider(
     }
 
     suspend fun fetchFreeModels(apiKey: String): AiResult<List<String>> = withContext(Dispatchers.IO) {
+        if (!isEnabled()) return@withContext disabledAgent()
         val reqBuilder = Request.Builder().url(MODELS_URL).get()
         val cleanKey = apiKey.trim()
         if (cleanKey.isNotEmpty()) {
@@ -255,6 +393,8 @@ class OpenRouterProvider(
                     return@withContext mapOpenRouterError(resp.code, "models")
                 }
                 val data = JSONObject(resp.body?.string().orEmpty()).optJSONArray("data") ?: JSONArray()
+                profileState.value = parseProfiles(data)
+                if (profileState.value.isNotEmpty()) nextCatalogRefresh = System.currentTimeMillis() + 60 * 60 * 1000L
                 val freeIds = mutableListOf<String>()
                 for (i in 0 until data.length()) {
                     val item = data.optJSONObject(i) ?: continue
@@ -276,6 +416,23 @@ class OpenRouterProvider(
     }
 
     companion object {
+        fun classifyResponseError(code: Int, modelId: String, body: String, retryAfter: String?, reset: String?, shouldRetry: String?, now: Long = System.currentTimeMillis()): AiResult.Failure {
+            val metadata = runCatching { JSONObject(body).optJSONObject("error")?.optJSONObject("metadata") }.getOrNull()
+            val scope = AdaptiveFailoverPolicy.failureScope(code, metadata?.optString("limit_source")?.takeIf { it.isNotBlank() },
+                metadata?.optString("provider_code")?.takeIf { it.isNotBlank() && it != "null" }, shouldRetry?.equals("true", ignoreCase = true))
+            val seconds = retryAfter?.trim()?.toLongOrNull()?.takeIf { it >= 0L }?.coerceAtMost(604800L)?.times(1000L)
+            val epoch = reset?.trim()?.toLongOrNull()?.let { if (it in 1..9_999_999_999L) it * 1000L else it }
+            val wait = maxOf(seconds ?: ProviderRetryPolicy.parseRetryAfterMillis(retryAfter) ?: 0L, (epoch ?: now).minus(now).coerceIn(0L, 604_800_000L)).takeIf { it > 0L }
+            val mapped = mapOpenRouterError(code, modelId)
+            return when (scope) {
+                OpenRouterFailureScope.PLATFORM -> mapped.copy(messageFa = "محدودیت حساب یا سرویس OpenRouter؛ تا بازیابی صبر کنید یا از ایجنت آفلاین استفاده کنید.", messageEn = "OpenRouter account or platform limit; wait for recovery or use an offline agent.", retryAfterMillis = wait, openRouterScope = scope)
+                OpenRouterFailureScope.KEY -> mapped.copy(messageFa = "کلید OpenRouter نامعتبر است یا محدودیت اختصاصی کلید فعال شده.", messageEn = "OpenRouter key invalid or key-specific limit reached.", retryAfterMillis = wait, openRouterScope = scope)
+                else -> mapped.copy(retryAfterMillis = wait, openRouterScope = scope)
+            }
+        }
+
+        fun isFreeTextRoute(modelId: String): Boolean = modelId == "openrouter/free" ||
+            (modelId.length in 8..180 && Regex("[A-Za-z0-9._-]+/[A-Za-z0-9._-]+:free").matches(modelId))
         private const val BASE_URL = "https://openrouter.ai/api/v1"
         private const val CHAT_COMPLETIONS_URL = "$BASE_URL/chat/completions"
         private const val MODELS_URL = "$BASE_URL/models"

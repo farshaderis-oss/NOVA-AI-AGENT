@@ -7,6 +7,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   build-arm64:
     name: Build optimized ARM64 APK & Run Unit Tests
@@ -14,16 +17,18 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5, Node 24
+        with:
+          persist-credentials: false
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5, Node 24
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Gradle 8.10.2
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5, Node 24
         with:
           gradle-version: '8.10.2'
           cache-read-only: false
@@ -62,6 +67,9 @@ jobs:
           mkdir -p app/src/main/res/drawable
           mkdir -p app/src/main/res/xml
           mkdir -p app/src/test/java/com/example/novaaiagent
+          # Room needs committed schema history as its input; generated files stay in app/.
+          mkdir -p app/schemas
+          cp -a schemas/. app/schemas/
 
           [ -f root_build.gradle.kts ] && cp root_build.gradle.kts build.gradle.kts
           [ -f app_build.gradle.kts ] && cp app_build.gradle.kts app/build.gradle.kts
@@ -136,6 +144,7 @@ jobs:
           cp NovaNavigation.kt app/src/main/java/com/example/novaaiagent/ui/navigation/NovaNavigation.kt
           cp NovaComponents.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaComponents.kt
           cp NovaLiquidGlass.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaLiquidGlass.kt
+          cp NovaAgentSurfaces.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaAgentSurfaces.kt
           cp NovaLivingWater.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaLivingWater.kt
           cp AgentLiveMonitorCard.kt app/src/main/java/com/example/novaaiagent/ui/components/AgentLiveMonitorCard.kt
           cp AgentGraphStatusCard.kt app/src/main/java/com/example/novaaiagent/ui/components/AgentGraphStatusCard.kt
@@ -166,6 +175,7 @@ jobs:
           cp Test_LiveMonitorBackNav.kt app/src/test/java/com/example/novaaiagent/Test_LiveMonitorBackNav.kt
           cp Test_LiquidGlassGeometry.kt app/src/test/java/com/example/novaaiagent/Test_LiquidGlassGeometry.kt
           cp Test_LivingWaterPhysics.kt app/src/test/java/com/example/novaaiagent/Test_LivingWaterPhysics.kt
+          cp Test_NovaAgentSurfaces.kt app/src/test/java/com/example/novaaiagent/Test_NovaAgentSurfaces.kt
           cp Test_NovaWebView.kt app/src/test/java/com/example/novaaiagent/Test_NovaWebView.kt
           cp Test_NovaCoreEngine.kt app/src/test/java/com/example/novaaiagent/Test_NovaCoreEngine.kt
           cp Test_AdaptiveResourcePolicy.kt app/src/test/java/com/example/novaaiagent/Test_AdaptiveResourcePolicy.kt
@@ -184,29 +194,95 @@ jobs:
 
           echo "NOVA AI Agent v0.8.0-Pro structure assembled successfully."
 
+      - name: Verify backup and sharing boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          ns = '{http://schemas.android.com/apk/res/android}'
+          app = ET.parse("app/src/main/AndroidManifest.xml").getroot().find("application")
+          assert app is not None and app.get(ns + "allowBackup") == "false"
+          assert app.get(ns + "dataExtractionRules") == "@xml/data_extraction_rules"
+          assert app.get(ns + "fullBackupContent") == "@xml/backup_rules"
+          root = Path("app/src/main/res/xml")
+          domains = {"file", "database", "sharedpref", "external", "root",
+                     "device_file", "device_database", "device_sharedpref", "device_root"}
+          def verify(section):
+              assert section is not None
+              assert not section.findall("include"), "Unexpected backup include"
+              excluded = {e.attrib.get("domain") for e in section.findall("exclude") if e.attrib.get("path") == "."}
+              assert domains <= excluded, "Incomplete backup exclusions"
+          verify(ET.parse(root / "backup_rules.xml").getroot())
+          rules = ET.parse(root / "data_extraction_rules.xml").getroot()
+          verify(rules.find("cloud-backup"))
+          verify(rules.find("device-transfer"))
+          provider = next(p for p in app.findall("provider") if p.get(ns + "name") == "androidx.core.content.FileProvider")
+          assert provider.get(ns + "exported") == "false"
+          assert provider.get(ns + "grantUriPermissions") == "true"
+          paths = list(ET.parse(root / "file_paths.xml").getroot())
+          assert len(paths) == 1 and paths[0].tag == "cache-path" and paths[0].get("path") == "camera/"
+          print("Backup and sharing boundaries verified")
+          PY
+
       - name: Run unit tests
+        id: unit_tests
         run: gradle testCompactUnitTest --no-daemon --stacktrace
 
       - name: Upload unit test reports
-        if: always()
-        uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && (steps.unit_tests.outcome == 'success' || steps.unit_tests.outcome == 'failure') }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6, Node 24
         with:
           name: NOVA-AI-Agent-unit-tests
           retention-days: 7
           path: app/build/test-results/testCompactUnitTest/*.xml
-          if-no-files-found: error
+          # A successful test run must produce reports; a compile failure may not.
+          if-no-files-found: ${{ steps.unit_tests.outcome == 'success' && 'error' || 'warn' }}
 
       - name: Run Android Lint
         run: gradle lintCompact --no-daemon
 
       - name: Upload Lint report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6, Node 24
         with:
           name: NOVA-AI-Agent-lint-report
           retention-days: 7
           path: app/build/reports/lint-results-compact.html
           if-no-files-found: ignore
+
+      - name: Verify exported Room schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          def schemas(root):
+              return {str(p.relative_to(root)): json.loads(p.read_text(encoding="utf-8"))
+                      for p in root.rglob("*.json")}
+
+          baseline = schemas(Path("schemas"))
+          generated = schemas(Path("app/schemas"))
+          if not baseline:
+              raise SystemExit("No committed Room schema baseline.")
+          if baseline != generated:
+              changed = [p for p in sorted(set(baseline) | set(generated))
+                         if baseline.get(p) != generated.get(p)]
+              raise SystemExit("Room schema drift: " + ", ".join(changed) +
+                               ". Review migration and commit compiler-generated schema.")
+          print("Room schema matches committed baseline:", ", ".join(sorted(generated)))
+          PY
+          find app/schemas -name '*.json' -type f -exec sha256sum {} +
+      - name: Upload generated Room schema
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6, Node 24
+        with:
+          name: NOVA-Room-schema
+          retention-days: 7
+          path: app/schemas/**/*.json
+          if-no-files-found: error
 
       - name: Build and verify standard ARM64 APK
         run: |
@@ -226,10 +302,42 @@ jobs:
           done
 
       - name: Upload standard ARM64 APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6, Node 24
         with:
           name: NOVA-ARM64-APK
           path: |
             app/build/outputs/apk/compact/app-compact.apk
             app/build/outputs/apk/compact/app-compact.apk.sha256
           if-no-files-found: error
+
+      # Production build is verified without introducing or exposing signing secrets on PRs.
+      # This unsigned output is not uploaded as an installable distributable.
+      - name: Verify optimized unsigned release APK and AAB
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in NOVA_RELEASE_STORE_FILE NOVA_RELEASE_STORE_PASSWORD NOVA_RELEASE_KEY_ALIAS NOVA_RELEASE_KEY_PASSWORD; do
+            if [[ -v "$name" ]]; then echo "Release credentials are not allowed in this PR validation job"; exit 1; fi
+          done
+          gradle assembleRelease bundleRelease --no-daemon --stacktrace
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          aab=app/build/outputs/bundle/release/app-release.aab
+          mapping=app/build/outputs/mapping/release/mapping.txt
+          test -s "$apk" && test -s "$aab" && test -s "$mapping"
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$tools/aapt" dump badging "$apk" > /tmp/nova-release-badging.txt
+          grep -q "^package: name='com.example.novaaiagent' " /tmp/nova-release-badging.txt
+          if grep -q '^application-debuggable' /tmp/nova-release-badging.txt; then exit 1; fi
+          if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then
+            echo "Unexpected signer in unsigned-release validation"; exit 1
+          fi
+          unzip -Z1 "$apk" > /tmp/nova-release-apk-entries.txt
+          abis=$(grep '^lib/' /tmp/nova-release-apk-entries.txt | cut -d/ -f2 | sort -u)
+          test "$abis" = "arm64-v8a"
+          for lib in liblitertlm_jni.so libllm_inference_engine_jni.so libtranslate_jni.so; do
+            grep -Fx "lib/arm64-v8a/$lib" /tmp/nova-release-apk-entries.txt
+          done
+          size=$(stat -c %s "$apk")
+          test "$size" -le 55000000
+          echo "Unsigned optimized release APK: $size bytes; AAB and R8 mapping verified." | tee -a "$GITHUB_STEP_SUMMARY"
+          sha256sum "$apk" "$aab" | tee -a "$GITHUB_STEP_SUMMARY"
