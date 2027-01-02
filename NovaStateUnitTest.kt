@@ -12,6 +12,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NovaStateUnitTest {
+    @Test
+    fun unavailableAgentCannotReportSuccess() {
+        val holder = NovaStateHolder()
+        holder.startAgentTask("test")
+        holder.approveAgentAction()
+        val state = holder.agentState.value
+        assertEquals(com.example.novaaiagent.domain.model.AgentLifecycleState.FAILED, state.lifecycle)
+        assertTrue(state.steps.isEmpty())
+        assertEquals(null, state.lastToolOutput)
+    }
+
+    @Test
+    fun translatorRecoveryPreservesBothPreviousFiles() {
+        val dir = java.nio.file.Files.createTempDirectory("nova_recovery").toFile()
+        try {
+            val part = java.io.File(dir, "model.part")
+            part.writeText("one")
+            val first = com.example.novaaiagent.platform.localai.GemmaTextStoragePolicy.quarantine(part)
+            assertFalse(part.exists())
+            part.writeText("two")
+            val second = com.example.novaaiagent.platform.localai.GemmaTextStoragePolicy.quarantine(part)
+            assertEquals("one", first.readText())
+            assertEquals("two", second.readText())
+            assertFalse(part.exists())
+        } finally { dir.deleteRecursively() }
+    }
+
 
     @Test
     fun allTenToolCategoriesExist() {

@@ -24,17 +24,28 @@ data class SecurityAuditEntry(
  */
 class SecurityGuard(
     private val allowlist: Map<String, RiskLevel>,
-    private val maxAuditEntries: Int = 100
+    private val maxAuditEntries: Int = 100,
+    initialEmergencyStopped: Boolean = false,
+    private val persistEmergencyStopped: (Boolean) -> Boolean = { true }
 ) {
-    private val emergencyStopped = AtomicBoolean(false)
+    private val emergencyStopped = AtomicBoolean(initialEmergencyStopped)
     private val auditLog = ArrayDeque<SecurityAuditEntry>()
 
+    @Synchronized
     fun triggerEmergencyStop() {
         emergencyStopped.set(true)
-        record("emergency_stop", RiskLevel.CRITICAL, GuardDecision.DENY, "Kill switch activated")
+        val saved = runCatching { persistEmergencyStopped(true) }.getOrDefault(false)
+        record("emergency_stop", RiskLevel.CRITICAL, GuardDecision.DENY,
+            if (saved) "Kill switch activated" else "Kill switch activated; persistence failed")
     }
 
+    @Synchronized
     fun resetEmergencyStop() {
+        // Stay stopped if the durable state cannot be changed.
+        if (!runCatching { persistEmergencyStopped(false) }.getOrDefault(false)) {
+            record("emergency_stop_reset", RiskLevel.CRITICAL, GuardDecision.DENY, "Kill switch reset persistence failed")
+            return
+        }
         emergencyStopped.set(false)
         record("emergency_stop_reset", RiskLevel.CRITICAL, GuardDecision.ALLOW, "Kill switch reset")
     }
@@ -79,5 +90,16 @@ class SecurityGuard(
                 detail = ProviderSensitiveDataRedactor.redact(detail).take(200)
             )
         )
+    }
+}
+
+enum class EmergencyCommand {
+    STOP, RESET;
+    companion object {
+        fun parse(raw: String): EmergencyCommand? = when (raw.trim().lowercase().replace('‌', ' ')) {
+            "توقف اضطراری نوا", "emergency stop nova" -> STOP
+            "لغو توقف اضطراری نوا", "resume nova after emergency stop" -> RESET
+            else -> null
+        }
     }
 }

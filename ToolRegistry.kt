@@ -118,3 +118,30 @@ object ChatToolRouter {
         append(request.take(400))
     }
 }
+
+
+/** Only repeatable, read-only device measurements can be persisted for background execution. */
+object BackgroundAgentPolicy {
+    private val safeIds = setOf("sys_battery_status", "sys_device_info")
+    private val prefix = Regex("""^(?:در پس[ \u200c]زمینه|in background)\s*[:：]\s*""", RegexOption.IGNORE_CASE)
+
+    fun isExplicit(raw: String): Boolean = prefix.containsMatchIn(raw.trim())
+
+    fun validIds(ids: List<String>): Boolean =
+        ids.isNotEmpty() && ids.size <= safeIds.size && ids.distinct().size == ids.size && ids.all { it in safeIds }
+
+    fun plan(raw: String): List<String> {
+        val command = raw.trim()
+        val explicit = isExplicit(command)
+        val content = command.replaceFirst(prefix, "")
+        if (RiskPolicyEngine.containsPolicyOverrideAttempt(content) || ChatToolRouter.requiresUnsupportedWebAction(content)) return emptyList()
+        val candidates = ChatToolRouter.candidates(content)
+        val ids = candidates.map { it.toolId }.distinct()
+        if (!validIds(ids)) return emptyList()
+        // Two individually recognized, explicitly joined measurements are safe to run together.
+        // Alternatives ("or") or mixed/risky commands are never automatically queued.
+        val joined = Regex("""\s(?:و|and)\s""", RegexOption.IGNORE_CASE).containsMatchIn(content) &&
+            !Regex("""\s(?:یا|or)\s""", RegexOption.IGNORE_CASE).containsMatchIn(content)
+        return if ((explicit && ids.size == 1) || (ids.size == 2 && joined)) ids else emptyList()
+    }
+}

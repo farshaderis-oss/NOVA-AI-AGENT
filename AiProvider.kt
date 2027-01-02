@@ -25,7 +25,8 @@ data class AiResponse(
     val text: String,
     val model: String,
     val usage: AiUsage,
-    val failoverAttempts: Int = 0
+    val failoverAttempts: Int = 0,
+    val incomplete: Boolean = false
 )
 
 sealed class AiResult<out T> {
@@ -34,7 +35,8 @@ sealed class AiResult<out T> {
         val code: Int? = null,
         val messageFa: String,
         val messageEn: String,
-        val retryAfterMillis: Long? = null
+        val retryAfterMillis: Long? = null,
+        val openRouterScope: OpenRouterFailureScope? = null
     ) : AiResult<Nothing>()
 }
 
