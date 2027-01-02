@@ -249,6 +249,28 @@ class GemmaTextPolicyTest {
 }
 
 class GemmaTextStoragePolicyTest {
+    private val choice = com.example.novaaiagent.platform.localai.TranslatorChoice
+
+    @Test fun restoredTranslatorActivatesWithoutOverwritingManualSelection() {
+        assertEquals("pro", choice.resolve(null, true))
+        assertEquals("fast", choice.resolve(null, false))
+        for (key in listOf("fast", "pro", "auto")) {
+            assertEquals(key, choice.resolve(key, true))
+            assertEquals(key, choice.resolve(key, false))
+        }
+    }
+
+    @Test fun explicitChoiceCannotSilentlyUseAnotherPack() {
+        assertFalse(choice.ready("pro", true, false))
+        assertFalse(choice.ready("fast", false, true))
+        assertTrue(choice.ready("pro", false, true))
+        assertTrue(choice.ready("fast", true, false))
+        assertTrue(choice.ready("auto", false, true))
+        assertTrue(choice.ready("auto", true, false))
+        assertFalse(choice.allowLight("pro"))
+        assertTrue(choice.allowLight("auto"))
+    }
+
     @Test fun onlyRecognizesPinnedModelNames() {
         assertTrue(GemmaTextStoragePolicy.matches("translate-4b-int4-v1.litertlm"))
         assertTrue(GemmaTextStoragePolicy.matches("translategemma-4b-it-int4-generic.litertlm"))

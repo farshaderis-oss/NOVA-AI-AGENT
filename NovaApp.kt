@@ -149,7 +149,10 @@ class NovaApp : Application() {
             }
         )
         val bridge = NovaLanguageBridge(
-            modeFor = { model -> preferencesStore.languageBridgeModesFlow.first()[model] ?: LanguageBridgeMode.DIRECT },
+            modeFor = { model ->
+                preferencesStore.languageBridgeModesFlow.first()[model]
+                    ?: if (languageBridge.translationEnabled()) LanguageBridgeMode.ENHANCED else LanguageBridgeMode.DIRECT
+            },
             packReady = languageBridge::ready,
             translate = languageBridge::translate
         ).apply { translationBudget = languageBridge::translationBudgetMillis }

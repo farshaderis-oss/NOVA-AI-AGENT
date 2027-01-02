@@ -986,9 +986,13 @@ class MlKitLanguageBridge(context: Context) {
         RemoteModelManager.getInstance().isModelDownloaded(model()).await()
     }
 
+    fun translationEnabled() = GemmaTextPack.available.value ||
+        GemmaTextPack.prefs(appContext).contains("mode") || _status.value == BridgePackStatus.READY
+
     // Ordinary chat never queues a download or waits behind an ongoing one.
     suspend fun ready(): Boolean {
         if (GemmaTextPack.selectedAndVerified(appContext)) return true
+        if (!TranslatorChoice.allowLight(GemmaTextPack.mode(appContext))) return false
         val before = _status.value
         if (before == BridgePackStatus.DOWNLOADING || before == BridgePackStatus.CHECKING) return false
         return try {
@@ -1069,11 +1073,11 @@ class MlKitLanguageBridge(context: Context) {
     }
 
     fun translationBudgetMillis() =
-        if (GemmaTextPack.prefs(appContext).getString("mode", "fast") == "fast") 20_000L else 120_000L
+        if (GemmaTextPack.mode(appContext) == "fast") 20_000L else 120_000L
 
     /** The independent test uses only the chosen engine and never downloads. */
     suspend fun probe(fa: Boolean, onEngine: (BridgeProbeEngine) -> Unit): BridgeProbeResult {
-        val mode = GemmaTextPack.prefs(appContext).getString("mode", "fast") ?: "fast"
+        val mode = GemmaTextPack.mode(appContext)
         val engine = BridgeProbePolicy.selectedEngine(mode, GemmaTextPack.available.value)
         onEngine(engine)
         val result = try {
@@ -1106,7 +1110,7 @@ class MlKitLanguageBridge(context: Context) {
         try { installed() == true } catch (cancelled: CancellationException) { throw cancelled } catch (error: Exception) { LocalFailurePolicy.report("translation_pack_check", error); false }
 
     suspend fun translate(text: String, toEnglish: Boolean): String {
-        val mode = GemmaTextPack.prefs(appContext).getString("mode", "fast") ?: "fast"
+        val mode = GemmaTextPack.mode(appContext)
         val autoFallbackReady = mode == "auto" && fallbackInstalled()
         val advanced = GemmaTextRuntime.run(appContext, text, toEnglish, forceAdvanced = mode == "auto" && !autoFallbackReady)
         val usage = currentCoroutineContext()[com.example.novaaiagent.core.ai.TranslationUsage]
@@ -1116,6 +1120,10 @@ class MlKitLanguageBridge(context: Context) {
             return advanced.text
         }
         val reason = (advanced as GemmaTextAttempt.Unavailable).reason
+        if (!TranslatorChoice.allowLight(mode)) {
+            GemmaTextPack.activity.value = reason.descriptionFa
+            error("TranslateGemma unavailable: ${reason.name}")
+        }
         val fallbackReady = if (mode == "auto") autoFallbackReady else fallbackInstalled()
         GemmaTextPack.activity.value = reason.status(fallbackReady)
         check(fallbackReady) { "Translation unavailable: ${reason.name}; ML Kit fallback not installed" }
@@ -1140,6 +1148,22 @@ class MlKitLanguageBridge(context: Context) {
             client.close()
         }
     }
+}
+
+internal object TranslatorChoice {
+    fun resolve(saved: String?, verified: Boolean): String = when (saved) {
+        "fast", "auto", "pro" -> saved
+        else -> if (verified) "pro" else "fast"
+    }
+
+    fun ready(mode: String, light: Boolean, advanced: Boolean) = when (mode) {
+        "fast" -> light
+        "pro" -> advanced
+        "auto" -> light || advanced
+        else -> false
+    }
+
+    fun allowLight(mode: String) = mode == "auto" || mode == "fast"
 }
 
 internal object GemmaTextPack {
@@ -1182,6 +1206,7 @@ internal object GemmaTextPack {
         verifiedInProcess = fingerprint
         prefs(context).edit().putString("verified", fingerprint).apply()
         available.value = supported()
+        refreshMode(context)
     }
     suspend fun verifyLocal(context: Context): Boolean = withContext(Dispatchers.IO) {
         verifyLock.withLock {
@@ -1197,19 +1222,29 @@ internal object GemmaTextPack {
                 verifiedInProcess = null
                 prefs(context).edit().remove("verified").apply()
                 available.value = false
+                refreshMode(context)
             }
             ok
         }
     }
-    suspend fun selectedAndVerified(context: Context): Boolean {
-        selected.value = prefs(context).getString("mode", "fast") ?: "fast"
-        return selected.value != "fast" && supported() && verifyLocal(context)
+    fun mode(context: Context) = TranslatorChoice.resolve(prefs(context).getString("mode", null), available.value)
+
+    @Synchronized fun refreshMode(context: Context) {
+        selected.value = mode(context)
     }
-    fun setMode(context: Context, mode: String) {
+
+    suspend fun selectedAndVerified(context: Context): Boolean {
+        if (!supported() || prefs(context).getString("mode", null) == "fast") return false
+        return verifyLocal(context) && mode(context) != "fast"
+    }
+
+    @Synchronized fun setMode(context: Context, mode: String) {
+        require(mode in setOf("fast", "pro", "auto"))
         prefs(context).edit().putString("mode", mode).apply()
         selected.value = mode
     }
     fun syncIfNeeded(context: Context, folder: String?) {
+        refreshMode(context)
         if (!supported()) return
         val persistent = persistentFile(context)
         // Startup/permission checks never initiate a multi-GB network transfer.
@@ -1218,9 +1253,9 @@ internal object GemmaTextPack {
         if (persistent != null || folder != null || legacyFile(context).isFile)
             enqueue(context, allowNetwork = false)
     }
-    fun enqueue(context: Context, allowNetwork: Boolean = true, activate: Boolean = false) {
+    fun enqueue(context: Context, allowNetwork: Boolean = true) {
         val request = androidx.work.OneTimeWorkRequest.Builder(GemmaTextWorker::class.java)
-            .setInputData(androidx.work.workDataOf("allow_network" to allowNetwork, "activate" to activate))
+            .setInputData(androidx.work.workDataOf("allow_network" to allowNetwork))
             .setConstraints(androidx.work.Constraints.Builder()
                 .setRequiresStorageNotLow(true).build()).build()
         androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
@@ -1375,7 +1410,6 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
     }
 
     private suspend fun finishInstalled(target: File): Result {
-        if (inputData.getBoolean("activate", false)) GemmaTextPack.setMode(applicationContext, "pro")
         val backup = GemmaTextStorage.backup(applicationContext, target)
         GemmaTextPack.activity.value = when (backup) {
             ModelBackupResult.SAVED -> "مترجم نصب است و نسخه ماندگار آن در پوشه گوشی ذخیره شد"
@@ -1545,7 +1579,7 @@ private object GemmaTextStorage {
 }
 
 
-internal enum class GemmaTextUnavailable(private val descriptionFa: String) {
+internal enum class GemmaTextUnavailable(val descriptionFa: String) {
     FAST_MODE("حالت سبک انتخاب شده"),
     BUSY("مترجم حرفه‌ای در حال انجام درخواست دیگری است"),
     UNSUPPORTED("مترجم حرفه‌ای روی این دستگاه پشتیبانی نمی‌شود"),
@@ -1604,7 +1638,7 @@ private object GemmaTextRuntime {
     private const val PROBE_TIMEOUT_MS = 120_000L
 
     suspend fun run(context: Context, text: String, english: Boolean, forceAdvanced: Boolean = false): GemmaTextAttempt {
-        val mode = GemmaTextPack.prefs(context).getString("mode", "fast") ?: "fast"
+        val mode = GemmaTextPack.mode(context)
         if (mode == "fast") return GemmaTextAttempt.Unavailable(GemmaTextUnavailable.FAST_MODE)
         val effectiveMode = if (forceAdvanced) "pro" else mode
         // Reject ineligible text before loading a multi-GB model.
