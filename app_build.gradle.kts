@@ -67,7 +67,7 @@ android {
         // Production release remains separately signed with its existing application ID.
         create("compact") {
             initWith(getByName("release"))
-            applicationIdSuffix = ".compact"
+            applicationIdSuffix = ".compact.audit238"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
             ndk { abiFilters.add("arm64-v8a") }
