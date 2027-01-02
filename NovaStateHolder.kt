@@ -59,7 +59,6 @@ import com.example.novaaiagent.core.security.SecureStorageManager
 import com.example.novaaiagent.core.security.SecurityGuard
 import com.example.novaaiagent.core.security.EmergencyCommand
 import com.example.novaaiagent.data.local.AgentRunEntity
-import com.example.novaaiagent.data.local.AgentStepEntity
 import com.example.novaaiagent.data.local.ConversationEntity
 import com.example.novaaiagent.data.local.MemoryEntity as DbMemoryEntity
 import com.example.novaaiagent.data.local.MessageEntity
@@ -68,7 +67,6 @@ import com.example.novaaiagent.data.local.MessageDao
 import com.example.novaaiagent.data.local.NovaDatabase
 import com.example.novaaiagent.data.preferences.PreferencesStore
 import com.example.novaaiagent.domain.model.AgentLifecycleState
-import com.example.novaaiagent.domain.model.AgentStep
 import com.example.novaaiagent.domain.model.AgentTaskState
 import com.example.novaaiagent.domain.model.AgentRolePreset
 import com.example.novaaiagent.domain.model.AppLanguage
@@ -95,12 +93,12 @@ import com.example.novaaiagent.domain.model.RiskLevel
 import com.example.novaaiagent.domain.model.ToolCategory
 import com.example.novaaiagent.domain.model.VoiceSessionState
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -562,9 +560,8 @@ class NovaStateHolder(
     private val _historyLoadState = MutableStateFlow(HistoryLoadState.EMPTY)
     val historyLoadState: StateFlow<HistoryLoadState> = _historyLoadState.asStateFlow()
 
-    private var agentJob: Job? = null
-    private var timerJob: Job? = null
     private var messageObserverJob: Job? = null
+    private var historyJob: Job? = null
 
     init {
         // Never restore CONNECTED from persisted credentials. A live test is required.
@@ -637,19 +634,7 @@ class NovaStateHolder(
                     )
                 )
             }
-            viewModelScope.launch {
-                db.conversationDao().observeAll().collect { rows ->
-                    _conversations.value = rows.map {
-                        ConversationSummary(
-                            id = it.id,
-                            title = it.title,
-                            preview = it.preview,
-                            updatedAt = formatMillis(it.updatedAtMillis)
-                        )
-                    }
-                    syncHistoryFromSources()
-                }
-            }
+            reloadHistory()
             viewModelScope.launch {
                 db.memoryDao().observeAll().collect { rows ->
                     _memories.value = rows.map {
@@ -661,11 +646,6 @@ class NovaStateHolder(
                             updatedAt = formatMillis(it.updatedAtMillis)
                         )
                     }
-                }
-            }
-            viewModelScope.launch {
-                db.agentDao().observeRuns().collect {
-                    syncHistoryFromSources(it)
                 }
             }
             viewModelScope.launch {
@@ -722,24 +702,37 @@ class NovaStateHolder(
         }
     }
 
-    private var latestAgentRuns: List<AgentRunEntity> = emptyList()
 
-    private fun syncHistoryFromSources(agentRuns: List<AgentRunEntity>? = null) {
-        if (agentRuns != null) latestAgentRuns = agentRuns
-        val chatItems = _conversations.value.map {
-            HistoryRecord(
+    fun reloadHistory() {
+        val db = database ?: return
+        historyJob?.cancel()
+        _historyLoadState.value = HistoryLoadState.LOADING
+        historyJob = viewModelScope.launch {
+            kotlinx.coroutines.flow.combine(db.conversationDao().observeAll(), db.agentDao().observeRuns()) { chats, runs ->
+                chats to runs
+            }.catch { _historyLoadState.value = HistoryLoadState.ERROR }
+                .collect { (chats, runs) -> syncHistoryFromSources(chats, runs) }
+        }
+    }
+
+    private fun syncHistoryFromSources(chats: List<ConversationEntity>, runs: List<AgentRunEntity>) {
+        _conversations.value = chats.map {
+            ConversationSummary(id = it.id, title = it.title, preview = it.preview, updatedAt = formatMillis(it.updatedAtMillis))
+        }
+        val chatItems = chats.map {
+            it.updatedAtMillis to HistoryRecord(
                 id = it.id,
                 type = HistoryType.CHAT,
                 title = it.title,
                 summary = it.preview,
                 status = AgentLifecycleState.COMPLETED,
-                timestamp = it.updatedAt
+                timestamp = formatMillis(it.updatedAtMillis)
             )
         }
-        val agentItems = latestAgentRuns.map { run ->
+        val agentItems = runs.map { run ->
             val state = runCatching { AgentLifecycleState.valueOf(run.lifecycle) }
-                .getOrDefault(AgentLifecycleState.COMPLETED)
-            HistoryRecord(
+                .getOrDefault(AgentLifecycleState.FAILED)
+            run.startedAtMillis to HistoryRecord(
                 id = run.id,
                 type = HistoryType.AGENT,
                 title = run.title,
@@ -748,7 +741,7 @@ class NovaStateHolder(
                 timestamp = formatMillis(run.startedAtMillis)
             )
         }
-        val merged = (agentItems + chatItems)
+        val merged = (agentItems + chatItems).sortedByDescending { it.first }.map { it.second }
         _history.value = merged
         _historyLoadState.value = if (merged.isEmpty()) HistoryLoadState.EMPTY else HistoryLoadState.SUCCESS
     }
@@ -1911,203 +1904,28 @@ class NovaStateHolder(
             )
             return
         }
-        agentJob?.cancel()
-        timerJob?.cancel()
-        val isFa = _settings.value.language == AppLanguage.FA
-        val cleanRequest = requestText.trim().ifEmpty {
-            if (isFa) "بررسی وضعیت دستگاه و آماده‌سازی خلاصه وظایف" else "Check device readiness and summarize tasks"
-        }
-        val runId = "run-${UUID.randomUUID()}"
-        val initialSteps = listOf(
-            AgentStep(1, "درک هدف کاربر", "Parse user intent", "intent_parser", RiskLevel.LOW, AgentLifecycleState.PLANNING),
-            AgentStep(2, "گردآوری وضعیت و حافظه", "Collect context & memory", "memory_reader", RiskLevel.LOW, AgentLifecycleState.IDLE),
-            AgentStep(3, "ارسال خلاصه بیرونی (نیازمند تأیید)", "Send external summary (approval)", "messaging_dispatch", RiskLevel.HIGH, AgentLifecycleState.IDLE),
-            AgentStep(4, "راستی‌آزمایی و ثبت گزارش", "Verify output & log report", "verifier", RiskLevel.LOW, AgentLifecycleState.IDLE)
-        )
-        val startMillis = System.currentTimeMillis()
-        _agentState.value = AgentTaskState(
-            taskTitleFa = "وظیفه فعال Agent",
-            taskTitleEn = "Active Agent Task",
-            userRequest = cleanRequest,
-            lifecycle = AgentLifecycleState.PLANNING,
-            startedAtMillis = startMillis,
-            elapsedSeconds = 0L,
-            steps = initialSteps,
-            statusNoteFa = "در حال تولید برنامه عملیاتی…",
-            statusNoteEn = "Building execution plan…"
-        )
-        persistAgentRun(runId, cleanRequest, AgentLifecycleState.PLANNING, startMillis, 0L, initialSteps)
-        startTimer(startMillis)
-
-        agentJob = viewModelScope.launch {
-            delay(800)
-            val s2 = initialSteps.map {
-                when (it.index) {
-                    1 -> it.copy(status = AgentLifecycleState.COMPLETED, output = "Intent parsed safely.")
-                    2 -> it.copy(status = AgentLifecycleState.RUNNING)
-                    else -> it
-                }
-            }
-            _agentState.update {
-                it.copy(
-                    lifecycle = AgentLifecycleState.RUNNING,
-                    steps = s2,
-                    lastToolOutput = "intent_parser -> OK",
-                    statusNoteFa = "در حال اجرای گام ۲ از ۴…",
-                    statusNoteEn = "Executing step 2 of 4…"
-                )
-            }
-            delay(900)
-            val s3 = s2.map {
-                when (it.index) {
-                    2 -> it.copy(status = AgentLifecycleState.COMPLETED, output = "Loaded ${_memories.value.size} memory items.")
-                    3 -> it.copy(status = AgentLifecycleState.WAITING_APPROVAL)
-                    else -> it
-                }
-            }
-            _agentState.update {
-                it.copy(
-                    lifecycle = AgentLifecycleState.WAITING_APPROVAL,
-                    pendingApprovalReasonFa = "گام ۳ سطح ریسک HIGH دارد و نیازمند تأیید صریح شماست.",
-                    pendingApprovalReasonEn = "Step 3 is HIGH risk and requires your explicit approval.",
-                    steps = s3,
-                    lastToolOutput = "memory_reader -> ${_memories.value.size} entries",
-                    statusNoteFa = "متوقف‌شده برای تأیید امنیتی کاربر.",
-                    statusNoteEn = "Paused awaiting user security approval."
-                )
-            }
-            persistAgentRun(runId, cleanRequest, AgentLifecycleState.WAITING_APPROVAL, startMillis, _agentState.value.elapsedSeconds, s3)
-        }
+        reportMissingAgent(requestText)
     }
 
-    private fun persistAgentRun(
-        runId: String,
-        userRequest: String,
-        lifecycle: AgentLifecycleState,
-        startedAtMillis: Long,
-        elapsedSeconds: Long,
-        steps: List<AgentStep>
-    ) {
-        val db = database ?: return
-        viewModelScope.launch {
-            db.agentDao().upsertRun(
-                AgentRunEntity(
-                    id = runId,
-                    title = userRequest.take(30),
-                    userRequest = userRequest,
-                    lifecycle = lifecycle.name,
-                    startedAtMillis = startedAtMillis,
-                    elapsedSeconds = elapsedSeconds
-                )
-            )
-            db.agentDao().upsertSteps(
-                steps.map {
-                    AgentStepEntity(
-                        id = "$runId-${it.index}",
-                        runId = runId,
-                        stepIndex = it.index,
-                        titleFa = it.titleFa,
-                        titleEn = it.titleEn,
-                        toolName = it.toolName,
-                        riskLevel = it.riskLevel.name,
-                        status = it.status.name,
-                        output = it.output
-                    )
-                }
-            )
-        }
+    private fun reportMissingAgent(request: String) {
+        _agentState.value = AgentTaskState(
+            userRequest = request,
+            lifecycle = AgentLifecycleState.FAILED,
+            statusNoteFa = "موتور اجرای ایجنت در دسترس نیست؛ کاری انجام نشد.",
+            statusNoteEn = "Agent unavailable. No action was performed."
+        )
     }
 
     fun approveAgentAction() {
         if (securityGuard?.isEmergencyStopped() == true) { showEmergencyStatus(true); return }
-        orchestrator?.let { it.approvePending(); return }
-        val current = _agentState.value
-        if (current.lifecycle != AgentLifecycleState.WAITING_APPROVAL &&
-            current.lifecycle != AgentLifecycleState.WAITING_USER
-        ) return
-        agentJob?.cancel()
-        agentJob = viewModelScope.launch {
-            _agentState.update {
-                it.copy(
-                    lifecycle = AgentLifecycleState.RUNNING,
-                    pendingApprovalReasonFa = null,
-                    pendingApprovalReasonEn = null,
-                    steps = it.steps.map { s -> if (s.index == 3) s.copy(status = AgentLifecycleState.RUNNING) else s },
-                    statusNoteFa = "تأیید دریافت شد؛ در حال اجرای گام ۳…",
-                    statusNoteEn = "Approval granted; executing step 3…"
-                )
-            }
-            delay(800)
-            _agentState.update {
-                it.copy(
-                    lifecycle = AgentLifecycleState.RETRYING,
-                    steps = it.steps.map { s ->
-                        when (s.index) {
-                            3 -> s.copy(status = AgentLifecycleState.COMPLETED, output = "Approved step completed.")
-                            4 -> s.copy(status = AgentLifecycleState.RUNNING)
-                            else -> s
-                        }
-                    },
-                    lastToolOutput = "messaging_dispatch -> OK",
-                    statusNoteFa = "در حال راستی‌آزمایی نهایی…",
-                    statusNoteEn = "Running final verification…"
-                )
-            }
-            delay(600)
-            timerJob?.cancel()
-            val finalSteps = _agentState.value.steps.map { s ->
-                if (s.index == 4) s.copy(status = AgentLifecycleState.COMPLETED, output = "All steps verified.") else s
-            }
-            _agentState.update {
-                it.copy(
-                    lifecycle = AgentLifecycleState.COMPLETED,
-                    steps = finalSteps,
-                    lastToolOutput = "verifier -> PASSED",
-                    statusNoteFa = "وظیفه با موفقیت تکمیل شد.",
-                    statusNoteEn = "Task completed successfully."
-                )
-            }
-            persistAgentRun(
-                "run-${UUID.randomUUID()}",
-                _agentState.value.userRequest,
-                AgentLifecycleState.COMPLETED,
-                _agentState.value.startedAtMillis ?: System.currentTimeMillis(),
-                _agentState.value.elapsedSeconds,
-                finalSteps
-            )
-        }
+        orchestrator?.approvePending() ?: reportMissingAgent(_agentState.value.userRequest)
     }
 
-    fun pauseAgent() {
-        orchestrator?.let { it.pause(); return }
-        if (_agentState.value.lifecycle == AgentLifecycleState.RUNNING ||
-            _agentState.value.lifecycle == AgentLifecycleState.PLANNING
-        ) {
-            agentJob?.cancel()
-            _agentState.update {
-                it.copy(
-                    lifecycle = AgentLifecycleState.PAUSED,
-                    statusNoteFa = "اجرا موقتاً متوقف شد.",
-                    statusNoteEn = "Execution paused."
-                )
-            }
-        }
-    }
+    fun pauseAgent() { orchestrator?.pause() }
 
     fun resumeAgent() {
         if (securityGuard?.isEmergencyStopped() == true) { showEmergencyStatus(true); return }
-        orchestrator?.let { it.resume(); return }
-        if (_agentState.value.lifecycle == AgentLifecycleState.PAUSED) {
-            _agentState.update {
-                it.copy(
-                    lifecycle = AgentLifecycleState.WAITING_APPROVAL,
-                    pendingApprovalReasonFa = "ادامه اجرا نیازمند تأیید گام ۳ است.",
-                    pendingApprovalReasonEn = "Resuming requires approval for step 3.",
-                    statusNoteFa = "آماده تأیید برای ادامه.",
-                    statusNoteEn = "Ready for approval to resume."
-                )
-            }
-        }
+        orchestrator?.resume() ?: reportMissingAgent(_agentState.value.userRequest)
     }
 
     fun toggleLiveMonitorExpanded() {
@@ -2133,8 +1951,6 @@ class NovaStateHolder(
     fun cancelAgent() {
         backgroundTaskScheduler?.cancelAgentDiagnostics()
         orchestrator?.let { it.cancelAll(); return }
-        agentJob?.cancel()
-        timerJob?.cancel()
         _agentState.update {
             it.copy(
                 lifecycle = AgentLifecycleState.CANCELLED,
@@ -2149,17 +1965,6 @@ class NovaStateHolder(
                 statusNoteFa = "عملیات با Kill Switch لغو شد.",
                 statusNoteEn = "Operation cancelled via Kill Switch."
             )
-        }
-    }
-
-    private fun startTimer(startMillis: Long) {
-        timerJob?.cancel()
-        timerJob = viewModelScope.launch {
-            while (true) {
-                delay(1000)
-                val elapsed = (System.currentTimeMillis() - startMillis) / 1000L
-                _agentState.update { it.copy(elapsedSeconds = elapsed) }
-            }
         }
     }
 
@@ -2539,9 +2344,11 @@ class NovaStateHolder(
             return
         }
         viewModelScope.launch {
-            database.agentDao().deleteRun(id)
-            database.messageReportDao().clearForConversation(id)
-            database.conversationDao().deleteById(id)
+            database.withTransaction {
+                database.agentDao().deleteRun(id)
+                database.messageReportDao().clearForConversation(id)
+                database.conversationDao().deleteById(id)
+            }
         }
     }
 
@@ -2554,10 +2361,12 @@ class NovaStateHolder(
             return
         }
         viewModelScope.launch {
-            database.agentDao().clearAllRuns()
-            database.messageReportDao().clearAll()
-            database.messageDao().clearAll()
-            database.conversationDao().clearAll()
+            database.withTransaction {
+                database.agentDao().clearAllRuns()
+                database.messageReportDao().clearAll()
+                database.messageDao().clearAll()
+                database.conversationDao().clearAll()
+            }
         }
     }
 
@@ -2573,10 +2382,6 @@ class NovaStateHolder(
         viewModelScope.launch {
             database.memoryDao().clearAll()
         }
-    }
-
-    fun simulateHistoryState(state: HistoryLoadState) {
-        _historyLoadState.value = state
     }
 
     private fun defaultTools(): List<NovaToolItem> {
@@ -2599,8 +2404,6 @@ class NovaStateHolder(
 
     override fun onCleared() {
         super.onCleared()
-        agentJob?.cancel()
-        timerJob?.cancel()
         messageObserverJob?.cancel()
         voiceEngine?.release()
     }

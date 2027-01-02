@@ -45,14 +45,22 @@ class NovaBackgroundWorker(
     override suspend fun doWork(): Result {
         if (inputData.getBoolean(KEY_AGENT_ANALYSIS, false)) return executeOfflineAnalysis()
         if (inputData.getString(KEY_AGENT_REQUEST) != null) return executeAgentDiagnostics()
-        val taskLabel = inputData.getString(KEY_TASK_LABEL) ?: "NOVA Sync"
         val isReminder = inputData.getBoolean(KEY_IS_REMINDER, false)
-        return try {
-            notifyCompletion(taskLabel, isReminder)
-            Result.success()
+        val label = if (isReminder) inputData.getString(KEY_TASK_LABEL).orEmpty()
+            else "NOVA • آزمایش اعلان / Notification test"
+        val outcome = try {
+            if (label.isBlank() || !notifyCompletion(label, isReminder)) Result.failure()
+            else Result.success()
+        } catch (_: SecurityException) {
+            Result.failure()
         } catch (_: Exception) {
-            if (runAttemptCount < 2) Result.retry() else Result.failure()
+            if (runAttemptCount < 2) return Result.retry()
+            Result.failure()
         }
+        inputData.getString(KEY_SCHEDULED_TASK_ID)?.let {
+            BackgroundTaskScheduler(applicationContext).forgetReminder(it)
+        }
+        return outcome
     }
 
     private suspend fun executeOfflineAnalysis(): Result {
@@ -93,7 +101,7 @@ class NovaBackgroundWorker(
             }
             if (stored && app.preferencesStore.settingsFlow.first().notificationsEnabled) {
                 runCatching { notifyCompletion(
-                    if (fa) "وضعیت تحلیل آفلاین آماده است" else "Offline analysis status is ready", false, agentReport = true) }
+                    if (fa) "وضعیت تحلیل آفلاین آماده است" else "Offline analysis status is ready", false) }
             }
             return if (success) Result.success() else Result.failure()
         }
@@ -246,7 +254,7 @@ class NovaBackgroundWorker(
             }
             // Notify only after the result is actually saved; never put private measurements in the notification.
             if (stored && app.preferencesStore.settingsFlow.first().notificationsEnabled) {
-                runCatching { notifyCompletion(if (fa) "گزارش بررسی دستگاه آماده است" else "Device diagnostics report is ready", false, agentReport = true) }
+                runCatching { notifyCompletion(if (fa) "گزارش بررسی دستگاه آماده است" else "Device diagnostics report is ready", false) }
             }
             if (success) Result.success() else Result.failure()
         } catch (cancelled: CancellationException) {
@@ -256,28 +264,31 @@ class NovaBackgroundWorker(
         }
     }
 
-    private fun notifyCompletion(taskLabel: String, isReminder: Boolean, agentReport: Boolean = false) {
+    private fun notifyCompletion(taskLabel: String, isReminder: Boolean): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 applicationContext,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
+            if (!granted) return false
         }
         val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "NOVA Background Tasks", NotificationManager.IMPORTANCE_DEFAULT)
         )
+        if (!nm.areNotificationsEnabled() ||
+            nm.getNotificationChannel(CHANNEL_ID)?.importance == NotificationManager.IMPORTANCE_NONE) return false
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(if (isReminder) "یادآور NOVA" else "NOVA AI Agent")
-            .setContentText(if (isReminder || agentReport) taskLabel else "$taskLabel completed")
+            .setContentText(taskLabel)
             .setStyle(NotificationCompat.BigTextStyle().bigText(taskLabel))
             .setAutoCancel(true)
             .build()
         val notificationId = inputData.getString(KEY_SCHEDULED_TASK_ID)?.hashCode()
             ?: taskLabel.hashCode()
         NotificationManagerCompat.from(applicationContext).notify(notificationId, notification)
+        return true
     }
 
     companion object {

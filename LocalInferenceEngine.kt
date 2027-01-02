@@ -18,6 +18,7 @@ import com.google.mlkit.nl.translate.TranslateRemoteModel
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.TranslatorOptions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import android.content.Context
 import android.content.Intent
@@ -1278,7 +1279,7 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
         if (part.canonicalFile != File(targetParent.canonicalFile, part.name))
             return@withContext Result.failure(androidx.work.workDataOf("storage" to "INVALID_OR_UNAVAILABLE"))
         val legacyPart = File(GemmaTextPack.legacyFile(applicationContext).path + ".part")
-        if (!part.exists() && legacyPart.isFile) {
+        if (!part.exists() && !File(part.path + ".rejected").exists() && legacyPart.isFile) {
             // Preserve the old partial until the new copy is completely staged.
             if (targetParent.usableSpace < legacyPart.length()) return@withContext Result.failure(
                 androidx.work.workDataOf("error" to "فضای ذخیره‌سازی کافی نیست"))
@@ -1298,7 +1299,7 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
             return@withContext finishInstalled(target)
         }
         if (part.length() > GemmaTextStoragePolicy.MAX_BYTES)
-            return@withContext Result.failure(androidx.work.workDataOf("error" to "حجم فایل موقت نامعتبر است؛ فایل حذف نشد"))
+            return@withContext rejectPart(part)
         if (targetParent.usableSpace + part.length() < 2_250_000_000L)
             return@withContext Result.failure(androidx.work.workDataOf("error" to "فضای ذخیره‌سازی کافی نیست"))
         GemmaTextPack.activity.value = "در حال دانلود مترجم"
@@ -1310,44 +1311,42 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
                 .header("Accept-Encoding", "identity").apply {
                     if (offset > 0) header("Range", "bytes=$offset-")
                 }.build()
-            client.newCall(request).execute().use { response ->
-                if (response.code == 416) {
-                    if (part.isFile && part.inputStream().use { GemmaTextStorage.digest(it) } == GemmaTextPack.SHA) {
-                        if (target.exists()) return@withContext Result.failure()
-                        java.nio.file.Files.move(part.toPath(), target.toPath())
-                        GemmaTextPack.markVerified(applicationContext)
-                        return@withContext finishInstalled(target)
-                    }
-                    return@withContext Result.failure(androidx.work.workDataOf("error" to "بازه دانلود پذیرفته نشد؛ بخش قبلی محفوظ است"))
-                }
-                if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
-                val append = response.code == 206
-                if (offset > 0 && !append) return@withContext Result.failure(
-                    androidx.work.workDataOf("error" to "سرور ادامه دانلود را نپذیرفت؛ بخش قبلی محفوظ است"))
-                if (append && response.header("Content-Range")?.startsWith("bytes $offset-") != true)
-                    throw java.io.IOException("Range")
-                GemmaTextStoragePolicy.requireDownloadBody(response.body).byteStream().use { input ->
-                    java.io.FileOutputStream(part, append).use { output ->
-                        val buffer = ByteArray(128 * 1024)
-                        var total = if (append) offset else 0L
-                        var last = -1L
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val n = input.read(buffer)
-                            if (n < 0) break
-                            total += n
-                            if (total > 2_100_000_000L) {
-                                 return@withContext Result.failure(androidx.work.workDataOf("error" to "حجم نامعتبر؛ فایل موقت محفوظ است"))
-                             }
-                            output.write(buffer, 0, n)
-                            if (total / 8_000_000 > last) {
-                                last = total / 8_000_000
-                                setProgress(androidx.work.workDataOf("mb" to total / 1_000_000))
+            val call = client.newCall(request)
+            val cancellation = launch(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                try { kotlinx.coroutines.awaitCancellation() } finally { call.cancel() }
+            }
+            try {
+                call.execute().use { response ->
+                    if (offset > 0 && response.code == 416) return@withContext rejectPart(part)
+                    if (!response.isSuccessful) throw java.io.IOException("HTTP ${response.code}")
+                    val append = response.code == 206
+                    if (offset > 0 && response.code == 200) return@withContext rejectPart(part)
+                    if (!append && response.code != 200) throw java.io.IOException("Unexpected download response")
+                    if (append && response.header("Content-Range")?.startsWith("bytes $offset-") != true)
+                        throw java.io.IOException("Range")
+                    GemmaTextStoragePolicy.requireDownloadBody(response.body).byteStream().use { input ->
+                        java.io.FileOutputStream(part, append).use { output ->
+                            val buffer = ByteArray(128 * 1024)
+                            var total = if (append) offset else 0L
+                            var last = -1L
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = input.read(buffer)
+                                if (n < 0) break
+                                total += n
+                                if (total > 2_100_000_000L) {
+                                     return@withContext rejectPart(part)
+                                 }
+                                output.write(buffer, 0, n)
+                                if (total / 8_000_000 > last) {
+                                    last = total / 8_000_000
+                                    setProgress(androidx.work.workDataOf("mb" to total / 1_000_000))
+                                }
                             }
                         }
                     }
                 }
-            }
+            } finally { cancellation.cancel() }
             val hash = java.security.MessageDigest.getInstance("SHA-256")
             part.inputStream().use { stream ->
                 val buffer = ByteArray(128 * 1024)
@@ -1359,7 +1358,7 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
                 }
             }
             if (hash.digest().joinToString("") { "%02x".format(it) } != GemmaTextPack.SHA) {
-                return@withContext Result.failure(androidx.work.workDataOf("error" to "هش فایل معتبر نیست؛ فایل موقت حذف نشد"))
+                return@withContext rejectPart(part)
             }
             if (target.exists()) return@withContext Result.failure(androidx.work.workDataOf("storage" to "INVALID_OR_UNAVAILABLE"))
             java.nio.file.Files.move(part.toPath(), target.toPath())
@@ -1368,6 +1367,11 @@ class GemmaTextWorker(context: Context, params: androidx.work.WorkerParameters) 
         } catch (error: java.io.IOException) { LocalFailurePolicy.report("downloadOrRestore", error);
             downloadFailure("دانلود مترجم کامل نشد؛ فایل موقت محفوظ است", retryable = true)
         }
+    }
+
+    private fun rejectPart(part: File): Result {
+        GemmaTextStoragePolicy.quarantine(part)
+        return downloadFailure("فایل قبلی جداگانه حفظ شد. برای دریافت از ابتدا دوباره دانلود را بزنید.")
     }
 
     private suspend fun finishInstalled(target: File): Result {
@@ -1389,6 +1393,14 @@ internal object GemmaTextStoragePolicy {
     const val ORIGINAL_NAME = "translategemma-4b-it-int4-generic.litertlm"
     fun targetAt(root: File) = File(File(File(root, NovaDownloadFolder.TRANSLATION), DIRECTORY), FILE_NAME)
     const val MAX_BYTES = 2_100_000_000L
+    fun quarantine(part: File): File {
+        require(part.isFile && part.name.endsWith(".part") && part.canonicalFile == File(part.parentFile!!.canonicalFile, part.name))
+        val rejected = File(part.path + ".rejected")
+        val destination = if (rejected.exists()) File(part.path + "." + java.util.UUID.randomUUID() + ".rejected") else rejected
+        java.nio.file.Files.move(part.toPath(), destination.toPath())
+        return destination
+    }
+
     fun matches(name: String) = name == FILE_NAME || name == ORIGINAL_NAME
 
     /** Reject missing or known-empty responses before opening the partial destination. */

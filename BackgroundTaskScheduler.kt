@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -29,14 +28,9 @@ class BackgroundTaskScheduler(context: Context) {
     private val workManager = WorkManager.getInstance(appContext)
     private val preferences = appContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    fun enqueueSyncTask(label: String = "NOVA Sync") {
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
+    fun enqueueNotificationTest() {
         val request = OneTimeWorkRequestBuilder<NovaBackgroundWorker>()
-            .setConstraints(constraints)
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
-            .setInputData(workDataOf(NovaBackgroundWorker.KEY_TASK_LABEL to label))
+            .setInputData(workDataOf(NovaBackgroundWorker.KEY_TASK_LABEL to "NOVA • آزمایش اعلان / Notification test"))
             .build()
         workManager.enqueueUniqueWork(UNIQUE_WORK_NAME, ExistingWorkPolicy.KEEP, request)
     }
@@ -114,11 +108,20 @@ class BackgroundTaskScheduler(context: Context) {
     fun cancelScheduledTask(id: String) {
         if (id.isBlank()) return
         workManager.cancelUniqueWork(scheduledWorkName(id))
+        forgetReminder(id)
+    }
+
+    internal fun forgetReminder(id: String) {
         preferences.edit().remove(titleKey(id)).remove(timeKey(id)).apply()
     }
 
     fun observeScheduledTasks(): Flow<List<ScheduledNovaTask>> =
         workManager.getWorkInfosByTagFlow(SCHEDULED_TASK_TAG).map { infos ->
+            // Also clean up completed jobs from older installations.
+            infos.filter { it.state.isFinished }.forEach { info ->
+                info.tags.firstOrNull { it.startsWith(TASK_ID_TAG_PREFIX) }
+                    ?.removePrefix(TASK_ID_TAG_PREFIX)?.let(::forgetReminder)
+            }
             infos.asSequence()
                 .filter { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING }
                 .mapNotNull { info ->
@@ -136,22 +139,15 @@ class BackgroundTaskScheduler(context: Context) {
         workManager.cancelUniqueWork(UNIQUE_WORK_NAME)
     }
 
-    fun getStatusSummary(): String {
-        val infos = runCatching {
-            workManager.getWorkInfosForUniqueWork(UNIQUE_WORK_NAME).get()
-        }.getOrDefault(emptyList())
-        if (infos.isEmpty()) return "IDLE"
-        return infos.joinToString(", ") { info ->
-            when (info.state) {
-                WorkInfo.State.ENQUEUED -> "ENQUEUED"
-                WorkInfo.State.RUNNING -> "RUNNING"
-                WorkInfo.State.SUCCEEDED -> "SUCCEEDED"
-                WorkInfo.State.FAILED -> "FAILED"
-                WorkInfo.State.BLOCKED -> "BLOCKED"
-                WorkInfo.State.CANCELLED -> "CANCELLED"
-            }
+    fun observeNotificationTest(): Flow<String> =
+        workManager.getWorkInfosForUniqueWorkFlow(UNIQUE_WORK_NAME).map { infos ->
+            (infos.firstOrNull { !it.state.isFinished } ?: infos.firstOrNull())?.state?.name ?: "IDLE"
         }
-    }
+
+    fun observeFailedReminders(): Flow<Int> =
+        workManager.getWorkInfosByTagFlow(SCHEDULED_TASK_TAG).map { infos ->
+            infos.count { it.state == WorkInfo.State.FAILED }
+        }
 
     private fun scheduledWorkName(id: String) = "nova_scheduled_$id"
     private fun taskIdTag(id: String) = TASK_ID_TAG_PREFIX + id

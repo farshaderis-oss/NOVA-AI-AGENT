@@ -735,20 +735,18 @@ private fun SettingsSectionContent(
                     SettingsSection.BACKGROUND_TASKS -> {
                         val ctx = LocalContext.current
                         val scheduler = remember { BackgroundTaskScheduler(ctx) }
-                        var statusText by remember { mutableStateOf(scheduler.getStatusSummary()) }
-                        Text(if (isFa) "وضعیت صف WorkManager: $statusText" else "WorkManager status: $statusText")
+                        val statusText by remember(scheduler) { scheduler.observeNotificationTest() }
+                            .collectAsStateWithLifecycle(initialValue = "…")
+                        val failed by remember(scheduler) { scheduler.observeFailedReminders() }
+                            .collectAsStateWithLifecycle(initialValue = 0)
+                        Text(if (isFa) "وضعیت آزمایش اعلان: $statusText" else "Notification test: $statusText")
+                        if (failed > 0) Text(if (isFa) "یادآورهای ارسال‌نشده در سوابق اخیر: $failed؛ تنظیمات اعلان را بررسی کنید." else "Recent unsent reminders: $failed. Check notification settings.")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
-                                scheduler.enqueueSyncTask("NOVA Background Sync")
-                                statusText = scheduler.getStatusSummary()
-                            }) {
-                                Text(if (isFa) "زمان‌بندی" else "Enqueue")
+                            Button(onClick = scheduler::enqueueNotificationTest) {
+                                Text(if (isFa) "آزمایش اعلان" else "Test notification")
                             }
-                            TextButton(onClick = {
-                                scheduler.cancelAll()
-                                statusText = scheduler.getStatusSummary()
-                            }) {
-                                Text(if (isFa) "لغو وظیفه" else "Cancel Work")
+                            TextButton(onClick = scheduler::cancelAll) {
+                                Text(if (isFa) "لغو آزمایش" else "Cancel test")
                             }
                         }
                     }

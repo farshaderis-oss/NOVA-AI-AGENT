@@ -716,7 +716,7 @@ class AgentOrchestrator(
         steps: List<AgentStep>
     ) {
         val dao = agentDao ?: return
-        dao.upsertRun(
+        dao.saveRun(
             AgentRunEntity(
                 id = runId,
                 title = userRequest.take(30),
@@ -724,9 +724,7 @@ class AgentOrchestrator(
                 lifecycle = lifecycle.name,
                 startedAtMillis = startedAtMillis,
                 elapsedSeconds = _state.value.elapsedSeconds
-            )
-        )
-        dao.upsertSteps(
+            ),
             steps.map {
                 AgentStepEntity(
                     id = "$runId-${it.index}",

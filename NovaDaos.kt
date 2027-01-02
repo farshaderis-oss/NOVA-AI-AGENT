@@ -95,7 +95,18 @@ interface AgentDao {
     @Query("SELECT * FROM agent_runs ORDER BY startedAtMillis DESC")
     fun observeRuns(): Flow<List<AgentRunEntity>>
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @androidx.room.Transaction
+    suspend fun saveRun(run: AgentRunEntity, steps: List<AgentStepEntity>) {
+        require(steps.all { it.runId == run.id })
+        upsertRun(run)
+        clearSteps(run.id)
+        upsertSteps(steps)
+    }
+
+    @Query("DELETE FROM agent_steps WHERE runId = :runId")
+    suspend fun clearSteps(runId: String)
+
+    @Upsert
     suspend fun upsertRun(run: AgentRunEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
