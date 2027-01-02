@@ -192,6 +192,38 @@ jobs:
 
           echo "NOVA AI Agent v0.8.0-Pro structure assembled successfully."
 
+      - name: Verify backup and sharing boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          ns = '{http://schemas.android.com/apk/res/android}'
+          app = ET.parse("app/src/main/AndroidManifest.xml").getroot().find("application")
+          assert app is not None and app.get(ns + "allowBackup") == "false"
+          assert app.get(ns + "dataExtractionRules") == "@xml/data_extraction_rules"
+          assert app.get(ns + "fullBackupContent") == "@xml/backup_rules"
+          root = Path("app/src/main/res/xml")
+          domains = {"file", "database", "sharedpref", "external", "root",
+                     "device_file", "device_database", "device_sharedpref", "device_root"}
+          def verify(section):
+              assert section is not None
+              assert not section.findall("include"), "Unexpected backup include"
+              excluded = {e.attrib.get("domain") for e in section.findall("exclude") if e.attrib.get("path") == "."}
+              assert domains <= excluded, "Incomplete backup exclusions"
+          verify(ET.parse(root / "backup_rules.xml").getroot())
+          rules = ET.parse(root / "data_extraction_rules.xml").getroot()
+          verify(rules.find("cloud-backup"))
+          verify(rules.find("device-transfer"))
+          provider = next(p for p in app.findall("provider") if p.get(ns + "name") == "androidx.core.content.FileProvider")
+          assert provider.get(ns + "exported") == "false"
+          assert provider.get(ns + "grantUriPermissions") == "true"
+          paths = list(ET.parse(root / "file_paths.xml").getroot())
+          assert len(paths) == 1 and paths[0].tag == "cache-path" and paths[0].get("path") == "camera/"
+          print("Backup and sharing boundaries verified")
+          PY
+
       - name: Run unit tests
         id: unit_tests
         run: gradle testCompactUnitTest --no-daemon --stacktrace
@@ -275,3 +307,35 @@ jobs:
             app/build/outputs/apk/compact/app-compact.apk
             app/build/outputs/apk/compact/app-compact.apk.sha256
           if-no-files-found: error
+
+      # Production build is verified without introducing or exposing signing secrets on PRs.
+      # This unsigned output is not uploaded as an installable distributable.
+      - name: Verify optimized unsigned release APK and AAB
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in NOVA_RELEASE_STORE_FILE NOVA_RELEASE_STORE_PASSWORD NOVA_RELEASE_KEY_ALIAS NOVA_RELEASE_KEY_PASSWORD; do
+            if [[ -v "$name" ]]; then echo "Release credentials are not allowed in this PR validation job"; exit 1; fi
+          done
+          gradle assembleRelease bundleRelease --no-daemon --stacktrace
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          aab=app/build/outputs/bundle/release/app-release.aab
+          mapping=app/build/outputs/mapping/release/mapping.txt
+          test -s "$apk" && test -s "$aab" && test -s "$mapping"
+          tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          "$tools/aapt" dump badging "$apk" > /tmp/nova-release-badging.txt
+          grep -q "^package: name='com.example.novaaiagent' " /tmp/nova-release-badging.txt
+          if grep -q '^application-debuggable' /tmp/nova-release-badging.txt; then exit 1; fi
+          if "$tools/apksigner" verify "$apk" >/dev/null 2>&1; then
+            echo "Unexpected signer in unsigned-release validation"; exit 1
+          fi
+          unzip -Z1 "$apk" > /tmp/nova-release-apk-entries.txt
+          abis=$(grep '^lib/' /tmp/nova-release-apk-entries.txt | cut -d/ -f2 | sort -u)
+          test "$abis" = "arm64-v8a"
+          for lib in liblitertlm_jni.so libllm_inference_engine_jni.so libtranslate_jni.so; do
+            grep -Fx "lib/arm64-v8a/$lib" /tmp/nova-release-apk-entries.txt
+          done
+          size=$(stat -c %s "$apk")
+          test "$size" -le 55000000
+          echo "Unsigned optimized release APK: $size bytes; AAB and R8 mapping verified." | tee -a "$GITHUB_STEP_SUMMARY"
+          sha256sum "$apk" "$aab" | tee -a "$GITHUB_STEP_SUMMARY"

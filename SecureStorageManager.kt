@@ -23,7 +23,7 @@ class SecureStorageManager(context: Context) {
     private fun getOrCreateKey(forceRecreate: Boolean = false): SecretKey {
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         if (forceRecreate && keyStore.containsAlias(KEY_ALIAS)) {
-            runCatching { keyStore.deleteEntry(KEY_ALIAS) }
+            keyStore.deleteEntry(KEY_ALIAS)
         }
         val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
         if (existing != null) return existing
@@ -52,9 +52,7 @@ class SecureStorageManager(context: Context) {
     @Synchronized
     fun saveSecret(key: String, plainValue: String): Boolean {
         if (plainValue.isBlank()) {
-            removeSecret(key)
-            lastWriteResult = SecretWriteResult.REMOVED
-            return true
+            return removeSecretConfirmed(key)
         }
         return try {
             encryptAndStore(key, plainValue, forceRecreate = false)
@@ -63,9 +61,9 @@ class SecureStorageManager(context: Context) {
         } catch (_: KeyPermanentlyInvalidatedException) {
             // Keystore invalidation makes old ciphertext unreadable. Clear only this vault,
             // recreate the key and persist the currently submitted secret; report the reset.
-            prefs.edit().clear().commit()
             try {
-                encryptAndStore(key, plainValue, forceRecreate = true)
+                // Commit the reset and new ciphertext together; do not clear first.
+                encryptAndStore(key, plainValue, forceRecreate = true, clearVault = true)
                 lastWriteResult = SecretWriteResult.SAVED_AFTER_KEY_RESET
                 true
             } catch (_: Exception) {
@@ -78,7 +76,7 @@ class SecureStorageManager(context: Context) {
         }
     }
 
-    private fun encryptAndStore(key: String, plainValue: String, forceRecreate: Boolean) {
+    private fun encryptAndStore(key: String, plainValue: String, forceRecreate: Boolean, clearVault: Boolean = false) {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         // Let Android Keystore generate a fresh nonce while randomized encryption is enforced.
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(forceRecreate))
@@ -87,11 +85,12 @@ class SecureStorageManager(context: Context) {
         val iv = Base64.encodeToString(ivBytes, Base64.NO_WRAP)
         val encrypted = cipher.doFinal(plainValue.toByteArray(Charsets.UTF_8))
         val encoded = Base64.encodeToString(encrypted, Base64.NO_WRAP)
-        check(prefs.edit()
-            .putString(key, "$FORMAT_V2_PREFIX$iv:$encoded")
-            .commit()) { "Secure preference commit failed" }
+        val editor = prefs.edit()
+        if (clearVault) editor.clear()
+        check(editor.putString(key, "$FORMAT_V2_PREFIX$iv:$encoded").commit()) { "Secure preference commit failed" }
     }
 
+    @Synchronized
     fun getSecret(key: String): String? {
         val stored = prefs.getString(key, null) ?: return null
         val payload = if (stored.startsWith(FORMAT_V2_PREFIX)) {
@@ -105,10 +104,13 @@ class SecureStorageManager(context: Context) {
             val iv = Base64.decode(parts[0], Base64.NO_WRAP)
             val data = Base64.decode(parts[1], Base64.NO_WRAP)
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            // Reading must never create a fresh key for existing ciphertext.
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val existingKey = keyStore.getKey(KEY_ALIAS, null) as? SecretKey ?: return null
+            cipher.init(Cipher.DECRYPT_MODE, existingKey, GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(data), Charsets.UTF_8)
         } catch (_: KeyPermanentlyInvalidatedException) {
-            removeSecret(key)
+            // Leave ciphertext untouched; only an explicit write can reset the vault.
             null
         } catch (_: Exception) {
             null
@@ -117,8 +119,15 @@ class SecureStorageManager(context: Context) {
 
     fun hasSecret(key: String): Boolean = !getSecret(key).isNullOrBlank()
 
+    @Synchronized
     fun removeSecret(key: String) {
-        prefs.edit().remove(key).apply()
+        removeSecretConfirmed(key)
+    }
+
+    private fun removeSecretConfirmed(key: String): Boolean {
+        val removed = try { prefs.edit().remove(key).commit() } catch (_: Exception) { false }
+        lastWriteResult = if (removed) SecretWriteResult.REMOVED else SecretWriteResult.FAILED
+        return removed
     }
 
     fun saveApiKey(apiKey: String): Boolean = saveSecret(KEY_GEMINI_API, apiKey.trim())
@@ -142,7 +151,7 @@ class SecureStorageManager(context: Context) {
     private fun getOpenRouterBackupKey(slot: Int): String? = if (slot in 1..3) getSecret("openrouter_backup_$slot") else null
     fun openRouterBackupSlots(): Set<Int> = (1..3).filter { !getOpenRouterBackupKey(it).isNullOrBlank() }.toSet()
     @Synchronized
-    fun removeOpenRouterBackupKey(slot: Int): Boolean = slot in 1..3 && prefs.edit().remove("openrouter_backup_$slot").commit()
+    fun removeOpenRouterBackupKey(slot: Int): Boolean = slot in 1..3 && removeSecretConfirmed("openrouter_backup_$slot")
     fun authorizedOpenRouterBackupKeys(primary: String): List<String> = if (primary.isNotBlank() && primary == getOpenRouterKey())
         (1..3).mapNotNull(::getOpenRouterBackupKey).filter { it.isNotBlank() && it != primary }.distinct() else emptyList()
 

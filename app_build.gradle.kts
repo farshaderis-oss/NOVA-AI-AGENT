@@ -10,6 +10,20 @@ room {
     schemaDirectory("$projectDir/schemas")
 }
 
+// Production signing is opt-in. The compact test APK keeps its existing debug signer.
+val releaseSigningNames = listOf("NOVA_RELEASE_STORE_FILE", "NOVA_RELEASE_STORE_PASSWORD",
+    "NOVA_RELEASE_KEY_ALIAS", "NOVA_RELEASE_KEY_PASSWORD")
+val releaseSigningValues = releaseSigningNames.associateWith { providers.environmentVariable(it).orNull }
+val releaseSigningRequested = releaseSigningValues.values.any { it != null }
+if (releaseSigningRequested) {
+    require(releaseSigningValues.values.all { !it.isNullOrBlank() }) {
+        "Incomplete NOVA release signing configuration; supply all four environment variables."
+    }
+    require(file(requireNotNull(releaseSigningValues["NOVA_RELEASE_STORE_FILE"])).isFile) {
+        "NOVA release signing keystore file is unavailable."
+    }
+}
+
 android {
     namespace = "com.example.novaaiagent"
     compileSdk = 35
@@ -27,8 +41,20 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseSigningRequested) {
+            create("novaRelease") {
+                storeFile = file(requireNotNull(releaseSigningValues["NOVA_RELEASE_STORE_FILE"]))
+                storePassword = releaseSigningValues["NOVA_RELEASE_STORE_PASSWORD"]
+                keyAlias = releaseSigningValues["NOVA_RELEASE_KEY_ALIAS"]
+                keyPassword = releaseSigningValues["NOVA_RELEASE_KEY_PASSWORD"]
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (releaseSigningRequested) signingConfig = signingConfigs.getByName("novaRelease")
             ndk { abiFilters.add("arm64-v8a") }
             isMinifyEnabled = true
             isShrinkResources = true

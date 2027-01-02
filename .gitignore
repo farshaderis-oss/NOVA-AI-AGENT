@@ -15,3 +15,11 @@ local.properties
 **/reports/
 *.log
 *.hprof
+
+# Never commit production signing material or local signing configuration
+*.jks
+*.keystore
+*.p12
+*.pfx
+keystore.properties
+signing.properties
