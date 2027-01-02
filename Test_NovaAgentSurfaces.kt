@@ -1,6 +1,8 @@
 package com.example.novaaiagent
 
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
+import com.example.novaaiagent.ui.components.novaAgentFooterMaxHeight
 import com.example.novaaiagent.domain.model.NovaAppearanceStyle
 import com.example.novaaiagent.ui.components.novaAgentPalette
 import org.junit.Assert.assertEquals
@@ -9,6 +11,17 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class Test_NovaAgentSurfaces {
+    @Test fun actionFooterLeavesFormSpaceOnShortAndKeyboardReducedScreens() {
+        for (height in listOf(0, 120, 200, 320, 480, 800, 1200)) {
+            val limit = novaAgentFooterMaxHeight(height.dp)
+            assertTrue(limit >= 0.dp)
+            assertTrue(limit <= height.dp * 0.45f)
+            assertTrue(limit <= 180.dp)
+        }
+        assertEquals(90.dp, novaAgentFooterMaxHeight(200.dp))
+        assertEquals(180.dp, novaAgentFooterMaxHeight(800.dp))
+    }
+
     @Test fun allFourCombinationsRetainOpaqueModalBackingAndReadableText() {
         NovaAppearanceStyle.entries.forEach { style ->
             listOf(false, true).forEach { dark ->

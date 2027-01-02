@@ -789,7 +789,7 @@ private fun SettingsSectionContent(
                             label = { Text(if (isFa) "فهرست مجاز شناسه بسته‌ها" else "Allowed package names") },
                             supportingText = { Text(if (isFa) "شناسه‌ها را با ویرگول جدا کن؛ فهرست خالی به معنی مسدود بودن همه اعلان‌هاست." else "Comma-separated package IDs. Empty list blocks all notifications.") },
                             modifier = Modifier.fillMaxWidth(),
-                            minLines = 2
+                            minLines = 2, maxLines = 5
                         )
                         Button(onClick = {
                             NotificationCapturePolicy.update(ctx, captureEnabled && hasAccess, allowlistText.split(',').map { it.trim() }.filter { it.isNotBlank() }.toSet())
@@ -893,7 +893,8 @@ private fun NovaNotebookPage(isFa: Boolean, createImmediately: Boolean = false) 
         var title by remember(note.id) { mutableStateOf(note.title) }
         var body by remember(note.id) { mutableStateOf(note.body) }
         AlertDialog(onDismissRequest = { editing = null }, title = { Text(if (isFa) "یادداشت" else "Note") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            text = { Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(title, { title = it.take(160) }, label = { Text(if (isFa) "عنوان" else "Title") })
                 OutlinedTextField(body, { body = it.take(10000) }, label = { Text(if (isFa) "متن" else "Text") }, minLines = 4, maxLines = 8)
             } },

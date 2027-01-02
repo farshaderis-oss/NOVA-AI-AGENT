@@ -242,6 +242,7 @@ fun ProvidersScreen(
         }
         var showFeedback by remember(entry.id) { mutableStateOf(false) }
         var modelSearch by remember(entry.id) { mutableStateOf("") }
+        var showModelCatalog by remember(entry.id) { mutableStateOf(false) }
         var modelFilter by remember(entry.id) { mutableStateOf(OpenRouterModelFilter.FREE) }
         var showBackups by remember(entry.id) { mutableStateOf(false) }
         var backupSlot by remember(entry.id) { mutableStateOf(1) }
@@ -249,191 +250,29 @@ fun ProvidersScreen(
         val openRouterRouteAllowed = modelInput.trim() !in disabledOpenRouterModels &&
             (modelInput.trim() != "openrouter/free" || disabledOpenRouterModels.none { it != "openrouter/free" })
 
+        val liveStatus = providerConnectionStatuses[entry.id] ?: ProviderConnectionStatus.NOT_TESTED
+        val liveStatusLabel = when (liveStatus) {
+            ProviderConnectionStatus.NOT_TESTED -> if (isFa) "اتصال بررسی نشده" else "Not tested"
+            ProviderConnectionStatus.NOT_CONFIGURED -> if (isFa) "کلید یا تنظیمات ثبت نشده" else "Not configured"
+            ProviderConnectionStatus.CONNECTING -> if (isFa) "در حال اتصال…" else "Connecting…"
+            ProviderConnectionStatus.CONNECTED -> if (isFa) "اتصال واقعی موفق" else "Connected"
+            ProviderConnectionStatus.AUTHENTICATION_FAILED -> if (isFa) "خطای احراز هویت" else "Authentication failed"
+            ProviderConnectionStatus.RATE_LIMITED -> if (isFa) "محدودیت درخواست" else "Rate limited"
+            ProviderConnectionStatus.NETWORK_UNAVAILABLE -> if (isFa) "شبکه در دسترس نیست" else "Network unavailable"
+            ProviderConnectionStatus.SERVER_UNAVAILABLE -> if (isFa) "سرور در دسترس نیست" else "Server unavailable"
+            ProviderConnectionStatus.CONFIGURATION_ERROR -> if (isFa) "خطای تنظیمات" else "Configuration error"
+            ProviderConnectionStatus.UNKNOWN_ERROR -> if (isFa) "خطای نامشخص" else "Unknown error"
+        }
+
         NovaAgentWindow(onDismissRequest = { selectedEntry = null },
             title = { Text(entry.displayName, fontWeight = FontWeight.SemiBold) },
-            closeLabel = if (isFa) "بستن" else "Close") {
-                Text(
-                    text = if (isFa) entry.noteFa else entry.noteEn,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                if (isOpenRouter) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (providerEnabled) { if (isFa) "OpenRouter فعال" else "OpenRouter enabled" } else { if (isFa) "OpenRouter غیرفعال" else "OpenRouter disabled" }, modifier = Modifier.weight(1f))
-                        Switch(checked = providerEnabled, onCheckedChange = { stateHolder.setAgentProviderEnabled(entry.id, it) })
-                    }
-                }
-                OutlinedTextField(
-                    value = baseUrlInput,
-                    onValueChange = { baseUrlInput = it },
-                    label = { Text(if (isFa) "آدرس Base URL" else "Base URL") },
-                    singleLine = false, technical = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = modelInput,
-                    onValueChange = { modelInput = it },
-                    label = { Text(if (isFa) "نام مدل (Model ID)" else "Model ID") },
-                    singleLine = false, technical = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedButton(
-                    onClick = {
-                        showFeedback = true
-                        stateHolder.fetchProviderModels(entry.id, baseUrlInput.trim(), apiKeyInput.trim())
-                    },
-                    enabled = modelFetchInProgress == null && (!isOpenRouter || providerEnabled),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (modelFetchInProgress == entry.id) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(when { entry.id == "local_mediapipe" -> if (isFa) "نمایش مدل‌های شناخته‌شده" else "Show known models"; isFa -> "کشف زنده مدل‌های سرویس" ; else -> "Discover live provider models" })
-                }
-                providerModels[entry.id]?.let { models ->
-                    OutlinedTextField(
-                        value = modelSearch,
-                        onValueChange = { modelSearch = it },
-                        label = { Text(if (isFa) "جست‌وجو در مدل‌ها (${models.size})" else "Search models (${models.size})") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (isOpenRouter) {
-                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            FilterChip(selected = modelFilter == OpenRouterModelFilter.FREE, onClick = { modelFilter = OpenRouterModelFilter.FREE }, label = { Text(if (isFa) "رایگان" else "Free") })
-                            FilterChip(selected = modelFilter == OpenRouterModelFilter.POTENTIALLY_PAID, onClick = { modelFilter = OpenRouterModelFilter.POTENTIALLY_PAID }, label = { Text(if (isFa) "احتمال هزینه" else "May cost") })
-                            FilterChip(selected = modelFilter == OpenRouterModelFilter.ALL, onClick = { modelFilter = OpenRouterModelFilter.ALL }, label = { Text(if (isFa) "همه" else "All") })
-                        }
-                        val matching = remember(models, modelSearch, modelFilter) { OpenRouterModelCatalog.filter(models, modelSearch, modelFilter) }
-                        Text(if (isFa) "${matching.size} مدل" else "${matching.size} models", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            items(matching, key = { it }) { model ->
-                                val enabled = model !in disabledOpenRouterModels
-                                val routeAllowed = enabled && (model != "openrouter/free" || disabledOpenRouterModels.none { it != "openrouter/free" })
-                                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f).clickable(enabled = providerEnabled && routeAllowed) { modelInput = model }.padding(vertical = 6.dp)) {
-                                        Text(if (model == modelInput) "✓  $model" else model, style = MaterialTheme.typography.bodyMedium, color = if (model == modelInput) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface)
-                                        Text(when {
-                                            !enabled -> if (isFa) "غیرفعال" else "Disabled"
-                                            !routeAllowed -> if (isFa) "محدود با توجه به مدل‌های مستثنا" else "Restricted by exclusions"
-                                            !providerEnabled -> if (isFa) "سرویس غیرفعال" else "Provider disabled"
-                                            OpenRouterModelCatalog.isFree(model) -> if (isFa) "رایگان • مجاز" else "Free • Allowed"
-                                            else -> if (isFa) "احتمال هزینه • مجاز" else "May cost • Allowed"
-                                        }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        openRouterProfiles[model]?.let { profile ->
-                                            val tier = when (profile.tier) {
-                                                com.example.novaaiagent.core.ai.AdaptiveTier.LIGHT -> if (isFa) "سبک" else "Light"
-                                                com.example.novaaiagent.core.ai.AdaptiveTier.BALANCED -> if (isFa) "متوسط" else "Balanced"
-                                                com.example.novaaiagent.core.ai.AdaptiveTier.ADVANCED -> if (isFa) "پیشرفته" else "Advanced"
-                                                else -> if (isFa) "رده نامشخص" else "Unclassified"
-                                            }
-                                            Text("$tier · ${profile.contextLength} " + (if (isFa) "توکن زمینه" else "context tokens") + if ("image" in profile.inputModalities) (if (isFa) " · تصویر" else " · Image") else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                    Switch(checked = enabled, onCheckedChange = { stateHolder.setOpenRouterModelEnabled(model, it) })
-                                }
-                            }
-                            if (matching.isEmpty()) item { Text(if (isFa) "مدلی با این فیلتر پیدا نشد." else "No matching models.", style = MaterialTheme.typography.bodySmall) }
-                        }
-                    } else {
-                    val matchingModels = models.filter { it.contains(modelSearch.trim(), ignoreCase = true) }.take(50)
-                    Column(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        matchingModels.forEach { model ->
-                            TextButton(
-                                onClick = { modelInput = model },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    text = if (model == modelInput) "✓  $model" else model,
-                                    color = if (model == modelInput) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                        if (matchingModels.isEmpty()) {
-                            Text(
-                                text = if (isFa) "مدلی با این عبارت پیدا نشد." else "No models match this search.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                    }
-                }
-                if (isOpenRouter && !OpenRouterModelCatalog.isFree(modelInput.trim())) {
-                    Text(if (isFa) "مدل انتخابی ممکن است هزینه داشته باشد." else "The selected model may incur usage charges.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-                if (isOpenRouter && !openRouterRouteAllowed) {
-                    Text(if (isFa) "مسیر انتخابی غیرفعال یا محدود است؛ مدل مجاز دیگری انتخاب کنید." else "Selected route is disabled or restricted. Choose an allowed model.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-                }
-                OutlinedTextField(
-                    value = apiKeyInput,
-                    onValueChange = { apiKeyInput = it },
-                    label = {
-                        Text(
-                            if (entry.authKind == ProviderAuthKind.LOCAL_OPTIONAL_KEY) {
-                                if (isFa) "کلید API (اختیاری برای سرور محلی)" else "API Key (optional for local)"
-                            } else {
-                                if (isFa) "کلید API (ذخیره رمزنگاری‌شده)" else "API Key (encrypted)"
-                            }
-                        )
-                    },
-                    visualTransformation = PasswordVisualTransformation(), technical = true,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (isOpenRouter) {
-                    TextButton(onClick = { showBackups = !showBackups; backupInput = "" }) {
-                        Text(if (isFa) "کلیدهای جایگزین مجاز (${backupSlots.size}/3)" else "Authorized backup keys (${backupSlots.size}/3)")
-                    }
-                    if (showBackups) {
-                        Text(if (isFa) "فقط کلیدهای مجاز خود را ثبت کنید. استفاده خودکار فقط برای مسیر رایگان و خطای اختصاصی کلید است؛ سهمیه حساب دور زده نمی‌شود." else "Add only keys you are authorized to use. Automatic standby is limited to free routes and key-specific failures; account limits are respected.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        (1..3).forEach { slot ->
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text((if (isFa) "کلید $slot" else "Key $slot") + if (slot in backupSlots) (if (isFa) " · ذخیره شده" else " · Saved") else "", modifier = Modifier.weight(1f))
-                                TextButton(onClick = { backupSlot = slot; backupInput = "" }) { Text(if (isFa) "ویرایش" else "Edit") }
-                                if (slot in backupSlots) TextButton(onClick = { showFeedback = true; stateHolder.removeOpenRouterBackupKey(slot) }) { Text(if (isFa) "حذف" else "Remove") }
-                            }
-                        }
-                        OutlinedTextField(value = backupInput, onValueChange = { backupInput = it }, singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(), technical = true, modifier = Modifier.fillMaxWidth(),
-                            label = { Text(if (isFa) "کلید جایگزین $backupSlot" else "Backup key $backupSlot") })
-                        OutlinedButton(onClick = { showFeedback = true; if (stateHolder.saveOpenRouterBackupKey(backupSlot, backupInput)) backupInput = "" }, enabled = backupInput.isNotBlank()) {
-                            Text(if (isFa) "ذخیره امن کلید جایگزین" else "Securely save backup key")
-                        }
-                    }
-                }
-                val liveStatus = providerConnectionStatuses[entry.id] ?: ProviderConnectionStatus.NOT_TESTED
-                val liveStatusLabel = when (liveStatus) {
-                    ProviderConnectionStatus.NOT_TESTED -> if (isFa) "اتصال بررسی نشده" else "Not tested"
-                    ProviderConnectionStatus.NOT_CONFIGURED -> if (isFa) "کلید یا تنظیمات ثبت نشده" else "Not configured"
-                    ProviderConnectionStatus.CONNECTING -> if (isFa) "در حال اتصال…" else "Connecting…"
-                    ProviderConnectionStatus.CONNECTED -> if (isFa) "اتصال واقعی موفق" else "Connected"
-                    ProviderConnectionStatus.AUTHENTICATION_FAILED -> if (isFa) "خطای احراز هویت" else "Authentication failed"
-                    ProviderConnectionStatus.RATE_LIMITED -> if (isFa) "محدودیت درخواست" else "Rate limited"
-                    ProviderConnectionStatus.NETWORK_UNAVAILABLE -> if (isFa) "شبکه در دسترس نیست" else "Network unavailable"
-                    ProviderConnectionStatus.SERVER_UNAVAILABLE -> if (isFa) "سرور در دسترس نیست" else "Server unavailable"
-                    ProviderConnectionStatus.CONFIGURATION_ERROR -> if (isFa) "خطای تنظیمات" else "Configuration error"
-                    ProviderConnectionStatus.UNKNOWN_ERROR -> if (isFa) "خطای نامشخص" else "Unknown error"
-                }
+            closeLabel = if (isFa) "بستن" else "Close",
+            footer = {
                 Text(
                     text = if (isOpenRouter && !providerEnabled) { if (isFa) "سرویس غیرفعال است" else "Provider disabled" } else liveStatusLabel,
                     style = MaterialTheme.typography.labelLarge,
                     color = if (liveStatus == ProviderConnectionStatus.CONNECTED) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (connectionMessage.isNotBlank() && (showFeedback || settings.aiProvider == entry.id)) {
-                    Text(
-                        text = connectionMessage,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -474,6 +313,182 @@ fun ProvidersScreen(
                         ProviderActionLabel(if (isFa) "ذخیره و فعال‌سازی" else "Save & Use")
                     }
                 }
+            }) {
+                Text(
+                    text = if (isFa) entry.noteFa else entry.noteEn,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (isOpenRouter) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (providerEnabled) { if (isFa) "OpenRouter فعال" else "OpenRouter enabled" } else { if (isFa) "OpenRouter غیرفعال" else "OpenRouter disabled" }, modifier = Modifier.weight(1f))
+                        Switch(checked = providerEnabled, onCheckedChange = { stateHolder.setAgentProviderEnabled(entry.id, it) })
+                    }
+                }
+                OutlinedTextField(
+                    value = baseUrlInput,
+                    onValueChange = { baseUrlInput = it },
+                    label = { Text(if (isFa) "آدرس Base URL" else "Base URL") },
+                    singleLine = false, technical = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = modelInput,
+                    onValueChange = { modelInput = it },
+                    label = { Text(if (isFa) "نام مدل (Model ID)" else "Model ID") },
+                    singleLine = false, technical = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = apiKeyInput,
+                    onValueChange = { apiKeyInput = it },
+                    label = {
+                        Text(
+                            if (entry.authKind == ProviderAuthKind.LOCAL_OPTIONAL_KEY) {
+                                if (isFa) "کلید API (اختیاری برای سرور محلی)" else "API Key (optional for local)"
+                            } else {
+                                if (isFa) "کلید API (ذخیره رمزنگاری‌شده)" else "API Key (encrypted)"
+                            }
+                        )
+                    },
+                    visualTransformation = PasswordVisualTransformation(), technical = true,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (isOpenRouter) {
+                    TextButton(onClick = { showBackups = !showBackups; backupInput = "" }) {
+                        Text(if (isFa) "کلیدهای جایگزین مجاز (${backupSlots.size}/3)" else "Authorized backup keys (${backupSlots.size}/3)")
+                    }
+                    if (showBackups) {
+                        Text(if (isFa) "فقط کلیدهای مجاز خود را ثبت کنید. استفاده خودکار فقط برای مسیر رایگان و خطای اختصاصی کلید است؛ سهمیه حساب دور زده نمی‌شود." else "Add only keys you are authorized to use. Automatic standby is limited to free routes and key-specific failures; account limits are respected.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        (1..3).forEach { slot ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text((if (isFa) "کلید $slot" else "Key $slot") + if (slot in backupSlots) (if (isFa) " · ذخیره شده" else " · Saved") else "", modifier = Modifier.weight(1f))
+                                TextButton(onClick = { backupSlot = slot; backupInput = "" }) { Text(if (isFa) "ویرایش" else "Edit") }
+                                if (slot in backupSlots) TextButton(onClick = { showFeedback = true; stateHolder.removeOpenRouterBackupKey(slot) }) { Text(if (isFa) "حذف" else "Remove") }
+                            }
+                        }
+                        OutlinedTextField(value = backupInput, onValueChange = { backupInput = it }, singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(), technical = true, modifier = Modifier.fillMaxWidth(),
+                            label = { Text(if (isFa) "کلید جایگزین $backupSlot" else "Backup key $backupSlot") })
+                        OutlinedButton(onClick = { showFeedback = true; if (stateHolder.saveOpenRouterBackupKey(backupSlot, backupInput)) backupInput = "" }, enabled = backupInput.isNotBlank()) {
+                            Text(if (isFa) "ذخیره امن کلید جایگزین" else "Securely save backup key")
+                        }
+                    }
+                }
+                if (isOpenRouter && !OpenRouterModelCatalog.isFree(modelInput.trim())) {
+                    Text(if (isFa) "مدل انتخابی ممکن است هزینه داشته باشد." else "The selected model may incur usage charges.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if (isOpenRouter && !openRouterRouteAllowed) {
+                    Text(if (isFa) "مسیر انتخابی غیرفعال یا محدود است؛ مدل مجاز دیگری انتخاب کنید." else "Selected route is disabled or restricted. Choose an allowed model.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                }
+                if (connectionMessage.isNotBlank() && (showFeedback || settings.aiProvider == entry.id)) {
+                    Text(
+                        text = connectionMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        showFeedback = true
+                        showModelCatalog = true
+                        stateHolder.fetchProviderModels(entry.id, baseUrlInput.trim(), apiKeyInput.trim())
+                    },
+                    enabled = modelFetchInProgress == null && (!isOpenRouter || providerEnabled),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (modelFetchInProgress == entry.id) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(when { entry.id == "local_mediapipe" -> if (isFa) "نمایش مدل‌های شناخته‌شده" else "Show known models"; isFa -> "کشف زنده مدل‌های سرویس" ; else -> "Discover live provider models" })
+                }
+                providerModels[entry.id]?.let { models ->
+                    TextButton(onClick = { showModelCatalog = !showModelCatalog }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (showModelCatalog) {
+                            if (isFa) "جمع کردن فهرست مدل‌ها (${models.size})" else "Hide models (${models.size})"
+                        } else {
+                            if (isFa) "نمایش مدل‌ها (${models.size})" else "Show models (${models.size})"
+                        })
+                    }
+                    if (showModelCatalog) {
+                        OutlinedTextField(
+                            value = modelSearch,
+                            onValueChange = { modelSearch = it },
+                            label = { Text(if (isFa) "جست‌وجو در مدل‌ها (${models.size})" else "Search models (${models.size})") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        if (isOpenRouter) {
+                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                FilterChip(selected = modelFilter == OpenRouterModelFilter.FREE, onClick = { modelFilter = OpenRouterModelFilter.FREE }, label = { Text(if (isFa) "رایگان" else "Free") })
+                                FilterChip(selected = modelFilter == OpenRouterModelFilter.POTENTIALLY_PAID, onClick = { modelFilter = OpenRouterModelFilter.POTENTIALLY_PAID }, label = { Text(if (isFa) "احتمال هزینه" else "May cost") })
+                                FilterChip(selected = modelFilter == OpenRouterModelFilter.ALL, onClick = { modelFilter = OpenRouterModelFilter.ALL }, label = { Text(if (isFa) "همه" else "All") })
+                            }
+                            val matching = remember(models, modelSearch, modelFilter) { OpenRouterModelCatalog.filter(models, modelSearch, modelFilter) }
+                            Text(if (isFa) "${matching.size} مدل" else "${matching.size} models", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 240.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                items(matching, key = { it }) { model ->
+                                    val enabled = model !in disabledOpenRouterModels
+                                    val routeAllowed = enabled && (model != "openrouter/free" || disabledOpenRouterModels.none { it != "openrouter/free" })
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(Modifier.weight(1f).clickable(enabled = providerEnabled && routeAllowed) { modelInput = model }.padding(vertical = 6.dp)) {
+                                            Text(if (model == modelInput) "✓  $model" else model, style = MaterialTheme.typography.bodyMedium, color = if (model == modelInput) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface)
+                                            Text(when {
+                                                !enabled -> if (isFa) "غیرفعال" else "Disabled"
+                                                !routeAllowed -> if (isFa) "محدود با توجه به مدل‌های مستثنا" else "Restricted by exclusions"
+                                                !providerEnabled -> if (isFa) "سرویس غیرفعال" else "Provider disabled"
+                                                OpenRouterModelCatalog.isFree(model) -> if (isFa) "رایگان • مجاز" else "Free • Allowed"
+                                                else -> if (isFa) "احتمال هزینه • مجاز" else "May cost • Allowed"
+                                            }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            openRouterProfiles[model]?.let { profile ->
+                                                val tier = when (profile.tier) {
+                                                    com.example.novaaiagent.core.ai.AdaptiveTier.LIGHT -> if (isFa) "سبک" else "Light"
+                                                    com.example.novaaiagent.core.ai.AdaptiveTier.BALANCED -> if (isFa) "متوسط" else "Balanced"
+                                                    com.example.novaaiagent.core.ai.AdaptiveTier.ADVANCED -> if (isFa) "پیشرفته" else "Advanced"
+                                                    else -> if (isFa) "رده نامشخص" else "Unclassified"
+                                                }
+                                                Text("$tier · ${profile.contextLength} " + (if (isFa) "توکن زمینه" else "context tokens") + if ("image" in profile.inputModalities) (if (isFa) " · تصویر" else " · Image") else "", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                        Switch(checked = enabled, onCheckedChange = { stateHolder.setOpenRouterModelEnabled(model, it) })
+                                    }
+                                }
+                                if (matching.isEmpty()) item { Text(if (isFa) "مدلی با این فیلتر پیدا نشد." else "No matching models.", style = MaterialTheme.typography.bodySmall) }
+                            }
+                        } else {
+                        val matchingModels = models.filter { it.contains(modelSearch.trim(), ignoreCase = true) }.take(50)
+                        Column(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            matchingModels.forEach { model ->
+                                TextButton(
+                                    onClick = { modelInput = model },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = if (model == modelInput) "✓  $model" else model,
+                                        color = if (model == modelInput) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                            if (matchingModels.isEmpty()) {
+                                Text(
+                                    text = if (isFa) "مدلی با این عبارت پیدا نشد." else "No models match this search.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        }
+                    }
+                }
+
         }
     }
 
@@ -483,76 +498,12 @@ fun ProvidersScreen(
         var customKey by remember { mutableStateOf("") }
         var showCustomFeedback by remember { mutableStateOf(false) }
         var customModelSearch by remember { mutableStateOf("") }
+        var showCustomCatalog by remember { mutableStateOf(false) }
 
         NovaAgentWindow(onDismissRequest = { showAddCustom = false },
             title = { Text(if (isFa) "افزودن ارائه‌دهنده سفارشی" else "Add Custom Provider", fontWeight = FontWeight.SemiBold) },
-            closeLabel = if (isFa) "بستن" else "Close") {
-                OutlinedTextField(
-                    value = customUrl,
-                    onValueChange = { customUrl = it },
-                    label = { Text("OpenAI-compatible Base URL") },
-                    singleLine = false, technical = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = customModel,
-                    onValueChange = { customModel = it },
-                    label = { Text("Model ID") },
-                    singleLine = false, technical = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedButton(
-                    onClick = {
-                        showCustomFeedback = true
-                        stateHolder.fetchProviderModels("custom", customUrl.trim(), customKey.trim())
-                    },
-                    enabled = modelFetchInProgress != "custom",
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (modelFetchInProgress == "custom") {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    Text(if (isFa) "دریافت مدل‌های سرور سفارشی" else "Fetch custom server models")
-                }
-                providerModels["custom"]?.let { models ->
-                    OutlinedTextField(
-                        value = customModelSearch,
-                        onValueChange = { customModelSearch = it },
-                        label = { Text(if (isFa) "جست‌وجو در مدل‌ها (${models.size})" else "Search models (${models.size})") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    val matchingModels = models.filter { it.contains(customModelSearch.trim(), ignoreCase = true) }.take(50)
-                    Column(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        matchingModels.forEach { model ->
-                            TextButton(onClick = { customModel = model }, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (model == customModel) "✓  $model" else model, color = if (model == customModel) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface)
-                            }
-                        }
-                        if (matchingModels.isEmpty()) {
-                            Text(
-                                text = if (isFa) "مدلی با این عبارت پیدا نشد." else "No models match this search.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = customKey,
-                    onValueChange = { customKey = it },
-                    label = { Text(if (isFa) "کلید API (اختیاری)" else "API Key (optional)") },
-                    visualTransformation = PasswordVisualTransformation(), technical = true,
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (showCustomFeedback && connectionMessage.isNotBlank()) {
-                    Text(connectionMessage, style = MaterialTheme.typography.bodySmall)
-                }
+            closeLabel = if (isFa) "بستن" else "Close",
+            footer = {
                 FlowRow(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { showAddCustom = false }) {
                         Text(if (isFa) "انصراف" else "Cancel")
@@ -570,6 +521,84 @@ fun ProvidersScreen(
                         ProviderActionLabel(if (isFa) "ذخیره و فعال‌سازی" else "Save & Use")
                     }
                 }
+            }) {
+                OutlinedTextField(
+                    value = customUrl,
+                    onValueChange = { customUrl = it },
+                    label = { Text("OpenAI-compatible Base URL") },
+                    singleLine = false, technical = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = customModel,
+                    onValueChange = { customModel = it },
+                    label = { Text("Model ID") },
+                    singleLine = false, technical = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = customKey,
+                    onValueChange = { customKey = it },
+                    label = { Text(if (isFa) "کلید API (اختیاری)" else "API Key (optional)") },
+                    visualTransformation = PasswordVisualTransformation(), technical = true,
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (showCustomFeedback && connectionMessage.isNotBlank()) {
+                    Text(connectionMessage, style = MaterialTheme.typography.bodySmall)
+                }
+                OutlinedButton(
+                    onClick = {
+                        showCustomFeedback = true
+                        showCustomCatalog = true
+                        stateHolder.fetchProviderModels("custom", customUrl.trim(), customKey.trim())
+                    },
+                    enabled = modelFetchInProgress != "custom",
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (modelFetchInProgress == "custom") {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (isFa) "دریافت مدل‌های سرور سفارشی" else "Fetch custom server models")
+                }
+                providerModels["custom"]?.let { models ->
+                    TextButton(onClick = { showCustomCatalog = !showCustomCatalog }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (showCustomCatalog) {
+                            if (isFa) "جمع کردن فهرست مدل‌ها (${models.size})" else "Hide models (${models.size})"
+                        } else {
+                            if (isFa) "نمایش مدل‌ها (${models.size})" else "Show models (${models.size})"
+                        })
+                    }
+                    if (showCustomCatalog) {
+                        OutlinedTextField(
+                            value = customModelSearch,
+                            onValueChange = { customModelSearch = it },
+                            label = { Text(if (isFa) "جست‌وجو در مدل‌ها (${models.size})" else "Search models (${models.size})") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        val matchingModels = models.filter { it.contains(customModelSearch.trim(), ignoreCase = true) }.take(50)
+                        Column(
+                            modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            matchingModels.forEach { model ->
+                                TextButton(onClick = { customModel = model }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (model == customModel) "✓  $model" else model, color = if (model == customModel) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                            if (matchingModels.isEmpty()) {
+                                Text(
+                                    text = if (isFa) "مدلی با این عبارت پیدا نشد." else "No models match this search.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
         }
     }
 }
