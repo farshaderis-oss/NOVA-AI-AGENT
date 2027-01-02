@@ -34,4 +34,24 @@ class Test_SafeUpdateVerifier {
             SafeUpdateVerifier.verify(validApp, 9, 10_000_000L)
         )
     }
+
+    @Test
+    fun rejectsMalformedHashesAndOverflowingStorageEstimates() {
+        val hash = "a".repeat(64)
+        val valid = UpdatePackage(UpdateKind.APP, 10, 1L, hash, hash, true)
+        val headroom = SafeUpdateVerifier.MIN_HEADROOM_BYTES
+        assertEquals(UpdateVerificationResult.Rejected("SHA256_MISMATCH"),
+            SafeUpdateVerifier.verify(valid.copy(expectedSha256 = "abc", actualSha256 = "abc"), 9, Long.MAX_VALUE))
+        assertEquals(UpdateVerificationResult.Rejected("SHA256_MISMATCH"),
+            SafeUpdateVerifier.verify(valid.copy(expectedSha256 = "z".repeat(64), actualSha256 = "z".repeat(64)), 9, Long.MAX_VALUE))
+        for (invalid in listOf(0L, -1L, Long.MIN_VALUE)) {
+            assertEquals(UpdateVerificationResult.Rejected("INVALID_STORAGE_SIZE"),
+                SafeUpdateVerifier.verify(valid.copy(requiredBytes = invalid), 9, Long.MAX_VALUE))
+        }
+        assertEquals(UpdateVerificationResult.Rejected("INVALID_STORAGE_SIZE"),
+            SafeUpdateVerifier.verify(valid, 9, -1L))
+        assertEquals(UpdateVerificationResult.Rejected("INSUFFICIENT_STORAGE"),
+            SafeUpdateVerifier.verify(valid.copy(requiredBytes = Long.MAX_VALUE), 9, Long.MAX_VALUE))
+        assertTrue(SafeUpdateVerifier.verify(valid, 9, headroom + 1L) is UpdateVerificationResult.Ready)
+    }
 }

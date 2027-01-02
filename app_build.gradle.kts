@@ -3,6 +3,25 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.google.devtools.ksp")
+    id("androidx.room")
+}
+
+room {
+    schemaDirectory("$projectDir/schemas")
+}
+
+// Production signing is opt-in. The compact test APK keeps its existing debug signer.
+val releaseSigningNames = listOf("NOVA_RELEASE_STORE_FILE", "NOVA_RELEASE_STORE_PASSWORD",
+    "NOVA_RELEASE_KEY_ALIAS", "NOVA_RELEASE_KEY_PASSWORD")
+val releaseSigningValues = releaseSigningNames.associateWith { providers.environmentVariable(it).orNull }
+val releaseSigningRequested = releaseSigningValues.values.any { it != null }
+if (releaseSigningRequested) {
+    require(releaseSigningValues.values.all { !it.isNullOrBlank() }) {
+        "Incomplete NOVA release signing configuration; supply all four environment variables."
+    }
+    require(file(requireNotNull(releaseSigningValues["NOVA_RELEASE_STORE_FILE"])).isFile) {
+        "NOVA release signing keystore file is unavailable."
+    }
 }
 
 android {
@@ -22,8 +41,20 @@ android {
         }
     }
 
+    signingConfigs {
+        if (releaseSigningRequested) {
+            create("novaRelease") {
+                storeFile = file(requireNotNull(releaseSigningValues["NOVA_RELEASE_STORE_FILE"]))
+                storePassword = releaseSigningValues["NOVA_RELEASE_STORE_PASSWORD"]
+                keyAlias = releaseSigningValues["NOVA_RELEASE_KEY_ALIAS"]
+                keyPassword = releaseSigningValues["NOVA_RELEASE_KEY_PASSWORD"]
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (releaseSigningRequested) signingConfig = signingConfigs.getByName("novaRelease")
             ndk { abiFilters.add("arm64-v8a") }
             isMinifyEnabled = true
             isShrinkResources = true
@@ -36,7 +67,7 @@ android {
         // Production release remains separately signed with its existing application ID.
         create("compact") {
             initWith(getByName("release"))
-            applicationIdSuffix = ".compact"
+            applicationIdSuffix = ".compact.audit238"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
             ndk { abiFilters.add("arm64-v8a") }
@@ -110,6 +141,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
 
     testImplementation("junit:junit:4.13.2")
+    // JVM-only real SQLite engine for executing and verifying production migration SQL.
+    testImplementation("org.xerial:sqlite-jdbc:3.50.3.0")
     testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     // Use a real JSON implementation in local JVM tests instead of Android's mocked org.json stubs.
     testImplementation("org.json:json:20240303")

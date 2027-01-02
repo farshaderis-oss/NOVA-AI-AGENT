@@ -57,7 +57,7 @@ class WebFetchPreviewTool(
                 success = true,
                 summaryFa = "لینک در مرورگر باز شد: $rawUrl",
                 summaryEn = "Opened URL in browser: $rawUrl",
-                data = mapOf("url" to rawUrl)
+                data = mapOf("title" to rawUrl, "url" to rawUrl)
             )
         }
         runCatching {

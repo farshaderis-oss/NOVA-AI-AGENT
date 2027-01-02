@@ -1,6 +1,8 @@
 package com.example.novaaiagent.feature.localmodels
 
-import com.example.novaaiagent.ui.components.novaWaterPanel
+import com.example.novaaiagent.ui.components.NovaAgentCard
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -34,8 +36,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.UploadFile
 import com.example.novaaiagent.ui.components.NovaGlassButton as Button
-import com.example.novaaiagent.ui.components.NovaWaterAlertDialog as AlertDialog
-import com.example.novaaiagent.ui.components.NovaGlassDropdown as DropdownMenu
+import com.example.novaaiagent.ui.components.NovaAgentAlertDialog as AlertDialog
+import com.example.novaaiagent.ui.components.NovaAgentDropdown as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
@@ -49,9 +51,8 @@ import com.example.novaaiagent.ui.components.NovaGlassOutlinedButton as Outlined
 import androidx.compose.material3.RadioButton
 import com.example.novaaiagent.core.ai.LanguageBridgeMode
 import com.example.novaaiagent.core.ai.BridgePackStatus
-import androidx.compose.material3.OutlinedTextField
+import com.example.novaaiagent.ui.components.NovaAgentField as OutlinedTextField
 import com.example.novaaiagent.ui.components.NovaGlassScaffold as Scaffold
-import androidx.compose.material3.Surface
 import com.example.novaaiagent.core.ai.BridgeProbePolicy
 import com.example.novaaiagent.core.ai.BridgeProbeStatus
 import androidx.compose.material3.Text
@@ -118,7 +119,7 @@ private fun rememberNovaStorageAccess(stateHolder: NovaStateHolder, syncTranslat
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LocalModelsScreen(
     stateHolder: NovaStateHolder,
@@ -282,8 +283,7 @@ fun LocalModelsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "offline-status") {
-                Surface(shape = RoundedCornerShape(20.dp), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
-                    tonalElevation = 0.dp, modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)) {
+                NovaAgentCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.Memory, null, tint = MaterialTheme.colorScheme.primary)
@@ -322,8 +322,8 @@ fun LocalModelsScreen(
                 OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it; if (it.isNotBlank()) extraModelsExpanded = true },
                     placeholder = { Text(if (isFa) "جستجوی مدل‌ها…" else "Search models") },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true,
-                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    modifier = Modifier.fillMaxWidth())
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("all" to (if (isFa) "همه" else "All"), "installed" to (if (isFa) "نصب‌شده" else "Installed"),
                         "download" to (if (isFa) "قابل دریافت" else "Available")).forEach { (key, label) ->
                         FilterChip(selected = modelFilter == key, onClick = { modelFilter = key }, label = { Text(label) })
@@ -345,9 +345,7 @@ fun LocalModelsScreen(
                 val active = file != null && status.loadedModelPath == file.path
                 val enabled = !status.isBusy && !storageBusy && !modelRunning
                 var details by rememberSaveable { mutableStateOf(false) }
-                Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
+                NovaAgentCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -556,7 +554,7 @@ fun LocalModelsScreen(
                         val selectedDefault = selectedFolder?.let(NovaDownloadFolder::isDefault) == true
                         if (selectedFolder == null || !NovaDownloadFolder.hasAccess(context)) {
                             Button(onClick = defaultFolderAccess, enabled = !storageBusy && !modelRunning, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (isFa) "فعال‌سازی دسترسی پوشه نوا" else "Enable NOVA folder access")
+                                Text(if (isFa) "مجوز همه فایل‌ها (فقط پوشه نوا)" else "All files access (NOVA folder only)")
                             }
                         }
                         if (selectedFolder != null) {
@@ -598,13 +596,11 @@ fun LocalModelsScreen(
             if (storageExpanded && sharedCandidates.isNotEmpty()) {
                 item { Text(if (isFa) "مدل‌های کشف‌شده در پوشه" else "Models found in selected folder", fontWeight = FontWeight.Bold) }
                 items(sharedCandidates, key = { "shared:" + it.uri.toString() }) { candidate ->
-                    Surface(shape = RoundedCornerShape(14.dp), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)) {
+                    NovaAgentCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(candidate.name, fontWeight = FontWeight.Medium)
                             val size = if (candidate.sizeBytes < 0L) "?" else (candidate.sizeBytes / 1_000_000L).toString()
-                            Text("$size MB • " + if (candidate.isMediaPipeCandidate) {
-                                if (isFa) "قابل آزمایش در MediaPipe؛ سازگاری قطعی نیست" else "MediaPipe candidate; compatibility unverified"
-                            } else if (isFa) "نیازمند موتور دیگر؛ فعلاً قابل اجرا نیست" else "Requires another runtime; not runnable here",
+                            Text("$size MB • " + com.example.novaaiagent.platform.localai.SharedModelPolicy.formatLabel(candidate.name, isFa),
                                 style = MaterialTheme.typography.bodySmall)
                             if (candidate.isMediaPipeCandidate) OutlinedButton(
                                 onClick = { stateHolder.importLocalModel(candidate.uri, candidate.name) },
@@ -632,7 +628,7 @@ fun LocalModelsScreen(
                         onBackup = { stateHolder.backupLocalModel(file.path) }, onDelete = { deletePath = file.path })
                 }
                 items(otherCatalog, key = { "reference:" + it.id }) { model ->
-                    Surface(shape = RoundedCornerShape(14.dp), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)) {
+                    NovaAgentCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp)) {
                             Text(model.name, fontWeight = FontWeight.Medium)
                             Text("${model.sizeLabel} • ${model.formatBadge}", style = MaterialTheme.typography.bodySmall)
@@ -675,9 +671,7 @@ internal fun offlineCatalogMatch(model: LocalModelEntity, files: List<LocalModel
 @Composable
 private fun OfflineSection(title: String, subtitle: String, expanded: Boolean, onToggle: () -> Unit,
                            content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
+    NovaAgentCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth().clickable(onClick = onToggle), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
@@ -729,15 +723,12 @@ private fun OfflineModelMenu(isFa: Boolean, onDetails: () -> Unit, onUnload: (()
 private fun CompactLocalFileCard(file: LocalModelFile, active: Boolean, isFa: Boolean, enabled: Boolean,
     backupConfigured: Boolean, onLoad: () -> Unit, onUnload: () -> Unit, onBackup: () -> Unit, onDelete: () -> Unit) {
     var details by rememberSaveable { mutableStateOf(false) }
-    Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
+    NovaAgentCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(file.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("${file.sizeMb} MB • " + if (file.isMediaPipeCompatible) (if (isFa) "قابل آزمایش" else "Runtime candidate")
-                        else (if (isFa) "موتور خارجی" else "External runtime"), style = MaterialTheme.typography.bodySmall)
+                    Text("${file.sizeMb} MB • " + com.example.novaaiagent.platform.localai.SharedModelPolicy.formatLabel(file.name, isFa), style = MaterialTheme.typography.bodySmall)
                     if (active) Text(if (isFa) "فعال" else "Active", color = NovaGreen, style = MaterialTheme.typography.labelMedium)
                 }
                 OfflineModelMenu(isFa, { details = !details },
@@ -905,9 +896,7 @@ internal fun matchesBundle(name: String, expected: String): Boolean {
 
 @Composable
 private fun TranslationPackCard(content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
+    NovaAgentCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             content()
         }

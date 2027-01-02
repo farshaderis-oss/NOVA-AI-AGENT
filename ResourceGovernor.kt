@@ -59,3 +59,17 @@ class ResourceGovernor(context: Context) {
         )
     }
 }
+
+/** Optional model work never competes for scarce device resources. */
+object SupplementalInferencePolicy {
+    fun allowed(availableRamMb: Long, batteryPercent: Int, charging: Boolean,
+                thermalLabel: String, lowMemory: Boolean, powerSave: Boolean): Boolean =
+        availableRamMb >= 900L && !lowMemory && !powerSave &&
+            (charging || batteryPercent >= 20) &&
+            thermalLabel in setOf("Normal", "Light", "Moderate", "Unavailable")
+
+    fun allowed(snapshot: ResourceSnapshot, lowMemory: Boolean, powerSave: Boolean): Boolean =
+        allowed(snapshot.availableRamMb, snapshot.batteryPercent, snapshot.isCharging,
+            snapshot.thermalStatusLabel, lowMemory, powerSave) &&
+            AdaptiveResourcePolicy.evaluate(snapshot).pressure != ResourcePressure.CRITICAL
+}
