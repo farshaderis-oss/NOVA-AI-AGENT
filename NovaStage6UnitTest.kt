@@ -340,7 +340,7 @@ class ProviderGlassPaletteTest {
 
     @Test fun lightAndDarkProviderGlassTextColorsMeetContrastTarget() {
         listOf(false, true).forEach { dark ->
-            val p = com.example.novaaiagent.feature.providers.providerGlassPalette(dark)
+            val p = com.example.novaaiagent.ui.components.novaAgentPalette(com.example.novaaiagent.domain.model.NovaAppearanceStyle.LIVING_WATER, dark)
             listOf(p.base, p.field).forEach { surface ->
                 listOf(p.ink, p.muted, p.accent, p.success).forEach { text ->
                     assertTrue("Provider sheet text contrast", contrast(text, surface) >= 4.5f)

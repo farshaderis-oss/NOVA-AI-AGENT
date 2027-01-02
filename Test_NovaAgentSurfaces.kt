@@ -16,6 +16,9 @@ class Test_NovaAgentSurfaces {
                 assertEquals(1f, p.base.alpha, 0f)
                 assertEquals(1f, p.field.alpha, 0f)
                 for (bg in listOf(p.base, p.field)) {
+                    val bgLum = bg.luminance()
+                    val outlineLum = p.outline.luminance()
+                    assertTrue("Outline contrast for $style dark=$dark", (maxOf(bgLum, outlineLum) + 0.05f) / (minOf(bgLum, outlineLum) + 0.05f) >= 3f)
                     for (fg in listOf(p.ink, p.muted, p.accent, p.success)) {
                         val a = bg.luminance()
                         val b = fg.luminance()
