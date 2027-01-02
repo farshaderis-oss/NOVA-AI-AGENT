@@ -270,6 +270,7 @@ class LocalModelDownloader internal constructor(
         var total = expectedSizeBytes.takeIf { it > 0L } ?: -1L
         var downloaded = 0L
         var connection: HttpURLConnection? = null
+        var disconnectJob: Job? = null
 
         fun publish(status: ModelDownloadStatus, message: String, error: String? = null,
                     filePath: String? = null): ModelDownloadState =
@@ -321,6 +322,11 @@ class LocalModelDownloader internal constructor(
                     }
                 }
                 connection = response
+                coroutineContext.ensureActive()
+                disconnectJob = launch(Dispatchers.IO, start = CoroutineStart.UNDISPATCHED) {
+                    try { kotlinx.coroutines.awaitCancellation() }
+                    finally { runCatching { response.disconnect() } }
+                }
                 val responseCode = response.responseCode
                 coroutineContext.ensureActive()
                 val httpStatus = ModelDownloadValidator.classifyHttpStatus(responseCode)
@@ -413,11 +419,15 @@ class LocalModelDownloader internal constructor(
             downloaded = partFile.length()
             publish(ModelDownloadStatus.CANCELLED, "دانلود متوقف شد؛ بخش دریافت‌شده برای ادامه محفوظ است.")
             throw ce
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             downloaded = partFile.length()
+            if (coroutineContext[Job]?.isCancelled == true) {
+                publish(ModelDownloadStatus.CANCELLED, "دانلود متوقف شد؛ بخش دریافت‌شده برای ادامه محفوظ است.")
+                coroutineContext.ensureActive()
+            }
             fail("دانلود قطع شد؛ بخش دریافت‌شده برای ادامه حفظ شد.", "IO_ERROR")
         } finally {
-            runCatching { connection?.disconnect() }
+            disconnectJob?.cancel() ?: runCatching { connection?.disconnect() }
             _partialDownloads.value = readPartialDownloads()
             activeJob = null
             downloadMutex.unlock()
@@ -514,7 +524,7 @@ class NovaDownloadService : Service() {
                     val spec = DirectModelCatalog.find(command.getStringExtra(EXTRA_MODEL).orEmpty())
                     val engine = app.localInferenceEngine
                     val automatic = command.getBooleanExtra(EXTRA_AUTO_MODEL, false)
-                    if (spec == null || !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
+                    if (spec == null || !app.agentAvailability.isEnabled("local_mediapipe") || !engine.status.value.isArm64Supported || engine.status.value.isBusy ||
                         (automatic && engine.status.value.loadedModelPath != null)) {
                         coordinator.mutableModelRunning.value = false
                         stopWhenIdle()

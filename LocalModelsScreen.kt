@@ -1,6 +1,8 @@
 package com.example.novaaiagent.feature.localmodels
 
-import com.example.novaaiagent.ui.components.novaWaterPanel
+import com.example.novaaiagent.ui.components.NovaAgentCard
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -9,6 +11,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import com.example.novaaiagent.platform.localai.TranslatorChoice
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -34,8 +38,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material.icons.rounded.UploadFile
 import com.example.novaaiagent.ui.components.NovaGlassButton as Button
-import com.example.novaaiagent.ui.components.NovaWaterAlertDialog as AlertDialog
-import com.example.novaaiagent.ui.components.NovaGlassDropdown as DropdownMenu
+import com.example.novaaiagent.ui.components.NovaAgentAlertDialog as AlertDialog
+import com.example.novaaiagent.ui.components.NovaAgentDropdown as DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
@@ -49,9 +53,8 @@ import com.example.novaaiagent.ui.components.NovaGlassOutlinedButton as Outlined
 import androidx.compose.material3.RadioButton
 import com.example.novaaiagent.core.ai.LanguageBridgeMode
 import com.example.novaaiagent.core.ai.BridgePackStatus
-import androidx.compose.material3.OutlinedTextField
+import com.example.novaaiagent.ui.components.NovaAgentField as OutlinedTextField
 import com.example.novaaiagent.ui.components.NovaGlassScaffold as Scaffold
-import androidx.compose.material3.Surface
 import com.example.novaaiagent.core.ai.BridgeProbePolicy
 import com.example.novaaiagent.core.ai.BridgeProbeStatus
 import androidx.compose.material3.Text
@@ -118,7 +121,7 @@ private fun rememberNovaStorageAccess(stateHolder: NovaStateHolder, syncTranslat
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun LocalModelsScreen(
     stateHolder: NovaStateHolder,
@@ -170,25 +173,17 @@ fun LocalModelsScreen(
     var extraModelsExpanded by rememberSaveable { mutableStateOf(false) }
     var emergencyDialog by rememberSaveable { mutableStateOf(false) }
     var deletePath by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingTranslationActivation by rememberSaveable { mutableStateOf(false) }
     val manager = remember { androidx.work.WorkManager.getInstance(context) }
     val translationJobs by remember { manager.getWorkInfosForUniqueWorkFlow(GemmaTextPack.WORK) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    LaunchedEffect(translationJobs) { GemmaTextPack.verifyLocal(context) }
-    LaunchedEffect(pendingTranslationActivation, advancedAvailable, translationMode, translationJobs) {
-        if (pendingTranslationActivation && advancedAvailable && translationMode == "pro" &&
-            translationJobs.none { !it.state.isFinished }) {
-            pendingTranslationActivation = false
-            status.loadedModelName?.let { stateHolder.setLanguageBridgeMode(it, LanguageBridgeMode.ENHANCED) }
-        }
+    LaunchedEffect(backupFolder, translationJobs) {
+        if (translationJobs.none { !it.state.isFinished }) GemmaTextPack.verifyLocal(context)
     }
+    LaunchedEffect(backupFolder) { GemmaTextPack.syncIfNeeded(context, backupFolder) }
 
     LaunchedEffect(Unit) {
         stateHolder.refreshLocalModels()
         stateHolder.refreshLanguageBridge()
-        GemmaTextPack.selected.value = GemmaTextPack.prefs(context).getString("mode", "fast") ?: "fast"
-        GemmaTextPack.verifyLocal(context)
-        GemmaTextPack.syncIfNeeded(context, backupFolder)
         if (NovaDownloadFolder.hasAccess(context)) stateHolder.prepareDefaultModelStorage(syncTranslation = false)
     }
 
@@ -282,8 +277,7 @@ fun LocalModelsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "offline-status") {
-                Surface(shape = RoundedCornerShape(20.dp), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface,
-                    tonalElevation = 0.dp, modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)) {
+                NovaAgentCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.Memory, null, tint = MaterialTheme.colorScheme.primary)
@@ -322,8 +316,8 @@ fun LocalModelsScreen(
                 OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it; if (it.isNotBlank()) extraModelsExpanded = true },
                     placeholder = { Text(if (isFa) "جستجوی مدل‌ها…" else "Search models") },
                     leadingIcon = { Icon(Icons.Rounded.Search, null) }, singleLine = true,
-                    shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth())
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    modifier = Modifier.fillMaxWidth())
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("all" to (if (isFa) "همه" else "All"), "installed" to (if (isFa) "نصب‌شده" else "Installed"),
                         "download" to (if (isFa) "قابل دریافت" else "Available")).forEach { (key, label) ->
                         FilterChip(selected = modelFilter == key, onClick = { modelFilter = key }, label = { Text(label) })
@@ -345,9 +339,7 @@ fun LocalModelsScreen(
                 val active = file != null && status.loadedModelPath == file.path
                 val enabled = !status.isBusy && !storageBusy && !modelRunning
                 var details by rememberSaveable { mutableStateOf(false) }
-                Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
+                NovaAgentCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -401,7 +393,7 @@ fun LocalModelsScreen(
                 OfflineSection(title = if (isFa) "مترجم‌های آفلاین" else "Offline translators",
                     subtitle = when {
                         translationJobs.any { !it.state.isFinished } -> if (isFa) "در حال دریافت یا بررسی TranslateGemma" else "Checking or downloading TranslateGemma"
-                        bridgeCheckRunning || bridgeDownloadRunning -> if (isFa) "در حال بررسی یا دریافت ML Kit" else "Checking or downloading ML Kit"
+                        (bridgeCheckRunning || bridgeDownloadRunning) && translationMode != "pro" -> if (isFa) "در حال بررسی یا دریافت ML Kit" else "Checking or downloading ML Kit"
                         else -> (if (isFa) "موتور: " else "Engine: ") + when (translationMode) {
                             "pro" -> if (advancedAvailable) "TranslateGemma • " + (if (isFa) "آماده" else "Ready") else "TranslateGemma"
                             "auto" -> if (isFa) "هوشمند" else "Smart"
@@ -422,7 +414,7 @@ fun LocalModelsScreen(
                             BridgePackStatus.ERROR -> if (isFa) "بررسی یا دریافت بسته ناموفق بود. اتصال به اینترنت و دسترسی گوگل را بررسی کن." else "Pack check or download failed. Check connectivity and Google access."
                         }
                         val mlKitReady = bridgeStatus == BridgePackStatus.READY
-                        val packReady = mlKitReady || (advancedAvailable && translationMode != "fast")
+                        val packReady = TranslatorChoice.ready(translationMode, mlKitReady, advancedAvailable)
                         val probing = bridgeProbe.status == BridgeProbeStatus.RUNNING
                         val packBusy = bridgeDownloadRunning || bridgeCheckRunning ||
                             bridgeStatus == BridgePackStatus.DOWNLOADING || bridgeStatus == BridgePackStatus.CHECKING
@@ -438,6 +430,9 @@ fun LocalModelsScreen(
                                     Text(if (isFa) "توقف انتظار" else "Stop waiting")
                                 }
                             } else if (!mlKitReady) {
+                                OutlinedButton(onClick = { stateHolder.refreshLanguageBridge() }, enabled = !probing, modifier = Modifier.fillMaxWidth()) {
+                                    Text(if (isFa) "بررسی دوبارهٔ ML Kit" else "Recheck ML Kit")
+                                }
                                 var networkMenu by remember { mutableStateOf(false) }
                                 Box {
                                     Button(onClick = { networkMenu = true }, enabled = !probing, modifier = Modifier.fillMaxWidth()) {
@@ -453,12 +448,20 @@ fun LocalModelsScreen(
                             }
                         }
                         TranslationPackCard {
-                            TranslationAdvancedPack(stateHolder, isFa, translationJobs, onPendingActivation = { pendingTranslationActivation = it })
+                            TranslationAdvancedPack(stateHolder, isFa, translationJobs)
                         }
                         val activeModel = status.loadedModelName
+                        val selectedMode = activeModel?.let { bridgeModes[it] }
+                            ?: if (packReady) LanguageBridgeMode.ENHANCED else LanguageBridgeMode.DIRECT
                         TranslationPackCard {
-                            Text(if (isFa) "حالت ترجمه" else "Translation mode", fontWeight = FontWeight.SemiBold)
-                            TranslationModePicker(isFa, bridgeBusy || translationJobs.any { !it.state.isFinished }, advancedAvailable) {
+                            Text(if (isFa) "انتخاب مترجم فارسی ↔ انگلیسی" else "Persian ↔ English translator", fontWeight = FontWeight.SemiBold)
+                            Text(when {
+                                !packReady -> if (isFa) "مترجم انتخابی آماده نیست" else "Selected translator unavailable"
+                                activeModel == null -> if (isFa) "آماده برای بارگذاری مدل چت" else "Ready for a chat model"
+                                selectedMode != LanguageBridgeMode.ENHANCED -> if (isFa) "تنظیم اختصاصی مدل فعال است؛ برای ترجمه روی موتور دلخواه بزن." else "Model override active. Tap an engine to enable translation."
+                                else -> if (isFa) "برای چت فارسی فعال است" else "Enabled for Persian chat"
+                            }, style = MaterialTheme.typography.bodySmall)
+                            TranslationModePicker(isFa, probing, advancedAvailable, mlKitReady) {
                                 activeModel?.let { stateHolder.setLanguageBridgeMode(it, LanguageBridgeMode.ENHANCED) }
                             }
                         }
@@ -517,7 +520,6 @@ fun LocalModelsScreen(
                             Text("EN → FA: ${BridgeProbePolicy.ENGLISH_SAMPLE} → $output", style = MaterialTheme.typography.bodySmall)
                         }
                         HorizontalDivider()
-                        val selectedMode = activeModel?.let { bridgeModes[it] } ?: LanguageBridgeMode.DIRECT
                         if (activeModel == null) {
                             Text(if (isFa) "برای چت، یک مدل زبانی بارگذاری کن. آزمایش مترجم مستقل است." else "Load a language model for chat. Translator testing is independent.")
                         } else {
@@ -537,7 +539,7 @@ fun LocalModelsScreen(
                                 }
                             }
                         }
-                        Text(if (isFa) "دستورهای فنی و ابزارهای واقعی بدون ترجمه اجرا می‌شوند. حالت مستقیم پیش‌فرض است." else "Technical requests and real tools bypass translation. Direct mode is the default.", style = MaterialTheme.typography.bodySmall)
+                        Text(if (isFa) "دستورهای فنی و ابزارهای واقعی بدون ترجمه اجرا می‌شوند. انتخاب اختصاصی این مدل اولویت دارد." else "Technical requests and real tools bypass translation. Model-specific settings take priority.", style = MaterialTheme.typography.bodySmall)
                         }
                 }
             }
@@ -556,7 +558,7 @@ fun LocalModelsScreen(
                         val selectedDefault = selectedFolder?.let(NovaDownloadFolder::isDefault) == true
                         if (selectedFolder == null || !NovaDownloadFolder.hasAccess(context)) {
                             Button(onClick = defaultFolderAccess, enabled = !storageBusy && !modelRunning, modifier = Modifier.fillMaxWidth()) {
-                                Text(if (isFa) "فعال‌سازی دسترسی پوشه نوا" else "Enable NOVA folder access")
+                                Text(if (isFa) "مجوز همه فایل‌ها (فقط پوشه نوا)" else "All files access (NOVA folder only)")
                             }
                         }
                         if (selectedFolder != null) {
@@ -598,13 +600,11 @@ fun LocalModelsScreen(
             if (storageExpanded && sharedCandidates.isNotEmpty()) {
                 item { Text(if (isFa) "مدل‌های کشف‌شده در پوشه" else "Models found in selected folder", fontWeight = FontWeight.Bold) }
                 items(sharedCandidates, key = { "shared:" + it.uri.toString() }) { candidate ->
-                    Surface(shape = RoundedCornerShape(14.dp), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)) {
+                    NovaAgentCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(candidate.name, fontWeight = FontWeight.Medium)
                             val size = if (candidate.sizeBytes < 0L) "?" else (candidate.sizeBytes / 1_000_000L).toString()
-                            Text("$size MB • " + if (candidate.isMediaPipeCandidate) {
-                                if (isFa) "قابل آزمایش در MediaPipe؛ سازگاری قطعی نیست" else "MediaPipe candidate; compatibility unverified"
-                            } else if (isFa) "نیازمند موتور دیگر؛ فعلاً قابل اجرا نیست" else "Requires another runtime; not runnable here",
+                            Text("$size MB • " + com.example.novaaiagent.platform.localai.SharedModelPolicy.formatLabel(candidate.name, isFa),
                                 style = MaterialTheme.typography.bodySmall)
                             if (candidate.isMediaPipeCandidate) OutlinedButton(
                                 onClick = { stateHolder.importLocalModel(candidate.uri, candidate.name) },
@@ -632,7 +632,7 @@ fun LocalModelsScreen(
                         onBackup = { stateHolder.backupLocalModel(file.path) }, onDelete = { deletePath = file.path })
                 }
                 items(otherCatalog, key = { "reference:" + it.id }) { model ->
-                    Surface(shape = RoundedCornerShape(14.dp), color = androidx.compose.ui.graphics.Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface, modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 23)) {
+                    NovaAgentCard(Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp)) {
                             Text(model.name, fontWeight = FontWeight.Medium)
                             Text("${model.sizeLabel} • ${model.formatBadge}", style = MaterialTheme.typography.bodySmall)
@@ -675,9 +675,7 @@ internal fun offlineCatalogMatch(model: LocalModelEntity, files: List<LocalModel
 @Composable
 private fun OfflineSection(title: String, subtitle: String, expanded: Boolean, onToggle: () -> Unit,
                            content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
+    NovaAgentCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
             Row(Modifier.fillMaxWidth().clickable(onClick = onToggle), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
@@ -729,15 +727,12 @@ private fun OfflineModelMenu(isFa: Boolean, onDetails: () -> Unit, onUnload: (()
 private fun CompactLocalFileCard(file: LocalModelFile, active: Boolean, isFa: Boolean, enabled: Boolean,
     backupConfigured: Boolean, onLoad: () -> Unit, onUnload: () -> Unit, onBackup: () -> Unit, onDelete: () -> Unit) {
     var details by rememberSaveable { mutableStateOf(false) }
-    Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
+    NovaAgentCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(file.name, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                    Text("${file.sizeMb} MB • " + if (file.isMediaPipeCompatible) (if (isFa) "قابل آزمایش" else "Runtime candidate")
-                        else (if (isFa) "موتور خارجی" else "External runtime"), style = MaterialTheme.typography.bodySmall)
+                    Text("${file.sizeMb} MB • " + com.example.novaaiagent.platform.localai.SharedModelPolicy.formatLabel(file.name, isFa), style = MaterialTheme.typography.bodySmall)
                     if (active) Text(if (isFa) "فعال" else "Active", color = NovaGreen, style = MaterialTheme.typography.labelMedium)
                 }
                 OfflineModelMenu(isFa, { details = !details },
@@ -905,9 +900,7 @@ internal fun matchesBundle(name: String, expected: String): Boolean {
 
 @Composable
 private fun TranslationPackCard(content: @Composable () -> Unit) {
-    Surface(shape = RoundedCornerShape(18.dp), color = androidx.compose.ui.graphics.Color.Transparent,
-        contentColor = MaterialTheme.colorScheme.onSurface, tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth().novaWaterPanel(seed = 18)) {
+    NovaAgentCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             content()
         }
@@ -916,11 +909,13 @@ private fun TranslationPackCard(content: @Composable () -> Unit) {
 
 @Composable
 private fun TranslationAdvancedPack(stateHolder: NovaStateHolder, isFa: Boolean,
-    jobs: List<androidx.work.WorkInfo>, onPendingActivation: (Boolean) -> Unit) {
+    jobs: List<androidx.work.WorkInfo>) {
     val context = LocalContext.current
+    val rescan = rememberNovaStorageAccess(stateHolder, syncTranslation = false) {
+        GemmaTextPack.enqueue(context, allowNetwork = false)
+    }
     val download = rememberNovaStorageAccess(stateHolder, syncTranslation = false) {
-        onPendingActivation(true)
-        GemmaTextPack.enqueue(context, allowNetwork = true, activate = true)
+        GemmaTextPack.enqueue(context, allowNetwork = true)
     }
     val manager = remember { androidx.work.WorkManager.getInstance(context) }
     val running = jobs.firstOrNull { !it.state.isFinished }
@@ -940,6 +935,9 @@ private fun TranslationAdvancedPack(stateHolder: NovaStateHolder, isFa: Boolean,
         }
     } else if (!installed) {
         Text(if (isFa) "نصب نشده" else "Not installed")
+        OutlinedButton(onClick = rescan, modifier = Modifier.fillMaxWidth()) {
+            Text(if (isFa) "بررسی پوشه بدون دانلود" else "Scan folder offline")
+        }
         jobs.firstOrNull { it.state == androidx.work.WorkInfo.State.FAILED }?.let {
             Text(it.outputData.getString("error") ?: if (isFa) "دریافت ناموفق بود" else "Download failed",
                 color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -947,29 +945,33 @@ private fun TranslationAdvancedPack(stateHolder: NovaStateHolder, isFa: Boolean,
         Button(onClick = download, modifier = Modifier.fillMaxWidth()) {
             Text(if (isFa) "دریافت بسته" else "Get pack")
         }
-    } else Text(if (isFa) "نصب شده • آماده" else "Installed • Ready", color = NovaGreen)
-    if (running != null && activity.isNotBlank()) Text(activity, style = MaterialTheme.typography.bodySmall)
+    } else Text(if (isFa) "فایل تأیید شد" else "File verified", color = NovaGreen)
+    if (activity.isNotBlank()) Text(activity, style = MaterialTheme.typography.bodySmall)
     else if (!installed && jobs.any { it.state.isFinished && it.outputData.getString("storage") == "INVALID_OR_UNAVAILABLE" })
         Text(if (isFa) "فایل محلی یا دسترسی قابل تأیید نیست؛ دانلود انجام نشد." else "Local file or access could not be verified; no download started.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
 }
 
 @Composable
-private fun TranslationModePicker(isFa: Boolean, busy: Boolean, installed: Boolean, activate: () -> Unit) {
+private fun TranslationModePicker(isFa: Boolean, busy: Boolean, installed: Boolean, lightReady: Boolean, activate: () -> Unit) {
     val context = LocalContext.current
     val mode by GemmaTextPack.selected.collectAsStateWithLifecycle()
     listOf("fast" to (if (isFa) "سریع • ML Kit" else "Fast • ML Kit"),
         "pro" to (if (isFa) "پیشرفته • TranslateGemma" else "Advanced • TranslateGemma"),
         "auto" to (if (isFa) "هوشمند • بر اساس طول متن و رم" else "Smart • length and RAM")
     ).forEach { (key, label) ->
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            RadioButton(selected = mode == key, enabled = !busy && (key == "fast" || (GemmaTextPack.supported() && installed)),
-                onClick = {
-                    GemmaTextPack.setMode(context, key)
-                    GemmaTextPack.activity.value = ""
-                    if (key != "fast") activate()
-                })
-            Text(label)
+        val enabled = !busy && TranslatorChoice.ready(key, lightReady, installed)
+        Row(Modifier.fillMaxWidth().selectable(
+            selected = mode == key, enabled = enabled,
+            role = androidx.compose.ui.semantics.Role.RadioButton,
+            onClick = {
+                GemmaTextPack.setMode(context, key)
+                GemmaTextPack.activity.value = ""
+                activate()
+            }
+        ).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            RadioButton(selected = mode == key, enabled = enabled, onClick = null)
+            Text(label, modifier = Modifier.padding(horizontal = 8.dp))
         }
     }
 }

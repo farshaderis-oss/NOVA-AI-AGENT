@@ -28,6 +28,7 @@ sealed class UpdateVerificationResult {
  */
 object SafeUpdateVerifier {
     const val MIN_HEADROOM_BYTES: Long = 128L * 1024L * 1024L
+    private val SHA256_HEX = Regex("[0-9a-fA-F]{64}")
 
     fun verify(
         pkg: UpdatePackage,
@@ -37,13 +38,19 @@ object SafeUpdateVerifier {
         if (pkg.versionCode <= currentVersionCode) {
             return UpdateVerificationResult.Rejected("DOWNGRADE_OR_SAME_VERSION")
         }
-        if (pkg.expectedSha256.isBlank() || !pkg.expectedSha256.equals(pkg.actualSha256, ignoreCase = true)) {
+        if (!SHA256_HEX.matches(pkg.expectedSha256) || !SHA256_HEX.matches(pkg.actualSha256) ||
+            !pkg.expectedSha256.equals(pkg.actualSha256, ignoreCase = true)) {
             return UpdateVerificationResult.Rejected("SHA256_MISMATCH")
         }
         if ((pkg.kind == UpdateKind.APP || pkg.kind == UpdateKind.MODEL) && !pkg.signatureVerified) {
             return UpdateVerificationResult.Rejected("SIGNATURE_UNVERIFIED")
         }
-        if (availableStorageBytes < pkg.requiredBytes + MIN_HEADROOM_BYTES) {
+        if (pkg.requiredBytes <= 0L || availableStorageBytes < 0L) {
+            return UpdateVerificationResult.Rejected("INVALID_STORAGE_SIZE")
+        }
+        // Subtract only after checking headroom; adding untrusted sizes can overflow Long.
+        if (availableStorageBytes < MIN_HEADROOM_BYTES ||
+            pkg.requiredBytes > availableStorageBytes - MIN_HEADROOM_BYTES) {
             return UpdateVerificationResult.Rejected("INSUFFICIENT_STORAGE")
         }
         return UpdateVerificationResult.Ready(requiresExplicitUserInstall = pkg.kind == UpdateKind.APP)

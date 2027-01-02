@@ -59,6 +59,20 @@ fun HistoryScreen(
     var filterType by remember { mutableStateOf<HistoryType?>(null) }
     var query by remember { mutableStateOf("") }
 
+    var confirmClear by remember { mutableStateOf(false) }
+    if (confirmClear) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmClear = false },
+            title = { Text(if (isFa) "همهٔ گفتگوها و گزارش‌ها حذف شوند؟" else "Delete all chats and reports?") },
+            text = { Text(if (isFa) "این کار قابل بازگشت نیست." else "This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = { confirmClear = false; stateHolder.clearAllHistory() }) {
+                    Text(if (isFa) "حذف همه" else "Delete all")
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmClear = false }) { Text(if (isFa) "لغو" else "Cancel") } }
+        )
+    }
     val filtered = items.filter { record ->
         (filterType == null || record.type == filterType) && (
             query.isBlank() ||
@@ -82,7 +96,7 @@ fun HistoryScreen(
                 },
                 title = { Text(if (isFa) "تاریخچه فعالیت‌ها" else "Activity History") },
                 actions = {
-                    TextButton(onClick = { stateHolder.clearAllHistory() }) {
+                    TextButton(onClick = { confirmClear = true }) {
                         Text(if (isFa) "پاک‌سازی" else "Clear")
                     }
                 }
@@ -143,7 +157,7 @@ fun HistoryScreen(
                                 text = if (isFa) "خطا در بارگذاری تاریخچه" else "Failed to load history",
                                 color = MaterialTheme.colorScheme.error
                             )
-                            TextButton(onClick = { stateHolder.simulateHistoryState(HistoryLoadState.SUCCESS) }) {
+                            TextButton(onClick = { stateHolder.reloadHistory() }) {
                                 Text(if (isFa) "تلاش مجدد" else "Retry")
                             }
                         }

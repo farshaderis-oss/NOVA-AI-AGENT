@@ -385,7 +385,9 @@ private fun SettingsSectionContent(
                             "local_openai" to (if (isFa) "سرور محلی / شبکه LAN (Ollama / LM Studio / FreeLLMAPI)" else "Local / LAN Server (OpenAI-Compatible)"),
                             "local_mediapipe" to (if (isFa) "اجرای کاملاً آفلاین روی گوشی (MediaPipe)" else "On-Device Offline (MediaPipe)")
                         )
-                        options.forEach { (id, label) ->
+                        val disabledProviders by stateHolder.disabledAgentProviders.collectAsStateWithLifecycle()
+                        val additionalProviders = stateHolder.registeredAgentProviders().filterNot { item -> options.any { it.first == item.first } }
+                        (options + additionalProviders).forEach { (id, label) ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -396,12 +398,16 @@ private fun SettingsSectionContent(
                                     selected = settings.aiProvider == id,
                                     onClick = { stateHolder.updateProvider(id) }
                                 )
-                                Text(label, style = MaterialTheme.typography.bodyMedium)
+                                Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                Switch(checked = id !in disabledProviders, onCheckedChange = { enabled ->
+                                    stateHolder.setAgentProviderEnabled(id, enabled)
+                                    if (enabled && id == "local_mediapipe") stateHolder.ensureOfflineModel()
+                                })
                             }
                         }
                         Spacer(modifier = Modifier.height(4.dp))
                         TextButton(onClick = onOpenProviders) {
-                            Text(if (isFa) "فهرست ۳۲ سرویس‌دهنده" else "Browse 32+ Providers")
+                            Text(if (isFa) "فهرست ${com.example.novaaiagent.core.ai.ProviderCatalog.entries.size} سرویس‌دهنده" else "Browse ${com.example.novaaiagent.core.ai.ProviderCatalog.entries.size} Providers")
                         }
                         TextButton(onClick = onOpenLocalModels) {
                             Text(if (isFa) "مدیریت مدل‌های آفلاین (.task / .bin)" else "Manage Offline Models (.task / .bin)")
@@ -729,20 +735,18 @@ private fun SettingsSectionContent(
                     SettingsSection.BACKGROUND_TASKS -> {
                         val ctx = LocalContext.current
                         val scheduler = remember { BackgroundTaskScheduler(ctx) }
-                        var statusText by remember { mutableStateOf(scheduler.getStatusSummary()) }
-                        Text(if (isFa) "وضعیت صف WorkManager: $statusText" else "WorkManager status: $statusText")
+                        val statusText by remember(scheduler) { scheduler.observeNotificationTest() }
+                            .collectAsStateWithLifecycle(initialValue = "…")
+                        val failed by remember(scheduler) { scheduler.observeFailedReminders() }
+                            .collectAsStateWithLifecycle(initialValue = 0)
+                        Text(if (isFa) "وضعیت آزمایش اعلان: $statusText" else "Notification test: $statusText")
+                        if (failed > 0) Text(if (isFa) "یادآورهای ارسال‌نشده در سوابق اخیر: $failed؛ تنظیمات اعلان را بررسی کنید." else "Recent unsent reminders: $failed. Check notification settings.")
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
-                                scheduler.enqueueSyncTask("NOVA Background Sync")
-                                statusText = scheduler.getStatusSummary()
-                            }) {
-                                Text(if (isFa) "زمان‌بندی" else "Enqueue")
+                            Button(onClick = scheduler::enqueueNotificationTest) {
+                                Text(if (isFa) "آزمایش اعلان" else "Test notification")
                             }
-                            TextButton(onClick = {
-                                scheduler.cancelAll()
-                                statusText = scheduler.getStatusSummary()
-                            }) {
-                                Text(if (isFa) "لغو وظیفه" else "Cancel Work")
+                            TextButton(onClick = scheduler::cancelAll) {
+                                Text(if (isFa) "لغو آزمایش" else "Cancel test")
                             }
                         }
                     }
@@ -783,7 +787,7 @@ private fun SettingsSectionContent(
                             label = { Text(if (isFa) "فهرست مجاز شناسه بسته‌ها" else "Allowed package names") },
                             supportingText = { Text(if (isFa) "شناسه‌ها را با ویرگول جدا کن؛ فهرست خالی به معنی مسدود بودن همه اعلان‌هاست." else "Comma-separated package IDs. Empty list blocks all notifications.") },
                             modifier = Modifier.fillMaxWidth(),
-                            minLines = 2
+                            minLines = 2, maxLines = 5
                         )
                         Button(onClick = {
                             NotificationCapturePolicy.update(ctx, captureEnabled && hasAccess, allowlistText.split(',').map { it.trim() }.filter { it.isNotBlank() }.toSet())
@@ -887,7 +891,8 @@ private fun NovaNotebookPage(isFa: Boolean, createImmediately: Boolean = false) 
         var title by remember(note.id) { mutableStateOf(note.title) }
         var body by remember(note.id) { mutableStateOf(note.body) }
         AlertDialog(onDismissRequest = { editing = null }, title = { Text(if (isFa) "یادداشت" else "Note") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            text = { Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(title, { title = it.take(160) }, label = { Text(if (isFa) "عنوان" else "Title") })
                 OutlinedTextField(body, { body = it.take(10000) }, label = { Text(if (isFa) "متن" else "Text") }, minLines = 4, maxLines = 8)
             } },

@@ -24,6 +24,8 @@ import com.example.novaaiagent.data.local.MigrationStep
 import com.example.novaaiagent.core.ai.OpenAiCompatibleProvider
 import com.example.novaaiagent.core.ai.OpenRouterProvider
 import com.example.novaaiagent.core.ai.ProviderRegistry
+import com.example.novaaiagent.core.ai.AgentAvailabilityPolicy
+import com.example.novaaiagent.core.ai.FallbackChainManager
 import com.example.novaaiagent.core.security.SecureStorageManager
 import com.example.novaaiagent.data.local.NovaDatabase
 import com.example.novaaiagent.data.preferences.PreferencesStore
@@ -51,11 +53,14 @@ class NovaApp : Application() {
         private set
     val languageBridge by lazy { MlKitLanguageBridge(this) }
     val downloadCoordinator by lazy { NovaDownloadCoordinator(this) }
+    val backgroundTaskScheduler by lazy { com.example.novaaiagent.worker.BackgroundTaskScheduler(this) }
     lateinit var localModelDownloader: LocalModelDownloader
         private set
     lateinit var voiceEngine: VoiceEngine
         private set
     lateinit var openRouterProvider: OpenRouterProvider
+        private set
+    lateinit var agentAvailability: AgentAvailabilityPolicy
         private set
     lateinit var providerRegistry: ProviderRegistry
         private set
@@ -76,10 +81,24 @@ class NovaApp : Application() {
         database = NovaDatabase.getInstance(this)
         secureStorage = SecureStorageManager(this)
         preferencesStore = PreferencesStore(this)
-        localInferenceEngine = LocalInferenceEngine(this)
+        val agentPrefs = getSharedPreferences("nova_agent_availability", MODE_PRIVATE)
+        agentAvailability = AgentAvailabilityPolicy(
+            initialDisabled = agentPrefs.getStringSet("disabled_providers", emptySet()).orEmpty(),
+            persist = { agentPrefs.edit().putStringSet("disabled_providers", it).commit() }
+        )
+        localInferenceEngine = LocalInferenceEngine(this) { agentAvailability.isEnabled("local_mediapipe") }
         localModelDownloader = LocalModelDownloader(this)
         voiceEngine = VoiceEngine(this)
-        openRouterProvider = OpenRouterProvider()
+        openRouterProvider = OpenRouterProvider(
+            fallbackManager = FallbackChainManager(
+                initialDisabledModelIds = agentPrefs.getStringSet("disabled_openrouter_models", emptySet()).orEmpty(),
+                persistDisabledModelIds = { agentPrefs.edit().putStringSet("disabled_openrouter_models", it).commit() }
+            ),
+            isEnabled = { agentAvailability.isEnabled("openrouter") },
+            backupKeys = secureStorage::authorizedOpenRouterBackupKeys,
+            initialPlatformBlockedUntil = agentPrefs.getLong("openrouter_platform_blocked_until", 0L),
+            persistPlatformBlockedUntil = { until -> agentPrefs.edit().putLong("openrouter_platform_blocked_until", until).commit() }
+        )
 
         val localOpenAiProvider = OpenAiCompatibleProvider(
             baseUrlProvider = { providerBaseUrls["local_openai"] ?: currentLocalServerBaseUrl }
@@ -130,7 +149,10 @@ class NovaApp : Application() {
             }
         )
         val bridge = NovaLanguageBridge(
-            modeFor = { model -> preferencesStore.languageBridgeModesFlow.first()[model] ?: LanguageBridgeMode.DIRECT },
+            modeFor = { model ->
+                preferencesStore.languageBridgeModesFlow.first()[model]
+                    ?: if (languageBridge.translationEnabled()) LanguageBridgeMode.ENHANCED else LanguageBridgeMode.DIRECT
+            },
             packReady = languageBridge::ready,
             translate = languageBridge::translate
         ).apply { translationBudget = languageBridge::translationBudgetMillis }
@@ -178,7 +200,8 @@ class NovaApp : Application() {
                 localOpenAiProvider,
                 localMediaPipeProvider,
                 customProvider
-            ) + catalogProviders
+            ) + catalogProviders,
+            availability = agentAvailability
         )
         processingPowerPolicy = ProcessingPowerPolicy()
         check(
@@ -201,8 +224,11 @@ class NovaApp : Application() {
                 NotificationRoleStatusTool(this)
             )
         )
+        val emergencyPrefs = getSharedPreferences("nova_security_state", MODE_PRIVATE)
         securityGuard = SecurityGuard(
-            allowlist = toolRegistry.all().associate { it.id to it.riskLevel }
+            allowlist = toolRegistry.all().associate { it.id to it.riskLevel },
+            initialEmergencyStopped = runCatching { emergencyPrefs.getBoolean("emergency_stopped", false) }.getOrDefault(true),
+            persistEmergencyStopped = { stopped -> emergencyPrefs.edit().putBoolean("emergency_stopped", stopped).commit() }
         )
         com.example.novaaiagent.platform.localai.GemmaTextPack.syncIfNeeded(
             this, localInferenceEngine.backupFolder.value

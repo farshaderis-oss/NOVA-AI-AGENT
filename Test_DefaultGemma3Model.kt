@@ -249,6 +249,28 @@ class GemmaTextPolicyTest {
 }
 
 class GemmaTextStoragePolicyTest {
+    private val choice = com.example.novaaiagent.platform.localai.TranslatorChoice
+
+    @Test fun restoredTranslatorActivatesWithoutOverwritingManualSelection() {
+        assertEquals("pro", choice.resolve(null, true))
+        assertEquals("fast", choice.resolve(null, false))
+        for (key in listOf("fast", "pro", "auto")) {
+            assertEquals(key, choice.resolve(key, true))
+            assertEquals(key, choice.resolve(key, false))
+        }
+    }
+
+    @Test fun explicitChoiceCannotSilentlyUseAnotherPack() {
+        assertFalse(choice.ready("pro", true, false))
+        assertFalse(choice.ready("fast", false, true))
+        assertTrue(choice.ready("pro", false, true))
+        assertTrue(choice.ready("fast", true, false))
+        assertTrue(choice.ready("auto", false, true))
+        assertTrue(choice.ready("auto", true, false))
+        assertFalse(choice.allowLight("pro"))
+        assertTrue(choice.allowLight("auto"))
+    }
+
     @Test fun onlyRecognizesPinnedModelNames() {
         assertTrue(GemmaTextStoragePolicy.matches("translate-4b-int4-v1.litertlm"))
         assertTrue(GemmaTextStoragePolicy.matches("translategemma-4b-it-int4-generic.litertlm"))
@@ -280,5 +302,43 @@ class NovaDownloadFolderTest {
         assertTrue(policy.contained(root, java.io.File(root, "Agents/model.task")))
         assertFalse(policy.contained(root, java.io.File(root, "../other/model.task")))
         assertFalse(policy.contained(root, java.io.File(root.path + "-other/model.task")))
+    }
+}
+
+class IndependentTranslatorProbeTest {
+    @Test fun proNeverUsesMlKitOnFailure() = runTest {
+        val policy = com.example.novaaiagent.core.ai.BridgeProbePolicy
+        val engine = policy.selectedEngine("pro", false)
+        assertEquals(com.example.novaaiagent.core.ai.BridgeProbeEngine.TRANSLATE_GEMMA, engine)
+        val result = policy.runSelected(engine, advanced = {
+            com.example.novaaiagent.core.ai.BridgeProbeResult(
+                com.example.novaaiagent.core.ai.BridgeProbeStatus.ERROR, diagnosticCode = "LOW_MEMORY")
+        }, lightweight = { error("Must never fall back during an explicit test") })
+        assertEquals(engine, result.engine)
+        assertEquals("LOW_MEMORY", result.diagnosticCode)
+    }
+    @Test fun fastNeverLoadsProfessionalAndAutoSelectsVerifiedPack() = runTest {
+        val policy = com.example.novaaiagent.core.ai.BridgeProbePolicy
+        val fast = policy.selectedEngine("fast", true)
+        assertEquals(com.example.novaaiagent.core.ai.BridgeProbeEngine.ML_KIT, fast)
+        val result = policy.runSelected(fast, advanced = { error("Must not load professional") },
+            lightweight = { com.example.novaaiagent.core.ai.BridgeProbeResult(com.example.novaaiagent.core.ai.BridgeProbeStatus.PASSED) })
+        assertEquals(fast, result.engine)
+        assertEquals(com.example.novaaiagent.core.ai.BridgeProbeEngine.TRANSLATE_GEMMA, policy.selectedEngine("auto", true))
+        assertEquals(com.example.novaaiagent.core.ai.BridgeProbeEngine.ML_KIT, policy.selectedEngine("auto", false))
+    }
+}
+
+class TranslatorProbeFeedbackTest {
+    @Test fun lowMemoryFeedbackNamesActualEngineAndAvailableRam() {
+        val result = com.example.novaaiagent.core.ai.BridgeProbeResult(
+            com.example.novaaiagent.core.ai.BridgeProbeStatus.ERROR,
+            engine = com.example.novaaiagent.core.ai.BridgeProbeEngine.TRANSLATE_GEMMA,
+            diagnosticCode = "LOW_MEMORY", availableMemoryMb = 3500)
+        val message = com.example.novaaiagent.core.ai.BridgeProbePolicy.feedback(result, true)
+        assertTrue(message.contains("TranslateGemma"))
+        assertTrue(message.contains("3500 / 6000 MB"))
+        assertTrue(message.contains("رم آزاد ناکافی"))
+        assertFalse(message.contains("ML Kit"))
     }
 }
