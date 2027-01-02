@@ -144,6 +144,7 @@ jobs:
           cp NovaNavigation.kt app/src/main/java/com/example/novaaiagent/ui/navigation/NovaNavigation.kt
           cp NovaComponents.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaComponents.kt
           cp NovaLiquidGlass.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaLiquidGlass.kt
+          cp NovaAgentSurfaces.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaAgentSurfaces.kt
           cp NovaLivingWater.kt app/src/main/java/com/example/novaaiagent/ui/components/NovaLivingWater.kt
           cp AgentLiveMonitorCard.kt app/src/main/java/com/example/novaaiagent/ui/components/AgentLiveMonitorCard.kt
           cp AgentGraphStatusCard.kt app/src/main/java/com/example/novaaiagent/ui/components/AgentGraphStatusCard.kt
@@ -174,6 +175,7 @@ jobs:
           cp Test_LiveMonitorBackNav.kt app/src/test/java/com/example/novaaiagent/Test_LiveMonitorBackNav.kt
           cp Test_LiquidGlassGeometry.kt app/src/test/java/com/example/novaaiagent/Test_LiquidGlassGeometry.kt
           cp Test_LivingWaterPhysics.kt app/src/test/java/com/example/novaaiagent/Test_LivingWaterPhysics.kt
+          cp Test_NovaAgentSurfaces.kt app/src/test/java/com/example/novaaiagent/Test_NovaAgentSurfaces.kt
           cp Test_NovaWebView.kt app/src/test/java/com/example/novaaiagent/Test_NovaWebView.kt
           cp Test_NovaCoreEngine.kt app/src/test/java/com/example/novaaiagent/Test_NovaCoreEngine.kt
           cp Test_AdaptiveResourcePolicy.kt app/src/test/java/com/example/novaaiagent/Test_AdaptiveResourcePolicy.kt

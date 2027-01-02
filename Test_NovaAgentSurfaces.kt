@@ -1,0 +1,38 @@
+package com.example.novaaiagent
+
+import androidx.compose.ui.graphics.luminance
+import com.example.novaaiagent.domain.model.NovaAppearanceStyle
+import com.example.novaaiagent.ui.components.novaAgentPalette
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class Test_NovaAgentSurfaces {
+    @Test fun allFourCombinationsRetainOpaqueModalBackingAndReadableText() {
+        NovaAppearanceStyle.entries.forEach { style ->
+            listOf(false, true).forEach { dark ->
+                val p = novaAgentPalette(style, dark)
+                assertEquals(1f, p.base.alpha, 0f)
+                assertEquals(1f, p.field.alpha, 0f)
+                for (bg in listOf(p.base, p.field)) {
+                    for (fg in listOf(p.ink, p.muted, p.accent, p.success)) {
+                        val a = bg.luminance()
+                        val b = fg.luminance()
+                        assertTrue("Contrast for $style dark=$dark", (maxOf(a,b) + 0.05f) / (minOf(a,b) + 0.05f) >= 4.5f)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun classicAndWaterRemainDistinctInBothColorModes() {
+        listOf(false, true).forEach { dark ->
+            assertNotEquals(novaAgentPalette(NovaAppearanceStyle.CLASSIC_GLASS, dark).base,
+                novaAgentPalette(NovaAppearanceStyle.LIVING_WATER, dark).base)
+        }
+        NovaAppearanceStyle.entries.forEach { style ->
+            assertNotEquals(novaAgentPalette(style, false).base, novaAgentPalette(style, true).base)
+        }
+    }
+}
